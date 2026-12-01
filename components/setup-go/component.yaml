@@ -1,7 +1,7 @@
-# kiln/setup-go: a Go toolchain from go.dev, checked against the SHA-256
+# hod/setup-go: a Go toolchain from go.dev, checked against the SHA-256
 # go.dev publishes, with GOROOT set and go on PATH for the steps after it.
 #
-#   - uses: kiln/setup-go@v1
+#   - uses: hod/setup-go@v1
 #     with: {version_file: go.mod}
 name: setup-go
 description: Install a Go toolchain and put it on PATH

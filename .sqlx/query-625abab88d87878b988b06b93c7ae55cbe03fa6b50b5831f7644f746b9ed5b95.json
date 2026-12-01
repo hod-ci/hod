@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM login_attempts WHERE state_hash = $1\n               RETURNING expires_at > hod_now() AS \"live!\", browser_hash, provider,\n                         pkce_verifier, nonce, return_to, reauth,\n                         expires_at - make_interval(secs => $2) AS \"started_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "browser_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "browser_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "pkce_verifier",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "pkce_verifier"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "nonce",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "return_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "return_to"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "reauth",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "reauth"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "started_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "625abab88d87878b988b06b93c7ae55cbe03fa6b50b5831f7644f746b9ed5b95"
+}

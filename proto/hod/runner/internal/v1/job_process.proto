@@ -1,0 +1,225 @@
+syntax = "proto3";
+
+package hod.runner.internal.v1;
+
+import "hod/runner/v1/runner.proto";
+import "hod/v1/pipeline.proto";
+import "hod/v1/step.proto";
+
+// The pipe between `hod runner` (the supervisor) and `hod runner job` (one
+// job's process), ADR-0010 and design/runner-protocol.md, section 10.
+// Each message is framed as a 4-byte big-endian length followed by the
+// encoded message. Internal: no compatibility promise, both ends are the
+// same binary.
+
+// SupervisorMessage is what the supervisor writes to the job's stdin.
+message SupervisorMessage {
+  // The message.
+  oneof message {
+    // The job to run. Always the first message.
+    JobStart start = 1;
+    // The answer to a StorageRequest.
+    StorageReply reply = 2;
+  }
+}
+
+// JobStart tells the job process what to run.
+message JobStart {
+  // The job, as the server assigned it.
+  hod.runner.v1.JobAssignment assignment = 1;
+  // The checked-out source at the assignment's commit, prepared by the
+  // supervisor (which holds the job token).
+  string source_dir = 2;
+  // A directory for the job's workspace, logs and staged files.
+  string work_dir = 3;
+  // Docker network for the job's containers (`docker run --network`), such
+  // as `host` where the default bridge network has no outside access. Empty
+  // for Docker's default.
+  string network = 4;
+  // Whether jobs may have `docker: true`: the runner was started with
+  // --allow-docker.
+  bool allow_docker = 5;
+  // Image of the Docker daemon `docker: true` jobs get. Empty for the
+  // default.
+  string dind_image = 6;
+  // A CA certificate (PEM file) the server's certificate is checked with,
+  // when it isn't a system one: steps that push through the git proxy need
+  // it too. Empty: the system's.
+  string ca_cert = 7;
+  // Where the supervisor unpacked the published components the job's steps
+  // use, one directory per manifest digest's hex. Empty if none.
+  string components_dir = 8;
+}
+
+// StorageReply answers one StorageRequest. Each request says which
+// answers it takes; any request can fail.
+message StorageReply {
+  // ID of the request.
+  uint64 id = 1;
+  // The answer.
+  oneof result {
+    // What was asked for, in a directory.
+    Found found = 2;
+    // Nothing is stored under that name.
+    NotFound not_found = 3;
+    // Stored.
+    Stored stored = 4;
+    // The request failed.
+    StorageError error = 5;
+    // A step's OIDC token.
+    IdentityToken identity_token = 6;
+  }
+}
+
+// StorageError is why a storage request failed.
+message StorageError {
+  // Whether trying again later may work.
+  Kind kind = 1;
+  // What failed, for people.
+  string message = 2;
+
+  // Kind says whether a failure may pass.
+  enum Kind {
+    // Treated as KIND_FAILED.
+    KIND_UNSPECIFIED = 0;
+    // The server or the blob store couldn't be reached or was busy, after
+    // the supervisor's retries: trying later may work.
+    KIND_UNAVAILABLE = 1;
+    // Anything else, such as a full disk, a bad download or a refusal:
+    // trying again won't help.
+    KIND_FAILED = 2;
+  }
+}
+
+// Found is what a get request asked for.
+message Found {
+  // The directory with it: laid out like the workspace, or for a
+  // dependency cache entry, one entry per path (p0, p1, …).
+  string dir = 1;
+  // It is the key asked for, not an older entry of its family. Always true
+  // but for DepsGet.
+  bool exact = 2;
+}
+
+// NotFound answers a get request with nothing stored under its name.
+message NotFound {}
+
+// Stored answers a put request.
+message Stored {}
+
+// JobMessage is what the job process writes to its stdout.
+message JobMessage {
+  // The message.
+  oneof message {
+    // Something that happened in the job, for PushJobEvents.
+    hod.runner.v1.JobEvent event = 1;
+    // A storage operation for the supervisor to carry out.
+    StorageRequest request = 2;
+    // The job ended. Always the last message.
+    JobDone done = 3;
+  }
+}
+
+// StorageRequest asks the supervisor to get or store files. Directories are
+// on the local disk the two processes share.
+message StorageRequest {
+  // ID, echoed in the reply.
+  uint64 id = 1;
+  // The operation.
+  oneof request {
+    // Files of a job of this run. Reply: found, or not_found if it had
+    // none.
+    GetFiles get_files = 2;
+    // Store this job's files. Reply: stored.
+    PutFiles put_files = 3;
+    // A step cache entry. Reply: found, or not_found on a miss.
+    CacheGet cache_get = 4;
+    // Store a step cache entry. Reply: stored.
+    CachePut cache_put = 5;
+    // A dependency cache entry. Reply: found, or not_found on a miss.
+    DepsGet deps_get = 6;
+    // Store a dependency cache entry. Reply: stored.
+    DepsPut deps_put = 7;
+    // An OIDC token for a step (secrets.md, phase S6), which the supervisor
+    // asks the server for with the job token. Reply: identity_token.
+    IdentityRequest identity = 8;
+  }
+}
+
+// IdentityRequest asks for a step's OIDC token.
+message IdentityRequest {
+  // The step, by index in the job.
+  uint32 step = 1;
+  // The grant's name.
+  string name = 2;
+}
+
+// IdentityToken answers an IdentityRequest.
+message IdentityToken {
+  // The compact JWT.
+  string token = 1 [debug_redact = true];
+  // How long it is valid from now, in milliseconds.
+  uint64 expires_in_ms = 2;
+}
+
+// DepsGet looks up a dependency cache entry: its key, else the newest of its
+// family.
+message DepsGet {
+  // Family (hex SHA-256).
+  string family = 1;
+  // Key (hex SHA-256).
+  string key = 2;
+}
+
+// DepsPut stores a dependency cache entry.
+message DepsPut {
+  // Family.
+  string family = 1;
+  // Key.
+  string key = 2;
+  // Directory with one entry per path: p0, p1, … The supervisor may move it.
+  string dir = 3;
+}
+
+// GetFiles asks for a job's files.
+message GetFiles {
+  // Job name.
+  string job = 1;
+}
+
+// PutFiles stores a job's files.
+message PutFiles {
+  // Job name.
+  string job = 1;
+  // Directory laid out like the workspace. The supervisor may move it.
+  string dir = 2;
+}
+
+// CacheGet looks up a step cache key.
+message CacheGet {
+  // Cache key.
+  string key = 1;
+}
+
+// CachePut stores a step cache entry.
+message CachePut {
+  // Cache key.
+  string key = 1;
+  // Directory laid out like the workspace. The supervisor may move it.
+  string dir = 2;
+}
+
+// JobDone reports how the job ended.
+message JobDone {
+  // How it ended.
+  hod.runner.v1.JobOutcome outcome = 1;
+  // Why, for people, when it didn't succeed.
+  string reason = 2;
+  // Sequence number of the last event sent.
+  uint64 last_seq = 3;
+  // The values its steps wrote to their `outputs:`, by name: only when it
+  // succeeded.
+  map<string, hod.v1.OutputValue> outputs = 4;
+  // What the job's gateway guard saw, if it had one.
+  hod.v1.GuardReport guard = 5;
+}

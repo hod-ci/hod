@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM cli_codes WHERE expires_at < hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "50b10fb243ef2b97f3bc0325db858fb1cd50410a71f8ea218e635e40c15b2472"
+}

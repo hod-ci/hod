@@ -4,7 +4,7 @@ Research for the service-containers phase of the pipeline-engine track (ARCHITEC
 
 ## What a service is
 
-A service is a container that runs next to a job for as long as the job runs, usually a database, cache or queue for integration tests. Steps don't run in it. Kiln's `docker: true` sidecar ([ADR-0012](../adr/0012-docker-in-jobs.md)) is already a hard-coded service: a container started before the first step, sharing the job's network namespace, waited on, and removed with the job.
+A service is a container that runs next to a job for as long as the job runs, usually a database, cache or queue for integration tests. Steps don't run in it. Hod's `docker: true` sidecar ([ADR-0012](../adr/0012-docker-in-jobs.md)) is already a hard-coded service: a container started before the first step, sharing the job's network namespace, waited on, and removed with the job.
 
 ## How others do it
 
@@ -41,22 +41,22 @@ Other details:
 
 ## What people say about the alternatives
 
-- **Testcontainers** is now common for JVM, Go and .NET teams: the tests start their own containers, the same way on a laptop and in CI, and clean up after themselves. Its cost is that the job needs a Docker daemon (on Kiln, `docker: true`). Its fans call CI services "a less capable docker-compose". Its critics say it slows tests and that emulators (DynamoDB Local, LocalStack) behave differently from the real thing.
+- **Testcontainers** is now common for JVM, Go and .NET teams: the tests start their own containers, the same way on a laptop and in CI, and clean up after themselves. Its cost is that the job needs a Docker daemon (on Hod, `docker: true`). Its fans call CI services "a less capable docker-compose". Its critics say it slows tests and that emulators (DynamoDB Local, LocalStack) behave differently from the real thing.
 - **Docker Compose in the job** (Buildkite, GitLab with dind) reuses the local setup, but needs a daemon and privilege.
 - **Declarative services** need no privilege or daemon in the job, are visible to the CI system (so it can wait, log and clean up), and are what most pipelines that only need a Postgres use.
 
-Kiln has the first two through `docker: true`, except that the dind image's CLI has no Compose plugin. Services would be the unprivileged option, and could run on runners without `--allow-docker`.
+Hod has the first two through `docker: true`, except that the dind image's CLI has no Compose plugin. Services would be the unprivileged option, and could run on runners without `--allow-docker`.
 
 ## Patterns worth taking
 
-- **One network namespace per job, like a pod** (CircleCI, Bitbucket, Tekton, GitLab on Kubernetes, Kiln's own dind sidecar). `localhost:5432` works the same in the job, on a laptop and in the app's default config. Its one limit: two services can't listen on the same port (two Postgres versions in one job).
-- **Hostnames that also work** (GitHub container jobs, GitLab, Drone). With a shared namespace, Kiln can add `--add-host postgres:127.0.0.1` to the job container, so both `postgres:5432` and `localhost:5432` work. Configs copied from GitHub or GitLab keep working.
+- **One network namespace per job, like a pod** (CircleCI, Bitbucket, Tekton, GitLab on Kubernetes, Hod's own dind sidecar). `localhost:5432` works the same in the job, on a laptop and in the app's default config. Its one limit: two services can't listen on the same port (two Postgres versions in one job).
+- **Hostnames that also work** (GitHub container jobs, GitLab, Drone). With a shared namespace, Hod can add `--add-host postgres:127.0.0.1` to the job container, so both `postgres:5432` and `localhost:5432` work. Configs copied from GitHub or GitLab keep working.
 - **Wait by default, with an explicit check when needed.** Wait for exposed ports as GitLab and Dagger do; use the image's `HEALTHCHECK` if it has one; and allow a `ready:` command run inside the service, as Tekton's readiness probes and Compose's `service_healthy` do. Fail with a clear message and the service's last log lines.
 - **Service logs always captured, shown on failure.** A log section per service, with the same secret masking as steps, avoids both GitHub's `docker logs` step and GitLab's leak.
-- **Matrix in the image.** `image: postgres:${{ matrix.pg }}` is the most common reason for a service matrix. Kiln's `image:` already takes expressions.
-- **Per-service `env`, `command`, `entrypoint`** from the start, so nobody needs `options:`. Kiln doesn't take raw `docker run` flags anywhere, and shouldn't start here: it ties the format to the Docker CLI, and the runner may switch to the Engine API.
+- **Matrix in the image.** `image: postgres:${{ matrix.pg }}` is the most common reason for a service matrix. Hod's `image:` already takes expressions.
+- **Per-service `env`, `command`, `entrypoint`** from the start, so nobody needs `options:`. Hod doesn't take raw `docker run` flags anywhere, and shouldn't start here: it ties the format to the Docker CLI, and the runner may switch to the Engine API.
 
-## How it fits Kiln
+## How it fits Hod
 
 - **Executors:** services need the Docker executor. The host executor is only for macOS and Windows, where GitHub doesn't offer services either, so services on a host job are a compile or `setup` error.
 - **With `docker: true`:** the dind sidecar already owns the job's network namespace, so services would join it too. The job's own containers would also reach services at `localhost`.
@@ -84,16 +84,16 @@ On Linux, a container's network is a network namespace: its own interfaces, loop
 - Postgres binds `:5432` in the shared port table, so `localhost:5432` in the job reaches it with no publishing, bridge or NAT.
 - Nothing outside the namespace reaches those ports. Two jobs on one runner each have their own namespace, so both can run Postgres on 5432.
 - Services reach the internet through the owner's interface, like the job.
-- This is a Kubernetes pod: a "pause" container holds the namespace and the app containers join it. Kiln's `docker: true` already works this way, with the job container joining the dind sidecar.
+- This is a Kubernetes pod: a "pause" container holds the namespace and the app containers join it. Hod's `docker: true` already works this way, with the job container joining the dind sidecar.
 
 Implementation details:
 1. **The owner must outlive the others.** Containers that joined lose their network when the owner goes. The job container lives for the whole job (a sleep loop), so it can own the namespace; a separate "pause" container is the alternative.
 2. **Hostnames go on the owner.** Docker rejects `--add-host` together with `--network container:`, and a joined container uses the owner's `/etc/hosts`. So the owner is created with `--add-host <service>:127.0.0.1` for each service. To confirm with a spike first.
 3. **With `docker: true`** the dind sidecar is the owner: the aliases go on it and services join it. Containers the job starts through its daemon have their own namespaces inside dind; ports they publish land on the shared loopback, as today.
 
-## Services in a hosted Kiln
+## Services in a hosted Hod
 
-ADR-0011: a hosted Kiln starts like Buildkite, with customers running their own runners; hosted runners need microVMs first.
+ADR-0011: a hosted Hod starts like Buildkite, with customers running their own runners; hosted runners need microVMs first.
 
 1. **Customer runners.** Nothing changes. The server sends the compiled job with its services; the runner starts them with Docker as a self-hosted one does.
 2. **Hosted runners in microVMs.** One VM per job, the VM is the boundary between customers. Inside it, Docker and the same executor code run services in a shared namespace as on a laptop. GitHub-hosted runners, CircleCI's machine executor and Namespace run a VM per job with containers inside. The privileged dind sidecar becomes safe (an escape lands in the customer's own VM), and a per-job egress policy at the VM's interface covers the job and its services with one rule. Two customers never share a VM.

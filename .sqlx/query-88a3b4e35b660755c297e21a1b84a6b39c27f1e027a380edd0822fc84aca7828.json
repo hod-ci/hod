@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedules\n               SET cron = $3, timezone = $4, branch = $5, overlap = $6, catch_up_secs = $7,\n                   only_if_changed = $8, next_fire_at = $9, updated_at = hod_now()\n               WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "88a3b4e35b660755c297e21a1b84a6b39c27f1e027a380edd0822fc84aca7828"
+}

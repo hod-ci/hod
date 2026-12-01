@@ -2,7 +2,7 @@
 //! anything it accepts has the shape `format` makes, with its kind's prefix.
 #![no_main]
 
-use kiln_auth::token::{Kind, check, format, kind_of};
+use hod_auth::token::{Kind, check, format, kind_of};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

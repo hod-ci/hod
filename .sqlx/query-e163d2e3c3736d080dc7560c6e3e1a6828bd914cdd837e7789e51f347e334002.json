@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT job_id FROM hod_pushes\n               WHERE org_id = $1 AND repo_url = $2 AND git_ref = $3 AND sha = $4\n                 AND created_at > hod_now() - interval '1 day'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "hod_pushes",
+            "name": "job_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e163d2e3c3736d080dc7560c6e3e1a6828bd914cdd837e7789e51f347e334002"
+}

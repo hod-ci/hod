@@ -1,6 +1,6 @@
-# Named API events: GitHub's repository_dispatch, and how Kiln does better
+# Named API events: GitHub's repository_dispatch, and how Hod does better
 
-Research, 2026-11-23: what goes wrong with GitHub's `repository_dispatch` and `workflow_dispatch`, and what Kiln's `api` trigger ([scheduling.md](../scheduling.md), section 1) should do differently. Nothing here is decided. It feeds the scheduling work.
+Research, 2026-11-23: what goes wrong with GitHub's `repository_dispatch` and `workflow_dispatch`, and what Hod's `api` trigger ([scheduling.md](../scheduling.md), section 1) should do differently. Nothing here is decided. It feeds the scheduling work.
 
 ## The idea
 
@@ -31,14 +31,14 @@ jobs:
 
 Out of scope: webhooks from any service mapped into events (Tekton Triggers, Argo Events). That is an event bus; later, components could adapt such webhooks into named events. User-defined names for existing events (`release` = a semver tag) are what `vars` are for.
 
-## GitHub's problems, and what Kiln does instead
+## GitHub's problems, and what Hod does instead
 
-| # | GitHub | Kiln |
+| # | GitHub | Hod |
 |---|---|---|
 | 1 | **Untyped payload.** `client_payload` is any JSON object, at most 10 top-level keys and about 64 KB. A missing or misspelled field is an empty value at runtime. | Inputs are declared with types. The API rejects a bad payload with field errors before a run exists. CEL using them is type-checked when the pipeline compiles. |
 | 2 | **Unchecked event names.** `event_type` is any string up to 100 characters. Without `types:`, every dispatch runs the workflow; a typo in `types:` means it never runs, silently. | Names are declared under `on.api`. Sending an undeclared name is an error listing the declared ones. `event.name == "..."` is checked against them at compile time. |
 | 3 | **Default branch only.** The workflow file must be on the default branch, and the API refuses a `branch` key. Changes can't be tried on a branch before merging. (`workflow_dispatch` takes a `ref`.) | **Open:** accept an optional `ref`, and read the pipeline from that commit. Default: the default branch. Who may pass a `ref` is a permissions question. |
-| 4 | **No run ID.** The endpoint returns `204`; callers list recent runs and guess, which races. `workflow_dispatch` gained an opt-in `return_run_details` in February 2026; `repository_dispatch` has nothing. | **Open:** return `201` with the run ID and URL by default. Accept an idempotency key, so a retried request doesn't start a second run. `kiln trigger --wait` follows the run. |
+| 4 | **No run ID.** The endpoint returns `204`; callers list recent runs and guess, which races. `workflow_dispatch` gained an opt-in `return_run_details` in February 2026; `repository_dispatch` has nothing. | **Open:** return `201` with the run ID and URL by default. Accept an idempotency key, so a retried request doesn't start a second run. `hod trigger --wait` follows the run. |
 | 5 | **Coarse permissions.** A classic token needs the `repo` scope (full write) to send an event. No token can be limited to one event or one workflow. | **Open:** trigger tokens scoped to a pipeline and a set of event names, alongside the existing token kinds ([ADR-0013](../adr/0013-runner-identity-and-job-tokens.md)). |
 | 6 | **Two overlapping features.** `repository_dispatch` and `workflow_dispatch` differ in payload (`client_payload` vs `inputs`), limits (10 vs 25 keys), branch rules and response. Third-party actions exist to unify them. | One mechanism: `manual`, `api` and `schedule` share one input schema (scheduling.md). |
 | 7 | **The same value has two types.** A boolean input is a string in `github.event.inputs` and a boolean in `inputs`; lint rules exist to catch it. | One typed `inputs` variable, no string copy. |

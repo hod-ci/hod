@@ -1,0 +1,377 @@
+//! Forge adapters (design/forges.md): webhooks in, commit statuses and
+//! check runs out.
+//!
+//! A [`Forge`] verifies a webhook's signature, turns its payload into a
+//! [`hod.v1.Event`](ir::Event) or a reason to ignore it, and posts commit
+//! statuses. It holds no state and touches no database: the server stores
+//! deliveries, fetches the pipeline with git and decides whether a run
+//! starts.
+//!
+//! Forgejo ([`Forgejo`]), GitHub ([`GitHub`]) and GitLab ([`GitLab`]) exist
+//! so far; Bitbucket comes behind the same trait.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+
+use hod_proto::hod::v1 as ir;
+pub use reqwest::header::HeaderMap;
+
+mod forgejo;
+mod github;
+mod github_signin;
+mod gitlab;
+
+pub use forgejo::{Forgejo, signature as forgejo_signature};
+pub use github::{
+    GitHub, GitHubApp, check_run_body, check_run_name, signature as github_signature,
+};
+pub use github_signin::{GitHubSignIn, GitHubUser, SignInError};
+pub use gitlab::{
+    GitLab, SIGNATURE_TOLERANCE as GITLAB_SIGNATURE_TOLERANCE, signature as gitlab_signature,
+};
+
+/// A boxed future, so [`Forge`] can be used as `dyn Forge`.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A forge Hod receives webhooks from and reports to.
+pub trait Forge: Send + Sync {
+    /// The forge kind, as in `event.repository.forge` and in webhook URLs:
+    /// `forgejo`, `github`, `gitlab`.
+    fn kind(&self) -> &'static str;
+
+    /// Checks a webhook's signature against the raw body.
+    fn verify(&self, headers: &HeaderMap, body: &[u8]) -> Result<(), WebhookError>;
+
+    /// The delivery's ID, unique per delivery. Forgejo's "Redeliver" sends a
+    /// new one, so the server deduplicates only repeats of the same request.
+    fn delivery_id(&self, headers: &HeaderMap) -> Result<String, WebhookError>;
+
+    /// The event name: `push`, `pull_request`, …. With the body, it is all
+    /// [`Forge::parse`] needs, so a stored delivery can be parsed again.
+    fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError>;
+
+    /// Turns a verified webhook's event and body into a run candidate, or a
+    /// reason to ignore it.
+    fn parse(&self, event: &str, body: &[u8]) -> Result<Hook, WebhookError>;
+
+    /// The repository a clone URL names, if it is on this forge.
+    fn repo_for_url(&self, url: &str) -> Option<RepoRef>;
+
+    /// Posts a job's result: a commit status, or a check run. `prev` is the
+    /// ID a previous post for the same job attempt returned, so the forge can
+    /// update what it made instead of making another. Returns the forge's ID
+    /// for what it posted, if it has one.
+    fn set_status<'a>(
+        &'a self,
+        repo: &'a RepoRef,
+        sha: &'a str,
+        status: &'a CommitStatus,
+        prev: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<String>, StatusError>>;
+
+    /// Checks that the forge answers and the token works, at startup.
+    fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>>;
+
+    /// Whether the server can authenticate git to this forge's
+    /// repositories, so runners clone them through its proxy (ADR-0014).
+    fn proxies_git(&self) -> bool {
+        false
+    }
+
+    /// The issuer of identities on this forge, as sign-in records them:
+    /// its web URL. An event's actor ID is a subject there, so a run can be
+    /// linked to the Hod user who signed in with it. `None` for forges
+    /// people don't sign in with.
+    fn identity_issuer(&self) -> Option<&str> {
+        None
+    }
+
+    /// How the server authenticates git over HTTP to `repo`, to fetch
+    /// pipelines and to proxy runners' clones (ADR-0014). `None`: it can't,
+    /// and only public repositories work.
+    fn git_auth<'a>(
+        &'a self,
+        repo: &'a RepoRef,
+    ) -> BoxFuture<'a, Result<Option<GitAuth>, StatusError>> {
+        let _ = repo;
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The forges a server talks to: at most one of each kind.
+#[derive(Clone, Default)]
+pub struct Forges(Vec<std::sync::Arc<dyn Forge>>);
+
+impl Forges {
+    /// No forges.
+    pub fn new() -> Forges {
+        Forges::default()
+    }
+
+    /// Adds `forge`, replacing one of the same kind.
+    pub fn set(&mut self, forge: std::sync::Arc<dyn Forge>) {
+        self.0.retain(|f| f.kind() != forge.kind());
+        self.0.push(forge);
+    }
+
+    /// The forge of this kind (`forgejo`, `github`).
+    pub fn by_kind(&self, kind: &str) -> Option<&std::sync::Arc<dyn Forge>> {
+        self.0.iter().find(|f| f.kind() == kind)
+    }
+
+    /// The forge a repository URL is on, and the repository.
+    pub fn for_url(&self, url: &str) -> Option<(&std::sync::Arc<dyn Forge>, RepoRef)> {
+        self.0
+            .iter()
+            .find_map(|f| f.repo_for_url(url).map(|r| (f, r)))
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// All of them.
+    pub fn iter(&self) -> impl Iterator<Item = &std::sync::Arc<dyn Forge>> {
+        self.0.iter()
+    }
+}
+
+impl fmt::Debug for Forges {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|f| f.kind()))
+            .finish()
+    }
+}
+
+/// A credential for git over HTTP, for one URL prefix only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GitAuth {
+    /// The forge's URL: the header is sent only to URLs under it.
+    pub url: String,
+    /// The `Authorization` header's value, such as `token <token>`.
+    pub authorization: String,
+}
+
+impl GitAuth {
+    /// The header line to send with requests to `url`, if `url` is under
+    /// [`GitAuth::url`]: the same scheme, host and port, and its path
+    /// segments first, as git matches `http.<url>.extraHeader`. So
+    /// `https://github.com/acme` covers `https://github.com/acme/app.git`
+    /// but not `https://github.com/acme-evil/app.git`.
+    pub fn header_for(&self, url: &str) -> Option<String> {
+        let (Ok(base), Ok(url)) = (url::Url::parse(&self.url), url::Url::parse(url)) else {
+            return None;
+        };
+        let same_origin = base.scheme() == url.scheme()
+            && base.host_str() == url.host_str()
+            && base.port_or_known_default() == url.port_or_known_default();
+        let segments = |u: &url::Url| -> Vec<String> {
+            u.path_segments()
+                .map(|s| s.filter(|s| !s.is_empty()).map(String::from).collect())
+                .unwrap_or_default()
+        };
+        let (base, url) = (segments(&base), segments(&url));
+        (same_origin && url.starts_with(&base))
+            .then(|| format!("Authorization: {}", self.authorization))
+    }
+}
+
+impl std::fmt::Debug for GitAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the credential.
+        f.debug_struct("GitAuth")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a webhook asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hook {
+    /// Maybe a run: the server fetches the pipeline and checks `on:`.
+    Run(Box<HookRun>),
+    /// Run jobs again, as asked on the forge (GitHub's "Re-run").
+    Rerun(Rerun),
+    /// Nothing to do, and why.
+    Ignore(String),
+    /// Nothing to do, and not worth keeping a record of: the forge telling
+    /// Hod about what Hod itself just did, such as each check run it
+    /// creates on GitHub. The server answers without storing a delivery.
+    Discard(String),
+}
+
+/// A request from the forge to run jobs again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rerun {
+    /// The repository it came from.
+    pub repo: RepoRef,
+    /// Which jobs.
+    pub target: RerunTarget,
+}
+
+/// Which jobs a [`Rerun`] is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RerunTarget {
+    /// One job of one run, and the jobs that need it: the run's ID and the
+    /// job's name, as Hod gave them to the forge
+    /// ([`CommitStatus::external_id`]).
+    Job {
+        /// The run, as Hod's ID.
+        run: String,
+        /// The job's name.
+        job: String,
+    },
+    /// The failed jobs of every ended run of a commit.
+    Commit {
+        /// The commit.
+        sha: String,
+    },
+}
+
+/// A webhook that may start a run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookRun {
+    /// The event, without `changed_files`: the server computes them with git
+    /// (forges cap or omit file lists in payloads).
+    pub event: ir::Event,
+    /// Where to fetch the commit from.
+    pub clone_url: String,
+    /// What to compare the commit with for `changed_files`.
+    pub diff: DiffBase,
+    /// `event.sha` may be an annotated tag object: the server peels it to
+    /// the commit.
+    pub peel_tag: bool,
+}
+
+/// What a run's commit is compared with to find its changed files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffBase {
+    /// The commit before a push.
+    Before(String),
+    /// A new branch: there is no commit before; compare with the default
+    /// branch.
+    NewBranch,
+    /// The merge base of a pull request.
+    MergeBase(String),
+    /// The tip of a branch, such as a merge request's target when the
+    /// forge sends no base commit (GitLab).
+    Branch(String),
+    /// Nothing to compare with (tags, manual runs): no changed files.
+    None,
+}
+
+/// A repository on a forge.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RepoRef {
+    /// Owner (user or organization).
+    pub owner: String,
+    /// Repository name.
+    pub name: String,
+}
+
+impl RepoRef {
+    /// Parses `owner/name`.
+    pub fn parse(full_name: &str) -> Option<RepoRef> {
+        let (owner, name) = full_name.split_once('/')?;
+        let ok = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                && s != "."
+                && s != ".."
+        };
+        (ok(owner) && ok(name)).then(|| RepoRef {
+            owner: owner.into(),
+            name: name.into(),
+        })
+    }
+
+    /// Parses `namespace/name`, where the namespace may have several parts
+    /// (GitLab's `group/sub/project`), as [`RepoRef::to_string`] writes it.
+    pub fn parse_nested(full_name: &str) -> Option<RepoRef> {
+        let (owner, name) = full_name.rsplit_once('/')?;
+        let ok = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                && s != "."
+                && s != ".."
+        };
+        (owner.split('/').all(ok) && ok(name)).then(|| RepoRef {
+            owner: owner.into(),
+            name: name.into(),
+        })
+    }
+}
+
+impl fmt::Display for RepoRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.owner, self.name)
+    }
+}
+
+/// A commit status to post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitStatus {
+    /// What it is about, such as `hod/test`. A new status for the same
+    /// context replaces the old one.
+    pub context: String,
+    /// The state.
+    pub state: StatusState,
+    /// A short explanation.
+    pub description: String,
+    /// Where to see more, if anywhere.
+    pub target_url: String,
+    /// Hod's own ID for what it is about, `<run>/<job>`, for forges that
+    /// send it back (GitHub's `external_id`); empty if none.
+    pub external_id: String,
+    /// When the job started, if it has.
+    pub started_at: Option<time::OffsetDateTime>,
+    /// When the job ended, if it has.
+    pub completed_at: Option<time::OffsetDateTime>,
+}
+
+/// Commit status states, as forges show them.
+pub use hod_api::StatusState;
+
+/// What [`Forge::probe`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeInfo {
+    /// The forge's version.
+    pub version: String,
+    /// The user the token belongs to.
+    pub user: String,
+}
+
+/// Why a webhook was refused. The message goes back to the sender.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WebhookError {
+    /// Missing or wrong signature: the sender doesn't know the secret.
+    #[error("{0}")]
+    Signature(String),
+    /// The request isn't a webhook this forge sends.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// Why a status couldn't be posted. The message is stored with the status
+/// and shown, so it holds the whole cause (`hod_api::Chain`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct StatusError {
+    /// Whether trying again later may work (network trouble, the forge
+    /// overloaded or the token refused, which an admin can fix), as opposed to
+    /// a request the forge will never accept.
+    pub retryable: bool,
+    /// What went wrong.
+    pub message: String,
+}
+
+/// A git object ID of all zeros: the "before" of a new branch, the "after" of
+/// a deleted one.
+pub(crate) fn is_zero_sha(sha: &str) -> bool {
+    !sha.is_empty() && sha.bytes().all(|b| b == b'0')
+}

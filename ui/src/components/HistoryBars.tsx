@@ -2,7 +2,7 @@
 // from the duration, the status colour, near-matte with a slight darkening
 // at the foot. The shelf under them turns red under the current failing
 // stretch; the newest run glows. A run that passed only when rerun is green
-// with a red base: Kiln shows retries, it doesn't judge flakiness.
+// with a red base: Hod shows retries, it doesn't judge flakiness.
 import { useNavigate } from '@tanstack/react-router'
 import { useId } from 'react'
 import { useNow } from '~/lib/clock'

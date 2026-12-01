@@ -10,7 +10,7 @@ import { JobGraph } from './graph/JobGraph'
 import { JobList } from './JobList'
 
 type View = 'graph' | 'list'
-const VIEW_KEY = 'kiln.jobs.view'
+const VIEW_KEY = 'hod.jobs.view'
 const savedView = (): View => {
   try {
     return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'graph'

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO cli_codes\n                 (code_hash, org_id, user_id, name, role, days, pkce_challenge, expires_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, hod_now() + make_interval(secs => $8))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "168f65dcd2269a284a4f4d19c7be9a53913559d5efa1471fabcc9a834bd81f83"
+}

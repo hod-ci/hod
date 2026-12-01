@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'queued', queued_at = hod_now(), started_at = NULL,\n                   cancel_code = NULL, cancel_reason = '', version = version + 1\n               WHERE org_id = $1 AND id = $2 AND lease_seq = $4\n                 AND (status IN ('assigned', 'running')\n                      OR (status = 'canceling' AND cancel_code = 'timeout'))\n                 AND EXISTS (SELECT 1 FROM job_leases l\n                             WHERE l.org_id = $1 AND l.job_id = $2 AND l.runner_id = $3\n                               AND l.lease_seq = $4)\n               RETURNING attempt",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9743ff9297cc8e115563182a7ffcaef3b220e5b0ac89208fb09efba8e30b2b95"
+}

@@ -115,7 +115,7 @@ export function RunsBrowser({
         ) : (
           <EmptyState title="No runs yet">
             A run starts with a push to a connected forge, or with{' '}
-            <code className="font-mono">kiln run trigger</code>.
+            <code className="font-mono">hod run trigger</code>.
           </EmptyState>
         )
       ) : (

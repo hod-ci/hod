@@ -10,7 +10,7 @@
 #     - run: echo "sent at $AT"
 #       env: {AT: '${{ steps.notify.outputs.sent_at }}'}
 #
-# Try it: kiln component test docs/examples/components/notify
+# Try it: hod component test docs/examples/components/notify
 #   --secret WEBHOOK_URL=env:WEBHOOK_URL
 name: notify
 description: Post a message to a chat webhook

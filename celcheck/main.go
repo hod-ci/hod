@@ -89,9 +89,9 @@ func initEnv(descs []byte) response {
 // maxChangedPatterns is how many patterns one changed() call takes.
 const maxChangedPatterns = 10
 
-// changed declares Kiln's changed("proto/**", "buf.yaml"): whether a file in
+// changed declares Hod's changed("proto/**", "buf.yaml"): whether a file in
 // event.changed_files matches one of the patterns. Only the declaration is
-// here; kiln-cel evaluates it. CEL has no variadic functions, so there is an
+// here; hod-cel evaluates it. CEL has no variadic functions, so there is an
 // overload for each number of patterns.
 func changed() cel.EnvOption {
 	overloads := make([]cel.FunctionOpt, 0, maxChangedPatterns)
@@ -104,7 +104,7 @@ func changed() cel.EnvOption {
 	return cel.Function("changed", overloads...)
 }
 
-// parseType reads "bool", "kiln.v1.Event", "list(T)", "map(K,V)".
+// parseType reads "bool", "hod.v1.Event", "list(T)", "map(K,V)".
 func parseType(s string) (*cel.Type, error) {
 	s = strings.TrimSpace(s)
 	switch s {
@@ -169,7 +169,7 @@ func check(req request) response {
 		return resp
 	}
 	resp := response{Type: cel.FormatCELType(parsed.OutputType())}
-	if est, err := env.EstimateCost(parsed, kilnSizes{}); err == nil {
+	if est, err := env.EstimateCost(parsed, hodSizes{}); err == nil {
 		resp.CostMin, resp.CostMax = est.Min, est.Max
 	}
 	return resp
@@ -178,7 +178,7 @@ func check(req request) response {
 // rewriteJobIndexes turns `jobs["build-linux"]` (or `steps["scan"]`), and
 // any `["<literal>"]` further along a path that starts at `jobs` or
 // `steps`, into a field selection.
-// Kiln declares what a job reads of the jobs it needs as dotted variables
+// Hod declares what a job reads of the jobs it needs as dotted variables
 // (`jobs.build-linux.outputs.version`), which cel-go resolves by name; an
 // index wouldn't resolve, and a job name with "-" can't be written as a
 // selection. The rewritten tree is only type-checked: cel-rust evaluates
@@ -270,7 +270,7 @@ func offset(lines []string, line, col int) int {
 	return off
 }
 
-// Upper bounds on the size of values in Kiln's contexts, so cost estimates
+// Upper bounds on the size of values in Hod's contexts, so cost estimates
 // are finite. Events with larger values are rejected before evaluation.
 const (
 	maxListSize   = 10_000 // e.g. event.changed_files
@@ -301,12 +301,12 @@ func outputSize(n checker.AstNode, path []string) *checker.SizeEstimate {
 	return nil
 }
 
-// kilnSizes bounds every list, map and string an expression reads. A
+// hodSizes bounds every list, map and string an expression reads. A
 // template's input (inputs.<name>) is held to an output's size when it is
 // evaluated, so it is bounded as one.
-type kilnSizes struct{}
+type hodSizes struct{}
 
-func (kilnSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
+func (hodSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
 	if p := n.Path(); len(p) > 0 && ((strings.HasPrefix(p[0], "jobs.") || strings.HasPrefix(p[0], "steps.")) && strings.Contains(p[0], ".outputs.") || strings.HasPrefix(p[0], "inputs.")) {
 		return outputSize(n, p)
 	}
@@ -319,6 +319,6 @@ func (kilnSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
 	return nil
 }
 
-func (kilnSizes) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
+func (hodSizes) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
 	return nil
 }

@@ -8,28 +8,28 @@ version = "0.0.0"
 publish = false
 
 [workspace.dependencies]
-kiln-proto = { path = "crates/kiln-proto" }
-kiln-runner-proto = { path = "crates/kiln-runner-proto" }
-kiln-cel = { path = "crates/kiln-cel" }
-kiln-pipeline = { path = "crates/kiln-pipeline" }
-kiln = { path = "crates/kiln" }
-kiln-executor = { path = "crates/kiln-executor" }
-kiln-engine = { path = "crates/kiln-engine" }
-kiln-api = { path = "crates/kiln-api" }
-kiln-store = { path = "crates/kiln-store" }
-kiln-server = { path = "crates/kiln-server" }
-kiln-forge = { path = "crates/kiln-forge" }
-kiln-git = { path = "crates/kiln-git" }
-kiln-oci = { path = "crates/kiln-oci" }
-kiln-tls = { path = "crates/kiln-tls" }
-kiln-log = { path = "crates/kiln-log" }
-kiln-auth = { path = "crates/kiln-auth" }
-# Secret masking: every needle in one pass (kiln-executor's mask.rs).
+hod-proto = { path = "crates/hod-proto" }
+hod-runner-proto = { path = "crates/hod-runner-proto" }
+hod-cel = { path = "crates/hod-cel" }
+hod-pipeline = { path = "crates/hod-pipeline" }
+hod = { path = "crates/hod" }
+hod-executor = { path = "crates/hod-executor" }
+hod-engine = { path = "crates/hod-engine" }
+hod-api = { path = "crates/hod-api" }
+hod-store = { path = "crates/hod-store" }
+hod-server = { path = "crates/hod-server" }
+hod-forge = { path = "crates/hod-forge" }
+hod-git = { path = "crates/hod-git" }
+hod-oci = { path = "crates/hod-oci" }
+hod-tls = { path = "crates/hod-tls" }
+hod-log = { path = "crates/hod-log" }
+hod-auth = { path = "crates/hod-auth" }
+# Secret masking: every needle in one pass (hod-executor's mask.rs).
 aho-corasick = "1.1.5"
-# Errors in the binaries (kiln, kiln-runner, kiln-server main):
+# Errors in the binaries (hod, hod-runner, hod-server main):
 # context and chains for people (CONTRIBUTING.md, "Errors").
 anyhow = "1.0.104"
-# Kiln's one crypto library (KIL-140): rustls, stored secrets (ADR-0018),
+# Hod's one crypto library (KIL-140): rustls, stored secrets (ADR-0018),
 # OIDC and GitHub App signing, image signatures. ring is banned (deny.toml).
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 axum = "0.8.9"
@@ -37,25 +37,25 @@ base64 = "0.23.1"
 bytes = "1.12"
 buffa = { version = "0.9.2", features = ["json"] }
 # Opening paths a job container can change without following links out
-# (kiln-engine).
+# (hod-engine).
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
 cel = "0.16.0"
-# Job output archives (kiln runner).
+# Job output archives (hod runner).
 flate2 = "1.1.11"
 clap = { version = "4", features = ["derive"] }
-# Shell completion with values from the server (kiln's run numbers, jobs and
+# Shell completion with values from the server (hod's run numbers, jobs and
 # projects). Its dynamic engine is still behind unstable-dynamic, so the
 # version is pinned exactly: upgrade on purpose (design/cli.md).
 clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
 # Man pages, generated from the command tree (just cli-docs).
 clap_mangen = "0.3.4"
 connectrpc = "0.9.1"
-# Terminal styling and redraws (kiln watch).
+# Terminal styling and redraws (hod watch).
 console = "0.16.6"
-# Prompts and pickers on a terminal (kiln login, kiln view with no run).
+# Prompts and pickers on a terminal (hod login, hod view with no run).
 dialoguer = { version = "0.12.0", default-features = false, features = ["password", "fuzzy-select"] }
-# termination: SIGTERM and SIGHUP too, for `kiln runner job` (ADR-0010).
+# termination: SIGTERM and SIGHUP too, for `hod runner job` (ADR-0010).
 ctrlc = { version = "=3.5.2", features = ["termination"] }
 # Runner identity: Ed25519 keys and signed assertions (ADR-0013).
 ed25519-dalek = "2.1.1"
@@ -63,37 +63,37 @@ futures-util = "0.3.34"
 crc32fast = "1.5"
 getrandom = "0.3"
 # Git without the git binary (KIL-89): fetches, checkouts and file lists in
-# kiln-git. HTTP through Kiln's own reqwest, with kiln-tls's config. Upgrade
-# on purpose: kiln-git's fetch uses the lower-level gix-protocol API, which
+# hod-git. HTTP through Hod's own reqwest, with hod-tls's config. Upgrade
+# on purpose: hod-git's fetch uses the lower-level gix-protocol API, which
 # changes between releases.
 gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest", "blob-diff", "dirwalk", "excludes", "index", "revision", "sha1", "worktree-mutation"] }
 globset = "0.4.21"
 hex = "0.4.3"
 # Verifying ID tokens at sign-in (docs/design/auth.md, section 4): on
-# aws-lc-rs, Kiln's one crypto library.
+# aws-lc-rs, Hod's one crypto library.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 hmac = "0.13.0"
-# Signals to job processes (kiln runner).
+# Signals to job processes (hod runner).
 libc = "0.2.191"
 # Snapshot tests (design/testing.md, section 2).
 insta = "1.49.0"
 # Property tests (design/testing.md, section 3): PROPTEST_CASES raises
 # the case count in the nightly run.
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
-# Validates pipelines against crates/kiln-pipeline/schema/pipeline.json in
+# Validates pipelines against crates/hod-pipeline/schema/pipeline.json in
 # tests; no HTTP resolving.
 jsonschema = { version = "0.63", default-features = false }
-# Snapshot filters in the test helpers (kiln_server::testing::TestContext).
+# Snapshot filters in the test helpers (hod_server::testing::TestContext).
 regex = "1.13.2"
 object_store = { version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
 # HTTP, the same version gix's transport uses. No TLS provider of its own:
-# every client is made by kiln-tls, with its config (KIL-101).
+# every client is made by hod-tls, with its config (KIL-101).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
-# TLS (phase 7): aws-lc-rs, chosen in one place (kiln_tls::provider).
+# TLS (phase 7): aws-lc-rs, chosen in one place (hod_tls::provider).
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8.5"
-# Roots for machines with no CA bundle (kiln-tls).
+# Roots for machines with no CA bundle (hod-tls).
 webpki-roots = "1.0.12"
 axum-server = { version = "0.8.0", default-features = false, features = ["tls-rustls-no-provider"] }
 # Test certificates.
@@ -101,19 +101,19 @@ rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"
 rustls-pki-types = "1.16.0"
 # Secrets that print as [REDACTED] and are wiped on drop.
 secrecy = { version = "0.10.3", features = ["serde"] }
-# Schedules (kiln-server): cron expressions, read in IANA time zones through
+# Schedules (hod-server): cron expressions, read in IANA time zones through
 # jiff, whose time zone database is built in so slim images work too.
 croner = { version = "4.0.3", default-features = false, features = ["jiff"] }
 jiff = { version = "0.2.39", features = ["tzdb-bundle-always"] }
-# event.semver (kiln-pipeline): strict semver.org parsing.
+# event.semver (hod-pipeline): strict semver.org parsing.
 semver = "1.0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Terminal output to log rows (kiln-log): the parser alone, not an emulator.
+# Terminal output to log rows (hod-log): the parser alone, not an emulator.
 vte = { version = "0.15.0", default-features = false }
-# Column widths of log text (kiln-log).
+# Column widths of log text (hod-log).
 unicode-width = "0.2.3"
-# Log row segments, compressed one by one (kiln-store).
+# Log row segments, compressed one by one (hod-store).
 zstd = "0.13.5"
 sha2 = "0.11.1"
 subtle = "2.6.1"
@@ -121,7 +121,7 @@ tar = "0.4.46"
 # Error types in the library crates (CONTRIBUTING.md, "Errors").
 thiserror = "2.0.21"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "migrate", "uuid", "time"] }
-# RFC 3339 timestamps in the REST API (kiln-api).
+# RFC 3339 timestamps in the REST API (hod-api).
 time = { version = "0.3.55", features = ["serde-well-known"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal", "net", "time", "fs"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
@@ -133,9 +133,9 @@ url = "2"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1", features = ["v7"] }
-# Wiping keys and plaintext from memory (kiln-server's secrets).
+# Wiping keys and plaintext from memory (hod-server's secrets).
 zeroize = "1.9.2"
-# A fake forge for kiln-forge's and kiln-server's tests (design/testing.md).
+# A fake forge for hod-forge's and hod-server's tests (design/testing.md).
 wiremock = "0.6"
 wasmtime = { version = "50.0.3", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 wasmtime-wasi = "50.0.3"
@@ -157,7 +157,7 @@ cast_possible_wrap = "warn"
 cast_sign_loss = "warn"
 
 # wasmtime's compiler is optimized in dev builds: unoptimized, Cranelift takes
-# over a minute to compile the CEL checker module (kiln-cel). Only these crates,
+# over a minute to compile the CEL checker module (hod-cel). Only these crates,
 # so clean builds stay fast (73 s vs 116 s with every dependency optimized).
 # Debug builds keep file and line numbers (backtraces, panics) but not
 # variable-level debug info: test binaries link wasmtime, sqlx and hyper, and

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,\n                   allowed_failure = $7, finished_at = hod_now(), version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status = 'queued'\n                 AND queued_at < hod_now() - $6::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Interval",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "613d5a02ec822e76c3d91cf1bbce476ed17884f6e207ddfa1572d3f59367cc0c"
+}

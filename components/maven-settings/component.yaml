@@ -1,7 +1,7 @@
-# kiln/maven-settings: ~/.m2/settings.xml with a server's credentials,
+# hod/maven-settings: ~/.m2/settings.xml with a server's credentials,
 # present only while the steps granted MAVEN_PASSWORD run.
 #
-#   - uses: kiln/maven-settings@v1
+#   - uses: hod/maven-settings@v1
 #     with: {server_id: central, username: acme}
 #     secrets: [MAVEN_PASSWORD]
 #   - run: mvn deploy

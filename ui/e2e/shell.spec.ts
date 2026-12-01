@@ -1,4 +1,4 @@
-// The app shell end to end: signing in with `kiln ui`'s code, the
+// The app shell end to end: signing in with `hod ui`'s code, the
 // projects home kept live by the event stream, the theme, signing out,
 // and signing in with the token.
 import { readFileSync } from 'node:fs'
@@ -83,7 +83,7 @@ test('the theme menu, signing out, and signing in with the token', async ({ page
   await expect(page).toHaveURL(/\/login\?next=/)
 
   // A used code says so.
-  await page.goto('/login?code=kiln_login_0000')
+  await page.goto('/login?code=hod_login_0000')
   await expect(page.getByRole('alert')).toContainText('Sign-in links work once')
 
   // With a provider configured, the admin token is folded away.

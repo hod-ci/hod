@@ -3,7 +3,7 @@
 //! line, then the body. Never a panic, and never accepted unless signed.
 #![no_main]
 
-use kiln_forge::{Forge, Forgejo, GitLab, HeaderMap};
+use hod_forge::{Forge, Forgejo, GitLab, HeaderMap};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

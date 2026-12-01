@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM cache_entries WHERE last_used_at < hod_now() - make_interval(secs => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "39e8e3b2c53206f2b8234274041092423f580dbb6e8d38d2b59085fa9ea58180"
+}

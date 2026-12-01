@@ -1,0 +1,34 @@
+---
+source: crates/hod-auth/src/tests.rs
+expression: table(true)
+---
+| action | needs | fresh | anonymous | non-member | viewer | viewer + manage | member | member (default read) | owner | server admin user | admin token | owner's read token | owner's run token | owner's manage token | owner's owner token | viewer's owner token | non-member's token |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RunRead | the read role on the project |  | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| RunTrigger | the run role on the project |  | 401 | 403 | 403 | yes | yes | 403 | yes | yes | yes | 403 | yes | yes | yes | 403 | 403 |
+| RunCancel | the run role on the project |  | 401 | 403 | 403 | yes | yes | 403 | yes | yes | yes | 403 | yes | yes | yes | 403 | 403 |
+| RunRerun | the run role on the project |  | 401 | 403 | 403 | yes | yes | 403 | yes | yes | yes | 403 | yes | yes | yes | 403 | 403 |
+| ScheduleRead | the read role on the project |  | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| ScheduleWrite | the manage role on the project |  | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 403 |
+| ProjectSecretRead | the manage role on the project |  | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 403 |
+| ProjectSecretWrite | the manage role on the project | step-up | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 403 |
+| ProjectSettings | the manage role on the project |  | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 403 |
+| ProjectMembers | the manage role on the project | step-up | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 403 |
+| ProjectCreate | the member role in the org |  | 401 | 403 | 403 | 403 | yes | yes | yes | yes | yes | 403 | yes | yes | yes | 403 | 403 |
+| OrgBrowse | read access to a project in the org |  | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| OrgRead | the viewer role in the org |  | 401 | 403 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | 403 |
+| OrgSecrets | the owner role in the org | step-up | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| Runners | the owner role in the org | step-up | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| OrgMembers | the owner role in the org | step-up | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| OrgSettings | the owner role in the org | step-up | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| Deliveries | the owner role in the org |  | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| Audit | the owner role in the org |  | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| Users | a server admin | step-up | 401 | 403 | 403 | 403 | 403 | 403 | 403 | yes | yes | 403 | 403 | 403 | 403 | 403 | 403 |
+| LoginCodes | a server admin | step-up | 401 | 403 | 403 | 403 | 403 | 403 | 403 | yes | yes | 403 | 403 | 403 | 403 | 403 | 403 |
+| ServerInfo | nothing |  | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Whoami | signing in |  | 401 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| TokenCreate | the viewer role in the org | browser step-up | 401 | 403 | yes | yes | yes | yes | yes | yes | yes | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser | 403 |
+| OwnTokens | the viewer role in the org |  | 401 | 403 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | 403 |
+| OrgTokens | the owner role in the org |  | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 403 |
+| InviteAccept | signing in as a user | browser | 401 | yes | yes | yes | yes | yes | yes | yes | 403 | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser |
+| OwnAccount | signing in as a user | browser | 401 | yes | yes | yes | yes | yes | yes | yes | 403 | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser |

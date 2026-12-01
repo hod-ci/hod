@@ -1,9 +1,9 @@
-# kiln/aws-credentials: points the AWS SDKs and CLI at the step's OIDC
-# token from Kiln's issuer (design/secrets.md, phase S6): they assume
+# hod/aws-credentials: points the AWS SDKs and CLI at the step's OIDC
+# token from Hod's issuer (design/secrets.md, phase S6): they assume
 # role_arn with it themselves (web identity), so no AWS key is ever stored.
 # The steps after it that call AWS are granted the same identity.
 #
-#   - uses: kiln/aws-credentials@v1
+#   - uses: hod/aws-credentials@v1
 #     with: {role_arn: "arn:aws:iam::123456789012:role/deploy", region: eu-west-1}
 #     identity: [{name: aws, audience: sts.amazonaws.com}]
 #   - run: aws s3 cp dist/ s3://acme-releases/ --recursive
@@ -16,10 +16,10 @@ shell: sh
 inputs:
   role_arn: string
   region: {type: string, default: ""}
-  session_name: {type: string, default: kiln}
+  session_name: {type: string, default: hod}
 needs:
   identity: [aws]
 exports:
   env: [AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE, AWS_ROLE_SESSION_NAME, AWS_REGION, AWS_DEFAULT_REGION]
-# No examples: kiln component test runs on this machine, which has no OIDC
+# No examples: hod component test runs on this machine, which has no OIDC
 # issuer to grant the aws identity.

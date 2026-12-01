@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET name = $3, labels = $4, capabilities = $5, os = $6, arch = $7,\n                                  version = $8, slots = $9, last_seen_at = hod_now()\n               WHERE org_id = $1 AND id = $2 AND status IN ('online', 'draining')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "02aa0ebfff20f0b068af7509b40d03aa6ccec4428492b5e82b31b1652b2808fd"
+}

@@ -1,6 +1,6 @@
 // Signing in: through an identity provider or GitHub (design/auth.md,
 // section 5: `/login/<provider>` is the server's, not this page's), with
-// the one-time code in the link `kiln ui` opens, or by pasting the admin
+// the one-time code in the link `hod ui` opens, or by pasting the admin
 // token (design/rest-api.md, section 7). Every way, the server sets
 // an HttpOnly cookie; no token stays in the page.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,7 +9,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { ApiError, api, call } from '~/api/client'
 import { providersQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
-import { KilnMark } from '~/components/KilnMark'
+import { Mark } from '~/components/Mark'
 import { ErrorPanel } from '~/components/Panels'
 import { safeNext } from '~/lib/time'
 import { Centered } from './__root'
@@ -107,7 +107,7 @@ function Login() {
     }
   }
 
-  // The code from `kiln ui` works once: use it straight away, and take it
+  // The code from `hod ui` works once: use it straight away, and take it
   // out of the address bar and history.
   useEffect(() => {
     if (!code || tried.current) return
@@ -149,8 +149,8 @@ function Login() {
   return (
     <Centered>
       <div className="mb-4 flex items-center gap-2">
-        <KilnMark className="size-6" />
-        <h1 className="font-semibold text-[17px]">Sign in to Kiln</h1>
+        <Mark className="size-6" />
+        <h1 className="font-semibold text-[17px]">Sign in to Hod</h1>
       </div>
       {failure && !error && <ErrorPanel title={failure.title} error={failure.text} />}
       {reauth && !failure && !error && (
@@ -164,7 +164,7 @@ function Login() {
             title={error.via === 'code' ? 'That link has been used' : 'Wrong token'}
             error={
               error.via === 'code'
-                ? 'Sign-in links work once, within a minute: run kiln ui again.'
+                ? 'Sign-in links work once, within a minute: run hod ui again.'
                 : "That isn't the server's admin token."
             }
           />
@@ -189,7 +189,7 @@ function Login() {
           <details className="pt-3 text-secondary">
             <summary className="cursor-pointer text-[13px]">Other ways to sign in</summary>
             <p className="pt-2">
-              Run <code className="font-mono text-primary">kiln ui</code> to open this page signed
+              Run <code className="font-mono text-primary">hod ui</code> to open this page signed
               in, or paste the server's admin token.
             </p>
             {tokenForm}
@@ -198,7 +198,7 @@ function Login() {
       ) : (
         <>
           <p className="text-secondary">
-            Run <code className="font-mono text-primary">kiln ui</code> to open this page signed in,
+            Run <code className="font-mono text-primary">hod ui</code> to open this page signed in,
             or paste the server's admin token.
           </p>
           {tokenForm}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM login_attempts WHERE expires_at < hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "4b3e120124d8e12855008d9e999223a88339ebe011c51daa316ed8e7f7a7bb1d"
+}

@@ -3,10 +3,10 @@
 **Status:** Accepted · **Date:** 2026-11-18
 
 ## Context
-Teams need to share steps and whole pipelines, and Kiln itself needs a way to ship toolchain setup, registry auth and similar features outside the core ([0005](0005-core-primitives.md)). GitHub actions are opaque, untyped and get the job's whole token. Prior art: Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a security incident vector).
+Teams need to share steps and whole pipelines, and Hod itself needs a way to ship toolchain setup, registry auth and similar features outside the core ([0005](0005-core-primitives.md)). GitHub actions are opaque, untyped and get the job's whole token. Prior art: Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a security incident vector).
 
 ## Decision
-Kiln has **components** (not "actions"), in two kinds:
+Hod has **components** (not "actions"), in two kinds:
 - **Step components:** a typed `component.yaml` declaring inputs, outputs, exports, needed secrets, network and identity, whether the step is cacheable, and an optional `post:` cleanup, plus the component's files. The manifest declares how it runs:
   - `runs: container` (the default): a container of its own from the component's image, with the job's workspace mounted, so a granted secret is out of reach of earlier steps;
   - `runs: job`: inside the job's container, for setup and auth components that change the job.
@@ -14,9 +14,9 @@ Kiln has **components** (not "actions"), in two kinds:
 
 Step components can't use other step components; templates compose them.
 
-Components come from local paths in the repo (`./.kiln/components/<name>`) or from OCI registries, never from git. Published ones are OCI artifacts (one manifest: `component.yaml` as config, a tar of the files as the layer), pinned by digest in `kiln.lock`, and verified with Sigstore (keyless from known issuers, or org keys). Org policy limits sources, signers and who may ship `runs: job` components, and holds third-party versions back for a cooldown, counted from the verified signature's time (or the server's first sight of the digest), never from a date the publisher writes. Runners fetch component files through the server. Components reach forges only through Kiln's API.
+Components come from local paths in the repo (`./.hod/components/<name>`) or from OCI registries, never from git. Published ones are OCI artifacts (one manifest: `component.yaml` as config, a tar of the files as the layer), pinned by digest in `hod.lock`, and verified with Sigstore (keyless from known issuers, or org keys). Org policy limits sources, signers and who may ship `runs: job` components, and holds third-party versions back for a cooldown, counted from the verified signature's time (or the server's first sight of the digest), never from a date the publisher writes. Runners fetch component files through the server. Components reach forges only through Hod's API.
 
-Kiln maintains popular components and the data presets in **`components/`** in the Kiln repo, each versioned (`setup-go/v1.4.2`) and released independently of Kiln, signed with a Kiln project key whose public half is built into Kiln. Only the `kiln/` name prefix is built in; org policy can add others, and any other component is named by a full reference with its registry host.
+Hod maintains popular components and the data presets in **`components/`** in the Hod repo, each versioned (`setup-go/v1.4.2`) and released independently of Hod, signed with a Hod project key whose public half is built into Hod. Only the `hod/` name prefix is built in; org policy can add others, and any other component is named by a full reference with its registry host.
 
 The core provides components with: declared exports (`PATH`, env vars and files for later steps, checked at compile time; files that hold a secret exist only in steps granted it), inputs as env vars and files (never pasted into scripts), a cache interface, SARIF and JUnit reports, native execution on macOS and host executors, `post:` steps that always run, and compile-time checks of grants against `needs`.
 
@@ -24,7 +24,7 @@ Delivery order ([design/components.md](../components.md)): C1 the contract and l
 
 ## Consequences
 - Components are typed, least-privilege, cacheable when pure, and work offline and air-gapped.
-- Templates keep everything visible in `kiln plan` and the UI.
+- Templates keep everything visible in `hod plan` and the UI.
 - First-party components prove the format and give third parties real examples.
 - Pulling images for short steps is slow, so runners need aggressive image caching. `runs: job` components avoid the pull.
 - `runs: job` components have the job's full access, like `run:` steps: the job stays the security boundary.

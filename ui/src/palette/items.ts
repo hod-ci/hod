@@ -116,7 +116,7 @@ export interface Recent {
   href: string
 }
 
-const RECENT_KEY = 'kiln.palette.recent'
+const RECENT_KEY = 'hod.palette.recent'
 const MAX_RECENT = 8
 
 export function loadRecent(org: string): Recent[] {

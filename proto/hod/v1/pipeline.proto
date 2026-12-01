@@ -1,0 +1,537 @@
+syntax = "proto3";
+
+package hod.v1;
+
+// Pipeline is the compiled pipeline IR. Every source format compiles to it;
+// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
+//
+// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
+// image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
+// files.
+message Pipeline {
+  // Format version from the source file's top-level `version:` key.
+  uint32 version = 1;
+  // What starts a run of this pipeline.
+  Triggers triggers = 2;
+  // Named CEL values, in evaluation order (dependencies first).
+  repeated Var vars = 3;
+  // Jobs, sorted by job key (the name under `jobs:`), a matrix's instances
+  // in expansion order. Order of execution comes from `needs`.
+  repeated Job jobs = 4;
+  // Path of the source file, relative to the repo root.
+  string source_path = 5;
+  // The run's concurrency group (top-level `concurrency:`). Unset means
+  // none, except the built-in group of pull request runs; a policy of
+  // ALLOW with no group turns that off.
+  Concurrency concurrency = 6;
+}
+
+// Triggers lists the events that start a run. An unset trigger never fires.
+message Triggers {
+  // Push to a branch or tag.
+  PushTrigger push = 1;
+  // Pull request opened or updated.
+  PullRequestTrigger pull_request = 2;
+}
+
+// PushTrigger fires on pushes. With no filters it fires for every branch and
+// tag. With only branch filters, tag pushes don't fire, and the reverse.
+message PushTrigger {
+  // Branch name globs, for example "main" or "release/*".
+  repeated string branches = 1;
+  // Tag name globs, for example "v*".
+  repeated string tags = 2;
+}
+
+// PullRequestTrigger fires on pull request events.
+message PullRequestTrigger {
+  // Base branch globs. Empty means every base branch.
+  repeated string branches = 1;
+}
+
+// Var is a named CEL expression available as `vars.<name>`.
+message Var {
+  // Name without the `vars.` prefix.
+  string name = 1;
+  // The expression.
+  Expr expr = 2;
+}
+
+// Expr is a CEL expression, type-checked at compile time.
+message Expr {
+  // Source text.
+  string source = 1;
+  // CEL type name of the result, for example "bool" or "string".
+  string result_type = 2;
+  // Where the expression starts in the source file.
+  Location location = 3;
+}
+
+// Template is a string that may contain `${{ expr }}` parts.
+message Template {
+  // Literal and expression parts, in order.
+  repeated TemplatePart parts = 1;
+  // Where the template starts in the source file.
+  Location location = 2;
+}
+
+// TemplatePart is one literal or expression part of a Template.
+message TemplatePart {
+  // Literal text or an expression.
+  oneof part {
+    // Literal text.
+    string literal = 1;
+    // Expression whose result is converted to a string.
+    Expr expr = 2;
+  }
+}
+
+// Job is a unit of work scheduled onto one runner. A job with a matrix is
+// compiled into one Job per instance.
+message Job {
+  // Job name, unique within the pipeline: the job key, or for a matrix
+  // instance the key and its values, such as "test (linux, 1.22)".
+  string name = 1;
+  // Job keys that must succeed before this one starts. A key with a matrix
+  // stands for every one of its instances.
+  repeated string needs = 2;
+  // Runner labels; a runner pool must have all of them.
+  repeated string runs_on = 3;
+  // Container image (or the platform's native image type). Unset means the
+  // pool's default image.
+  Template image = 4;
+  // Run the job only if this evaluates to true. Unset means always.
+  Expr condition = 5;
+  // Environment variables for every step.
+  map<string, Template> env = 6;
+  // Steps, in order.
+  repeated Step steps = 7;
+  // Where the job is defined.
+  Location location = 8;
+  // The job gets its own Docker daemon and the docker CLI (`docker: true`).
+  // Only runners that allow it run such jobs (capability "dind").
+  bool docker = 9;
+  // Folders restored before the first step that runs and saved after the
+  // job succeeds (job-level `cache:`), with presets expanded.
+  repeated DependencyCache dependency_caches = 10;
+  // Set for an instance of a job with a matrix.
+  MatrixInstance matrix = 11;
+  // The job's concurrency group (job-level `concurrency:`), across runs.
+  Concurrency concurrency = 12;
+  // How long the job may run (`timeout:`), in milliseconds; 0 means the
+  // default: the server's, or `hod local run`'s.
+  uint64 timeout_ms = 13;
+  // When a job that didn't succeed runs again (`retry:`): the first rule
+  // that matches and has attempts left.
+  repeated RetryRule retry = 14;
+  // Failures that don't fail the run (`allow_failure:`). Unset: none.
+  AllowFailure allow_failure = 15;
+  // Containers that run beside the job for as long as it runs
+  // (`services:`), in the order written. They share the job's network
+  // namespace: steps reach them at localhost and at their name.
+  repeated Service services = 16;
+  // Set for a job made by a template component (job-level `uses:`).
+  JobTemplate template = 17;
+  // The template's inputs, as the caller gave them (`with:`), defaults
+  // filled in. Its expressions read them as `inputs.<name>`; each is
+  // evaluated in the job's context, so it may read what the job may.
+  repeated JobInput inputs = 18;
+  // Containers that watch or limit the job for as long as it runs
+  // (`guards:`). At most one is the job's gateway.
+  repeated Guard guards = 19;
+}
+
+// Guard is one `guards:` entry: a `lifetime: job` component.
+message Guard {
+  // The component.
+  Component component = 1;
+  // Its inputs (`with:`), defaults filled in.
+  map<string, Template> with = 2;
+}
+
+// JobTemplate records where a job made by a template comes from.
+message JobTemplate {
+  // The pipeline's job key that uses the template. A template with one job
+  // names it after the key; with several, each is "<key>/<job>".
+  string key = 1;
+  // The template's job this one is.
+  string job = 2;
+  // Where the template comes from: "./.hod/components/<name>" for a local
+  // one, the reference for a published one ("acme/templates/svc@v3").
+  string origin = 3;
+  // A published template, from `hod.lock` (empty for a local one).
+  PublishedComponent published = 4;
+}
+
+// JobInput is one input of a template, for the jobs it makes.
+message JobInput {
+  // Its name, a CEL identifier.
+  string name = 1;
+  // Its CEL type: "string", "bool", "int" or "list(string)".
+  string type = 2;
+  // Its value: text for a string, otherwise a literal in the output file
+  // format or a single expression of the type.
+  Template value = 3;
+}
+
+// Service is one `services:` entry: a container, such as a database, that
+// is started and ready before the job's first step and removed with it.
+message Service {
+  // Its name, a DNS label: also its hostname in the job.
+  string name = 1;
+  // Its image.
+  Template image = 2;
+  // Its environment.
+  map<string, Template> env = 3;
+  // Replaces the image's CMD when not empty.
+  repeated Template command = 4;
+  // Replaces the image's ENTRYPOINT when not empty.
+  repeated Template entrypoint = 5;
+  // Ports that must be listening before it counts as ready, when it has
+  // no `ready:` and its image no HEALTHCHECK. Empty: the image's EXPOSE.
+  repeated uint32 ports = 6;
+  // A command run in the service until it succeeds (`ready:`). Unset: the
+  // image's HEALTHCHECK, else its ports.
+  ReadyCheck ready = 7;
+  // How long it may take to be ready, in milliseconds; 0 means 60 s.
+  uint64 ready_timeout_ms = 8;
+  // Where it is defined.
+  Location location = 9;
+}
+
+// ReadyCheck is a service's `ready:` check.
+message ReadyCheck {
+  // Shell script run in the service with `sh -c`; ready once it exits 0.
+  string run = 1;
+}
+
+// RetryRule is one `retry:` rule.
+message RetryRule {
+  // What it retries; empty means every failure, timeout and error.
+  repeated RetryWhen when = 1;
+  // Only failures of a step with one of these exit codes; empty means any.
+  repeated int32 exit_codes = 2;
+  // How many more attempts it allows, from 1 to 10.
+  uint32 max = 3;
+}
+
+// RetryWhen is a kind of ending a `retry:` rule retries.
+enum RetryWhen {
+  // Not set.
+  RETRY_WHEN_UNSPECIFIED = 0;
+  // The pipeline's fault: a step failed (result `failure`).
+  RETRY_WHEN_FAILURE = 1;
+  // The job or a step ran out of time (`timed_out`).
+  RETRY_WHEN_TIMEOUT = 2;
+  // Hod's or the infrastructure's fault (`error`): setup, checkout, the
+  // runner.
+  RETRY_WHEN_ERROR = 3;
+}
+
+// AllowFailure says which failures of a job or step are allowed: they
+// don't fail the job (for a step) or the run (for a job).
+message AllowFailure {
+  // Every failure, timeout and error (`allow_failure: true`).
+  bool any = 1;
+  // Only failures of a step with one of these exit codes.
+  repeated int32 exit_codes = 2;
+}
+
+// Concurrency puts a run or a job into a concurrency group: the members of
+// a group, across the org's projects, run one at a time.
+message Concurrency {
+  // The group's name, evaluated when the run is planned. Unset only with
+  // policy ALLOW at the pipeline level.
+  Template group = 1;
+  // What happens when a member joins a busy group.
+  ConcurrencyPolicy policy = 2;
+}
+
+// ConcurrencyPolicy is what a member does when it joins a busy group. The
+// names are Temporal's schedule overlap policies.
+enum ConcurrencyPolicy {
+  // Not set: BUFFER_ALL.
+  CONCURRENCY_POLICY_UNSPECIFIED = 0;
+  // Wait, behind every member that joined earlier.
+  CONCURRENCY_POLICY_BUFFER_ALL = 1;
+  // Wait, and supersede the members waiting before it.
+  CONCURRENCY_POLICY_BUFFER_ONE = 2;
+  // Don't run if the group is busy: end superseded.
+  CONCURRENCY_POLICY_SKIP = 3;
+  // Supersede every other member, running or waiting, then run.
+  CONCURRENCY_POLICY_CANCEL_OTHER = 4;
+  // No group: run in parallel. At the pipeline level it turns off the
+  // built-in group of pull request runs.
+  CONCURRENCY_POLICY_ALLOW = 5;
+}
+
+// MatrixInstance is one combination of a job's `matrix:` values.
+message MatrixInstance {
+  // The job key the instance belongs to: what `needs`, `jobs.<name>` and
+  // `hod local run --job` name.
+  string job = 1;
+  // Its values, readable as `matrix.<key>`, in the order of their matrix
+  // entry's keys.
+  repeated MatrixValue values = 2;
+  // 1-based position in the job's expansion.
+  uint32 index = 3;
+  // A failed instance cancels the job's other instances (`fail_fast`).
+  bool fail_fast = 4;
+  // At most this many of the job's instances run at once; 0 means no limit
+  // (`max_parallel`).
+  uint32 max_parallel = 5;
+}
+
+// MatrixValue is one `matrix.<key>` value of an instance.
+message MatrixValue {
+  // The key.
+  string key = 1;
+  // The value, as written in the YAML.
+  string value = 2;
+}
+
+// DependencyCache is one job-level `cache:` entry: folders a job's steps
+// fill with downloads, such as cargo's registry. It never skips a step.
+message DependencyCache {
+  // Paths, expanded in the job's environment: `$VAR`, `${VAR}`,
+  // `${VAR:-default}` and a leading `~/`. Relative paths are in the
+  // workspace.
+  repeated string paths = 1;
+  // Workspace globs whose contents make the entry's key, such as
+  // `**/Cargo.lock`.
+  repeated string key_files = 2;
+  // The preset it came from, such as `hod/presets/cache/rust@builtin`;
+  // empty when written out in the pipeline.
+  string origin = 3;
+  // Where it is written.
+  Location location = 4;
+}
+
+// Step is one command in a job.
+message Step {
+  // Display name. Defaults to the first line of `run`.
+  string name = 1;
+  // Shell script. Never contains expressions; values come in through env.
+  string run = 2;
+  // Working directory, relative to the checkout.
+  string dir = 3;
+  // Environment variables for this step, added to the job's.
+  map<string, Template> env = 4;
+  // Run the step only if this evaluates to true. Unset means always.
+  Expr condition = 5;
+  // Content-addressed step cache. Unset means the step always runs.
+  StepCache cache = 6;
+  // Paths the step produces (`files:`), passed to jobs that need this one.
+  repeated string files = 7;
+  // Where the step is defined.
+  Location location = 8;
+  // Refs the step may push to, as globs on full ref names such as
+  // "refs/tags/v*" (ADR-0014). Empty: it can't push. Never granted on pull
+  // requests, and a step with push is never cached.
+  repeated string push = 9;
+  // How long the step may run (`timeout:`), in milliseconds; 0 means no
+  // limit of its own.
+  uint64 timeout_ms = 10;
+  // Failures of the step that don't fail its job (`allow_failure:`): later
+  // steps run.
+  AllowFailure allow_failure = 11;
+  // Typed values the step writes to `$HOD_OUTPUTS/<name>` (`outputs:`),
+  // read by the jobs that need this one as `jobs.<job>.outputs.<name>`.
+  repeated StepOutput outputs = 12;
+  // Secrets granted to the step (`secrets:`), the job's included: names
+  // only, never values. Each is a file in $HOD_SECRETS while the step
+  // runs. A step that has secrets is never cached.
+  repeated StepSecret secrets = 13;
+  // OIDC identity granted to the step (`identity:`), the job's included:
+  // each is a short-lived token signed by the server for one audience, a
+  // file in /run/hod/identity while the step runs, refreshed before it
+  // expires (secrets.md, phase S6). A step that has identity is never
+  // cached.
+  repeated StepIdentity identities = 14;
+  // Names the step for the steps after it in its job (`id:`), which read
+  // `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
+  string id = 15;
+  // The component the step runs (`uses:`), in place of `run`
+  // (design/components.md). Unset for a `run:` step.
+  Component component = 16;
+  // The component's inputs (`with:`), every one of them: defaults are
+  // filled in when the pipeline compiles. A string input's template renders
+  // to its text; a bool, int or list(string) one is a literal in the
+  // output file format (lists as a JSON array), or one expression of the
+  // input's type.
+  map<string, Template> with = 17;
+}
+
+// A step component, from its `component.yaml`.
+message Component {
+  // Where it comes from, as the pipeline wrote it after normalizing:
+  // "./.hod/components/<name>" for a local component, the reference for a
+  // published one ("hod/setup-go@v1").
+  string origin = 1;
+  // Its `name:`.
+  string name = 2;
+  // How it runs.
+  ComponentRuns runs = 3;
+  // Its image (`runs: container`); empty for `runs: job`.
+  string image = 4;
+  // What runs: a path relative to the component's directory, or, for
+  // `runs: container`, an absolute path in its image.
+  string entrypoint = 5;
+  // The shell that runs `entrypoint` when it's a script (`sh`, `bash`);
+  // empty to run it directly.
+  string shell = 6;
+  // "root" to run as root (`runs: container`); empty for the job's step
+  // user.
+  string user = 7;
+  // Its inputs and their types (the output types).
+  repeated StepOutput inputs = 8;
+  // The outputs it writes and their types.
+  repeated StepOutput outputs = 9;
+  // What it may change for the steps after it.
+  ComponentExports exports = 10;
+  // Commands the job's image must have (`runs: job`), checked before it
+  // starts.
+  repeated string requires = 11;
+  // Hosts it talks to (`needs.network`), for an egress guard (phase C3).
+  repeated string network = 12;
+  // Its cache (`cache:`): unset means never cached.
+  StepCache cache = 13;
+  // What runs at the end of the job, if the step started.
+  ComponentPost post = 14;
+  // A published component, from `hod.lock` (empty for a local one).
+  PublishedComponent published = 15;
+  // "job" for a guard, which runs for the whole job (`lifetime: job`);
+  // empty for a step component.
+  string lifetime = 16;
+  // A guard that is the job's gateway: its only route out and its DNS
+  // (`needs: {gateway: true}`).
+  bool gateway = 17;
+}
+
+// Where a published component's files come from, as `hod.lock` pins them.
+message PublishedComponent {
+  // Registry host and path: "ghcr.io/acme/deploy".
+  string repository = 1;
+  // The exact version the reference resolved to: "1.4.2".
+  string version = 2;
+  // The manifest digest: "sha256:<hex>". The files are fetched by it.
+  string digest = 3;
+  // Who signed it, as verified when it was locked: "key:hod",
+  // "keyless:<issuer>:<identity>", or "unsigned".
+  string signer = 4;
+}
+
+// How a step component runs.
+enum ComponentRuns {
+  COMPONENT_RUNS_UNSPECIFIED = 0;
+  // In a container of its own, with the job's workspace mounted.
+  COMPONENT_RUNS_CONTAINER = 1;
+  // Inside the job's container, or on the host, like a `run:` step.
+  COMPONENT_RUNS_JOB = 2;
+}
+
+// What a component may change for the steps after it (`exports:`).
+message ComponentExports {
+  // It may add directories to PATH.
+  bool path = 1;
+  // The environment variables it may set.
+  repeated string env = 2;
+  // Files it may write that hold a secret, placed only for the steps
+  // granted that secret.
+  repeated ExportFile files = 3;
+}
+
+// A file a component exports that holds a secret.
+message ExportFile {
+  // The file's name in $HOD_EXPORT_FILES: an identifier.
+  string name = 1;
+  // Where it's placed: "~/" and a path under the step's home.
+  string path = 2;
+  // The secret it holds: steps granted it get the file.
+  string secret = 3;
+}
+
+// A component's `post:`.
+message ComponentPost {
+  // What runs, as `Component.entrypoint`.
+  string entrypoint = 1;
+  // How long it may run, in milliseconds.
+  uint64 timeout_ms = 2;
+}
+
+// One OIDC identity granted to a step.
+message StepIdentity {
+  // The token's file name in /run/hod/identity: an identifier, unique in
+  // the step. `token` when the pipeline names none.
+  string name = 1;
+  // The token's `aud` claim: who it is for, such as sts.amazonaws.com or
+  // a Vault role's bound audience.
+  string audience = 2;
+}
+
+// One secret granted to a step.
+message StepSecret {
+  // The secret's name, matched exactly.
+  string name = 1;
+  // An environment variable the value is also put in. Empty: file only.
+  string env = 2;
+  // The file's name in $HOD_SECRETS; empty means `name`. A template's
+  // grants keep the template's own name here when the caller maps them to
+  // one of its secrets.
+  string file = 3;
+}
+
+// StepOutput is a typed value a step declares in `outputs:`.
+message StepOutput {
+  // Name, unique in the job: a CEL identifier.
+  string name = 1;
+  // CEL type: "string", "bool", "int" or "list(string)".
+  string type = 2;
+}
+
+// StepCache configures content-addressed caching of a step.
+message StepCache {
+  // File globs whose contents are part of the cache key.
+  repeated string inputs = 1;
+}
+
+// JobResult is what `jobs.<name>` reads in CEL expressions.
+message JobResult {
+  // One of "success", "failure", "skipped", "cancelled".
+  string result = 1;
+  // The values its steps wrote to their declared `outputs:`, by name: set
+  // only when it succeeded.
+  map<string, OutputValue> outputs = 2;
+}
+
+// OutputValue is a step output's value, of its declared type.
+message OutputValue {
+  // The value.
+  oneof kind {
+    // A `string` output.
+    string string = 1;
+    // A `bool` output.
+    bool bool = 2;
+    // An `int` output.
+    int64 int = 3;
+    // A `list(string)` output.
+    StringList list = 4;
+  }
+}
+
+// StringList is a list of strings.
+message StringList {
+  // The items, in order.
+  repeated string items = 1;
+}
+
+// Location points at a position in a source file.
+message Location {
+  // 1-based line.
+  uint32 line = 1;
+  // 1-based column.
+  uint32 column = 2;
+  // The file, relative to the repository's root, when it isn't the
+  // pipeline file: a template's component.yaml.
+  string file = 3;
+}

@@ -1,0 +1,95 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM cli_codes WHERE code_hash = $1\n               RETURNING expires_at > hod_now() AS \"live!\", org_id, user_id, name, role, days,\n                         pkce_challenge",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "cli_codes",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "cli_codes",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cli_codes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cli_codes",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "cli_codes",
+            "name": "days"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "pkce_challenge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cli_codes",
+            "name": "pkce_challenge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bedfe3a7b948ef4d3d51fbe38d042f3669f6fefb2636d16196a4abb6e2d5bfa7"
+}

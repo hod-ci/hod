@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO webhook_deliveries (org_id, id, forge, delivery_id, event, ref, sha,\n                                               body, status, reason, finished_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,\n                       CASE WHEN $11 THEN hod_now() END)\n               ON CONFLICT (org_id, forge, delivery_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "678aa49ade44aadbda391bfe92426a7756a67e288129d60a32a55fc6b3df6bef"
+}

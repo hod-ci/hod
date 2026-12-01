@@ -4,7 +4,7 @@ Written 2026-12-02 for phase A4 of [auth.md](../auth.md): the pages for org memb
 
 ## 1. What exists today
 
-- **Pages:** `/login` (providers, the admin token, codes), `/cli-login` (the consent page for `kiln login`), "not a member of any org yet" at `/`, and the org and project pages. There's no settings page of any kind.
+- **Pages:** `/login` (providers, the admin token, codes), `/cli-login` (the consent page for `hod login`), "not a member of any org yet" at `/`, and the org and project pages. There's no settings page of any kind.
 - **The UI doesn't know the caller's role.** It reads `GET /sessions/current` (the user, `server_admin`, and `orgs: [{org, role}]`), but nothing about project roles. A viewer sees Rerun, Cancel and "Run pipeline", and gets a 403 when they press them.
 - **Public projects can't be opened signed out.** `/$org` loads `GET /server` first, which needs a signed-in caller, so an anonymous visitor goes to `/login`. The API and the run page's first-screen data already allow anonymous reads of public projects (A1).
 - **API routes A4 builds on:**
@@ -35,9 +35,9 @@ The biggest gap. "Granting a role is the invitation" (decided 2026-11-30): the p
 | Woodpecker, Drone | no members of their own: repository access comes from the forge |
 | Concourse, Argo CD | config only (team auth, RBAC config map); no UI |
 
-Options for Kiln:
+Options for Hod:
 - **A. Owners search users.** Grafana's and GitLab's model. Simple, but every owner can list every account on the server, which is fine on one company's server and wrong for SaaS (ADR-0011: per-org data in one server).
-- **B. Invite links.** An owner makes a link carrying a role (and maybe projects), single-use or for N people, expiring in 7 days. Whoever opens it signs in through any provider and joins with that role. Needs no email sending (Kiln has none) and no user directory. It's a bearer secret, so: a `kiln_inv_` token in Kiln's format, step-up to create, shown once, audited, revocable, listed with who used it.
+- **B. Invite links.** An owner makes a link carrying a role (and maybe projects), single-use or for N people, expiring in 7 days. Whoever opens it signs in through any provider and joins with that role. Needs no email sending (Hod has none) and no user directory. It's a bearer secret, so: a `hod_inv_` token in Hod's format, step-up to create, shown once, audited, revocable, listed with who used it.
 - **C. Grant by identity before sign-in.** `github:octocat` is resolved to the numeric ID at grant time (as `[auth] server_admins` names people by stable ID), so the grant waits for that identity. Works for GitHub only: an OIDC subject isn't something an owner knows, and email is unsafe as a key (nOAuth, research/auth.md).
 - **D. Keep it as it is, and show the user ID** on the "not a member yet" page for them to send to an owner. Clumsy but needs nothing new.
 
@@ -53,7 +53,7 @@ Options for Kiln:
 | Argo CD | `can-i` endpoint per action; a long-open request asks to show the effective roles in "User Info" |
 
 Options:
-- **A. A role on each object:** `my_role` on `Project` (`read`/`run`/`manage`) and on `Org` (`viewer`/`member`/`owner`, or admin), computed by the same `authorize()`. The UI maps actions to roles with the permission table it already shares through `kiln-api`. Small, and covers every page.
+- **A. A role on each object:** `my_role` on `Project` (`read`/`run`/`manage`) and on `Org` (`viewer`/`member`/`owner`, or admin), computed by the same `authorize()`. The UI maps actions to roles with the permission table it already shares through `hod-api`. Small, and covers every page.
 - **B. Per-action answers:** `can: {RunTrigger: true, ProjectSettings: false, …}` or Buildkite's objects with a reason. More exact (step-up, token caps), but bigger responses and a second copy of the table on the wire.
 - **C. Nothing:** show every button and handle 403. What the UI does now.
 
@@ -86,11 +86,11 @@ Proposed:
 
 Needs from the API: `login`, `provider`, `email` and `last_sign_in_at` on members (a new `users.last_sign_in_at`, written at sign-in), and `rule_role`.
 
-**The role rule** (in General): a CEL text area, checked when saved (already). Teleport's `tctl sso test` shows, after a test sign-in, the claims the provider sent and the roles they map to; Grafana has nothing and people debug through logs. Options: plain editor with examples; **"Try it with your sign-in"**, which runs the rule against the claims from the owner's own latest sign-in (kept on their session row, deleted with it, shown only to them) and shows the role it would give; or storing every member's claims to preview who would change, which keeps more personal data than Kiln needs. Recommendation: the second.
+**The role rule** (in General): a CEL text area, checked when saved (already). Teleport's `tctl sso test` shows, after a test sign-in, the claims the provider sent and the roles they map to; Grafana has nothing and people debug through logs. Options: plain editor with examples; **"Try it with your sign-in"**, which runs the rule against the claims from the owner's own latest sign-in (kept on their session row, deleted with it, shown only to them) and shows the role it would give; or storing every member's claims to preview who would change, which keeps more personal data than Hod needs. Recommendation: the second.
 
 **Tokens:** a list with name, role cap, org, created, expires (amber under 7 days), last used, and Revoke. "New token" asks name, org, role (no higher than yours), days (30, at most the org's limit), then shows the token once with a copy button, as GitHub and GitLab do. No regenerate: make a new one and revoke the old. Owners' view adds the owner column. Expiry reminders by email wait for email.
 
-**Audit log:** GitHub's org log is a search box with qualifiers (`actor:`, `action:`, `created:`) and no free text; GitLab's has a member filter and a date range of at most 30 days. Kiln's run lists already have a filter bar whose filters live in the URL, so the same bar: Actor, Action (grouped: members, settings, secrets, runners, runs), Target text, and a date range, filtered on the server. Each row is a sentence ("maya gave alex the owner role in acme", "maya made app public") with the time; the details JSON opens below. Needs `actor`, `action`, `target`, `before`/`after` query parameters and an index on `(org_id, action, id)`.
+**Audit log:** GitHub's org log is a search box with qualifiers (`actor:`, `action:`, `created:`) and no free text; GitLab's has a member filter and a date range of at most 30 days. Hod's run lists already have a filter bar whose filters live in the URL, so the same bar: Actor, Action (grouped: members, settings, secrets, runners, runs), Target text, and a date range, filtered on the server. Each row is a sentence ("maya gave alex the owner role in acme", "maya made app public") with the time; the details JSON opens below. Needs `actor`, `action`, `target`, `before`/`after` query parameters and an index on `(org_id, action, id)`.
 
 **Project settings:** a Public switch with a plain statement of what becomes visible (runs, logs, job files; never secrets, settings or members), confirmed in a dialog. Project members: people from the org, a role, and the effective role shown beside it (`org default: run`), since a direct `read` below the default changes nothing.
 
@@ -98,7 +98,7 @@ Needs from the API: `login`, `provider`, `email` and `last_sign_in_at` on member
 
 ## 6. Tests
 
-- Playwright signs in through the fake OIDC provider (`kiln_server::testing::idp`), served by `examples/ui_e2e.rs` as a configured provider: sign-in, a step-up round trip on a member change, and the consent page of `kiln login`.
+- Playwright signs in through the fake OIDC provider (`hod_server::testing::idp`), served by `examples/ui_e2e.rs` as a configured provider: sign-in, a step-up round trip on a member change, and the consent page of `hod login`.
 - A viewer's screens: Rerun disabled with its reason, no Settings tab, ⌘K without actions, a direct URL to settings gives the "not allowed" page.
 - Signed out: a public project's run page opens; a private one sends to `/login`.
 - Invite links: create, join through the fake provider, used up, expired.

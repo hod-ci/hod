@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE org_invites SET revoked_at = hod_now()\n             WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6723a60b74d7fbe3dcf7d9e9c09390578fd3ec636932ff8f1f0eb4ec75bdd468"
+}

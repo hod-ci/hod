@@ -13,9 +13,9 @@ interface First {
   job?: Schemas['Job'] | null
 }
 
-/** Reads `#kiln-first` once, if the page has it, into `qc`. */
+/** Reads `#hod-first` once, if the page has it, into `qc`. */
 export function seedFirstScreen(qc: QueryClient, doc: Document = document) {
-  const el = doc.getElementById('kiln-first')
+  const el = doc.getElementById('hod-first')
   if (!el?.textContent) return
   el.remove()
   let first: First

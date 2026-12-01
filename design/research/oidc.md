@@ -1,6 +1,6 @@
 # OIDC identity for steps (secrets phase S6): research
 
-Prepared 2026-11-27 for phase S6 of [design/secrets.md](../secrets.md) (KIL-81). S6 makes Kiln an OIDC issuer. A step that is granted `identity:` gets a short-lived signed JWT, which it trades with AWS, GCP, Azure or Vault for credentials, so no long-lived cloud key has to be stored as a secret. This document covers what other CI systems do, what the clouds and Vault require of an issuer, the attacks seen in the wild, and the choices S6 has to make. The general secrets research is in [secrets.md](secrets.md) (its OIDC section is the short version of this one). Built on 2026-11-27 as decided in section 5: [ADR-0019](../adr/0019-oidc-issuer.md), and phase S6 of [design/secrets.md](../secrets.md).
+Prepared 2026-11-27 for phase S6 of [design/secrets.md](../secrets.md) (KIL-81). S6 makes Hod an OIDC issuer. A step that is granted `identity:` gets a short-lived signed JWT, which it trades with AWS, GCP, Azure or Vault for credentials, so no long-lived cloud key has to be stored as a secret. This document covers what other CI systems do, what the clouds and Vault require of an issuer, the attacks seen in the wild, and the choices S6 has to make. The general secrets research is in [secrets.md](secrets.md) (its OIDC section is the short version of this one). Built on 2026-11-27 as decided in section 5: [ADR-0019](../adr/0019-oidc-issuer.md), and phase S6 of [design/secrets.md](../secrets.md).
 
 ## 1. What the current plan says
 
@@ -15,7 +15,7 @@ From secrets.md, phase S6, as planned on 2026-11-25:
 Three findings below conflict with that plan:
 - **Azure supports only RS256** (section 3), not ES256.
 - **"As long as the step's timeout" is long.** Steps can have hour-long timeouts, and no other system's default goes that high except CircleCI's (one hour). Refreshing the file is the better answer (section 5, choice 2).
-- **pipeline-format.md is inconsistent.** Its component example uses `identity: true` for `kiln/npm-auth`, but the audience is supposed to be required, and npm doesn't trust self-hosted issuers anyway (section 3). That example has to change whatever S6 decides.
+- **pipeline-format.md is inconsistent.** Its component example uses `identity: true` for `hod/npm-auth`, but the audience is supposed to be required, and npm doesn't trust self-hosted issuers anyway (section 3). That example has to change whatever S6 decides.
 
 ## 2. Prior art: CI systems as issuers
 
@@ -50,11 +50,11 @@ Customization is also where one of Unit 42's attacks lives (section 4).
 | **GCP Workload Identity Federation** | yes, or the **JWKS uploaded** with `--jwk-json-path` (up to 8 keys) | **yes, by uploading the JWKS.** A fetched JWKS must be HTTPS and not self-signed | RS256, ES256 | attribute mapping and CEL conditions over the claims |
 | **Azure Entra** (federated credentials) | yes, from the discovery document | no | **RS256 only** ("other algorithms may work but haven't been tested") | exact match on issuer, subject and audience, case-sensitive. "Flexible" credentials (preview) add an expression language |
 | **Vault** (JWT auth) | `oidc_discovery_url`, **or `jwt_validation_pubkeys`** (PEM keys in its config) | **yes, with static keys** | RS*, ES*, EdDSA | `bound_subject`, `bound_claims`, `bound_audiences`. Since 1.17, `aud` must match `bound_audiences` exactly. A `jwt` role needs at least one binding |
-| **Registries** (PyPI, npm, crates.io trusted publishing) and **Sigstore Fulcio** | — | — | — | **Allow-lists of known issuers only.** A self-hosted Kiln can't be added. No trusted publishing, no keyless signing |
+| **Registries** (PyPI, npm, crates.io trusted publishing) and **Sigstore Fulcio** | — | — | — | **Allow-lists of known issuers only.** A self-hosted Hod can't be added. No trusted publishing, no keyless signing |
 
 What follows from the table:
 - **RS256 is the safe default.** Every consumer takes it, and GitLab signs with it. ES256 tokens are smaller and quicker to sign, but Azure doesn't support it.
-- **A private Kiln server can't reach AWS or Azure on its own.** Jenkins solves this with an alternate issuer: the server signs, and two static files (the discovery document and the JWKS) are served from a public bucket or page. The `iss` claim names that public URL. GCP and Vault can skip it by pasting in the keys.
+- **A private Hod server can't reach AWS or Azure on its own.** Jenkins solves this with an alternate issuer: the server signs, and two static files (the discovery document and the JWKS) are served from a public bucket or page. The `iss` claim names that public URL. GCP and Vault can skip it by pasting in the keys.
 - **Keys rotate through the JWKS.** Publish the next key before signing with it, and keep the old one published for the longest token lifetime plus the longest cache time verifiers use. Library cache defaults range from 10 minutes to 24 hours. Set `Cache-Control: max-age` on the JWKS, since Okta and others tell verifiers to honour it. GCP's uploaded keys don't rotate on their own: an admin who uploaded them has to upload again.
 
 ## 4. Attacks and mistakes
@@ -79,11 +79,11 @@ Each choice gives what others do and a recommendation.
 2. **Lifetime:** **5 minutes** (not the 10 recommended), refreshed, and never past the step's remaining time.
 3. **Subject:** `name@ID` like GitHub's: `org:NAME@ORG_ID:project:NAME@PROJECT_ID:ref:REF`, with the ref last and no templates. The GCP docs map `google.subject` from shorter claims, because of the 127-byte limit (section 6).
 4. **Issuer:** one per org.
-5. **Private servers:** an `oidc.issuer_url` setting plus `kiln-server oidc export`.
+5. **Private servers:** an `oidc.issuer_url` setting plus `hod-server oidc export`.
 6. **Key:** RS256, in Postgres under the KEK, rotated explicitly.
 7. **Audiences:** one, or a named list.
-8. **`kiln run`:** fails unless `--identity NAME=cmd:…|file:…` is given.
-9. **Rule:** no Kiln-side rule in S6.
+8. **`hod run`:** fails unless `--identity NAME=cmd:…|file:…` is given.
+9. **Rule:** no Hod-side rule in S6.
 
 ### 1. How the step gets its token
 
@@ -98,12 +98,12 @@ Each choice gives what others do and a recommendation.
 - **Megalodon** (May 2026, 5,500 repositories) and **wfx** (November 2026) injected workflows with `id-token: write` that mint tokens and try them against every cloud (StepSecurity, CSA).
 - **UNC6426** went from the s1ngularity npm compromise to AWS admin through GitHub-to-AWS OIDC (CSA, March 2026).
 
-A credential that mints on demand gives an attacker any audience, for as long as the job runs. A file gives the granted audience only, for minutes. GitHub's design fits GitHub's model: the job is the unit, any action can ask for any audience without the workflow changing, and the job already holds `GITHUB_TOKEN`. Kiln grants per step and already has the audience in the pipeline.
+A credential that mints on demand gives an attacker any audience, for as long as the job runs. A file gives the granted audience only, for minutes. GitHub's design fits GitHub's model: the job is the unit, any action can ask for any audience without the workflow changing, and the job already holds `GITHUB_TOKEN`. Hod grants per step and already has the audience in the pipeline.
 
 **Recommendation:**
-- **In S6:** a file at `/run/kiln/identity/<name>`, written at step start and refreshed by the supervisor at about 80% of its lifetime, with no minting from inside the job. This is the plan's design, plus the refresh.
+- **In S6:** a file at `/run/hod/identity/<name>`, written at step start and refreshed by the supervisor at about 80% of its lifetime, with no minting from inside the job. This is the plan's design, plus the refresh.
 - **Later, if needed:** a supervisor-served socket in the SPIFFE style that mints only the step's granted audiences, only while the step runs, and audits each mint. It adds no exposure beyond the file (a leftover process can read either). Run-time audiences are the one thing it adds, and nothing needs them yet.
-- **Not GitHub's contract.** It would put a credential that can mint tokens into the job, and its main users are registries and Sigstore, which don't trust Kiln.
+- **Not GitHub's contract.** It would put a credential that can mint tokens into the job, and its main users are registries and Sigstore, which don't trust Hod.
 
 ### 2. Lifetime
 
@@ -113,7 +113,7 @@ GitLab ties it to the job's timeout (5 minutes by default), Buildkite uses 5 min
 
 ### 3. The subject
 
-- **IDs only,** e.g. `org:ORG_ID:project:PROJECT_ID:ref:REF`. A project has one pipeline (`.kiln/pipeline.yaml`), so the plan's "pipeline" part adds nothing (CircleCI; Buildkite's `--subject-claim`). Renames can't break anything, and policies are harder to read.
+- **IDs only,** e.g. `org:ORG_ID:project:PROJECT_ID:ref:REF`. A project has one pipeline (`.hod/pipeline.yaml`), so the plan's "pipeline" part adds nothing (CircleCI; Buildkite's `--subject-claim`). Renames can't break anything, and policies are harder to read.
 - **Names with IDs,** like GitHub since July 2026: `org:acme@ORG_ID:project:web@PROJECT_ID:…`. Readable, but a rename breaks the trust policy (safely: access is lost, never gained).
 - **Names only** (Buildkite's default, GitHub before July 2026). Ruled out by section 4.
 
@@ -121,25 +121,25 @@ GitLab ties it to the job's timeout (5 minutes by default), Buildkite uses 5 min
 
 ### 4. One issuer, or one per org
 
-- **One per server** (GitHub, GitLab, Buildkite). A trust policy with no `sub` condition trusts every org on the server. That's harmless on a single-team install, and dangerous on a shared one or on Kiln's SaaS (ADR-0011).
-- **One per org,** `https://kiln.example/oidc/ORG_ID` (CircleCI). The most common mistake then exposes only that org's own projects. Each org's discovery document can point at the same key set, so there is no extra key to manage. Admins need one more ID in their configuration.
+- **One per server** (GitHub, GitLab, Buildkite). A trust policy with no `sub` condition trusts every org on the server. That's harmless on a single-team install, and dangerous on a shared one or on Hod's SaaS (ADR-0011).
+- **One per org,** `https://hod.example/oidc/ORG_ID` (CircleCI). The most common mistake then exposes only that org's own projects. Each org's discovery document can point at the same key set, so there is no extra key to manage. Admins need one more ID in their configuration.
 
 **Recommendation:** one per org, from the start, because changing the issuer later breaks every trust policy.
 
 ### 5. Servers that clouds can't reach
 
-AWS and Azure must fetch the JWKS from the issuer over HTTPS with a CA-signed certificate. Many self-hosted Kilns are private.
+AWS and Azure must fetch the JWKS from the issuer over HTTPS with a CA-signed certificate. Many self-hosted Hods are private.
 
 **Recommendation:**
 - An `oidc.issuer_url` setting, defaulting to `public_url`.
-- `kiln-server oidc export DIR`, which writes the discovery document and JWKS to host anywhere: S3, GCS, Pages. This is Jenkins's alternate issuer.
+- `hod-server oidc export DIR`, which writes the discovery document and JWKS to host anywhere: S3, GCS, Pages. This is Jenkins's alternate issuer.
 - Docs for GCP's JWKS upload and Vault's `jwt_validation_pubkeys`.
 
 ### 6. Algorithm, key storage and rotation
 
 - **Algorithm:** RS256, for Azure (section 3), and the plan changes from ES256. RS256 tokens are about 3× bigger, which doesn't matter here. ES256 could be added later as a second key in the JWKS.
 - **Storage:** in Postgres, wrapped by the KEK through the existing `KeyWrap` envelope (ADR-0018), so every server replica signs with the same key and a stolen database holds only ciphertext. The alternative is a key file like the KEK's. That's simpler, but replicas must share it, and rotating it means editing files.
-- **Rotation:** an explicit `kiln-server oidc rotate-key` that publishes the next key at once, signs with it after a delay longer than the JWKS `max-age`, and drops the old key once its last token has expired. This mirrors `rotate-key` for secrets (S3). Automatic rotation can come later; GitLab still has only an admin console snippet.
+- **Rotation:** an explicit `hod-server oidc rotate-key` that publishes the next key at once, signs with it after a delay longer than the JWKS `max-age`, and drops the old key once its last token has expired. This mirrors `rotate-key` for secrets (S3). Automatic rotation can come later; GitLab still has only an admin console snippet.
 
 **Recommendation:** RS256, key in Postgres under the KEK, explicit rotation.
 
@@ -147,18 +147,18 @@ AWS and Azure must fetch the JWKS from the issuer over HTTPS with a CA-signed ce
 
 GitLab allows several tokens per job, each with its own audience, while GitHub and Buildkite let a step ask any number of times. A deploy step may need both AWS and Vault.
 
-**Recommendation:** `identity:` takes one `{ audience }` or a list of `{ name, audience }`. Each becomes `/run/kiln/identity/<name>` (the default name is `token`), and `KILN_IDENTITY_TOKEN_FILE` points at the first. Kiln sets no AWS or GCP variables itself: the cloud components (`kiln/aws-credentials`) do that.
+**Recommendation:** `identity:` takes one `{ audience }` or a list of `{ name, audience }`. Each becomes `/run/hod/identity/<name>` (the default name is `token`), and `HOD_IDENTITY_TOKEN_FILE` points at the first. Hod sets no AWS or GCP variables itself: the cloud components (`hod/aws-credentials`) do that.
 
-### 8. `kiln run`
+### 8. `hod run`
 
 Locally there's no server to sign tokens, and a laptop shouldn't get a production identity anyway.
 
 - act runs GitHub's OIDC steps without a token, and they fail.
 - Dagger has no OIDC.
 
-**Recommendation:** a step granted `identity:` fails in `kiln run` with a clear message, unless the user passes `--identity NAME=cmd:…` (for example `cmd:gcloud auth print-identity-token`) or `file:…`. These are the same providers as `--secret`.
+**Recommendation:** a step granted `identity:` fails in `hod run` with a clear message, unless the user passes `--identity NAME=cmd:…` (for example `cmd:gcloud auth print-identity-token`) or `file:…`. These are the same providers as `--secret`.
 
-### 9. Kiln-side rules for identity
+### 9. Hod-side rules for identity
 
 Secrets have a server-side CEL release rule. Should identity have one too, such as "only on the default branch"? GitHub has environments for this, and GitLab has `ref_protected` in claims. The cloud's trust policy already checks claims, and two places to configure the same rule confuse people.
 
@@ -172,7 +172,7 @@ Researched 2026-11-27, from the JWT BCP (RFC 8725, and its update draft-ietf-oau
 
 **The biggest finding.** GCP maps `google.subject` from the token, usually straight from `assertion.sub`, and refuses a mapped value longer than **127 bytes**. GitHub users hit it with long repository and branch names (google-github-actions/auth troubleshooting), and GitLab had an incident over it (gitlab#580605, long branch names).
 
-Kiln's IDs are UUIDs, 36 characters each, where GitHub's are short numbers. Org and project names can be 100 characters (`is_valid_name`). Counting:
+Hod's IDs are UUIDs, 36 characters each, where GitHub's are short numbers. Org and project names can be 100 characters (`is_valid_name`). Counting:
 
 | Subject | Length |
 |---|---|
@@ -190,11 +190,11 @@ Option 3 is what GitHub users do today. It works with any subject, so `name@ID` 
 
 ### Issuer URL and discovery
 
-- **Discovery appends to the issuer's path:** issuer `https://kiln.example/oidc/ORG_ID` is discovered at `https://kiln.example/oidc/ORG_ID/.well-known/openid-configuration` (Discovery §4). OAuth's RFC 8414 *inserts* the well-known part after the host instead. Clouds follow OIDC, so serve the OIDC form. Strip a trailing `/` before appending (Discovery §4.1).
-- **`iss` must be byte-identical everywhere:** in the token, in the discovery document's `issuer`, and in the provider URL the admin types into AWS or Azure, with no trailing slash (Discovery §3). The AWS CLI and the SDKs treat a trailing slash differently ("No OpenIDConnect provider found"), and Azure fails on a stray space. Kiln should print the exact issuer (`kiln org show`, the docs' copy-paste blocks) and never accept a configured issuer ending in `/`.
+- **Discovery appends to the issuer's path:** issuer `https://hod.example/oidc/ORG_ID` is discovered at `https://hod.example/oidc/ORG_ID/.well-known/openid-configuration` (Discovery §4). OAuth's RFC 8414 *inserts* the well-known part after the host instead. Clouds follow OIDC, so serve the OIDC form. Strip a trailing `/` before appending (Discovery §4.1).
+- **`iss` must be byte-identical everywhere:** in the token, in the discovery document's `issuer`, and in the provider URL the admin types into AWS or Azure, with no trailing slash (Discovery §3). The AWS CLI and the SDKs treat a trailing slash differently ("No OpenIDConnect provider found"), and Azure fails on a stray space. Hod should print the exact issuer (`hod org show`, the docs' copy-paste blocks) and never accept a configured issuer ending in `/`.
 - **Build the issuer from configuration, never from the request's `Host` header.** A server reached under an internal name would otherwise serve a document whose `issuer` doesn't match (the Flipt/go-oidc report). Worse, an attacker-chosen `Host` could poison a cache.
 - **The discovery document is minimal and valid.** A full OpenID provider must have `authorization_endpoint`, but CI issuers (GitHub, Buildkite) leave it out, and AWS, GCP and Vault don't ask for it. Always include `issuer`, `jwks_uri`, `response_types_supported`, `subject_types_supported`, and `id_token_signing_alg_values_supported` (which must contain RS256), plus `claims_supported`. Leave out every empty array (Discovery §4.2).
-- **HTTPS everywhere** (Discovery §3), with a CA-signed certificate (GCP refuses self-signed ones, and AWS falls back to thumbprints). Kiln's built-in TLS (phase 7) is fine if its certificate comes from a public CA. Otherwise use the static export (choice 5).
+- **HTTPS everywhere** (Discovery §3), with a CA-signed certificate (GCP refuses self-signed ones, and AWS falls back to thumbprints). Hod's built-in TLS (phase 7) is fine if its certificate comes from a public CA. Otherwise use the static export (choice 5).
 - **The discovery and JWKS endpoints take no credentials,** and the clouds fetch them from the internet. Kubernetes has to bind its discovery role to `system:unauthenticated` for this, a common stumbling block. Rate-limit them and serve them from memory.
 
 ### Tokens
@@ -202,9 +202,9 @@ Option 3 is what GitHub users do today. It works with any subject, so `name@ID` 
 - **One key, one algorithm** (RFC 8725 §3.1). A JWK carries `kty: RSA`, `use: sig`, `alg: RS256` and a `kid`. The RFC 7638 thumbprint is the usual `kid`, and it is stable across restarts. RSA keys are at least 2048 bits (RFC 7518); GitHub and GitLab use 2048.
 - **No private parameters in the JWKS** (`d`, `p`, `q`…; Discovery §3). Serialize the public key only, and test that no `d` appears.
 - **Encode the modulus with the fewest octets,** with no leading zero byte (RFC 7517; the Nimbus and CXF bugs). Encoding `n` and `e` by hand is where this goes wrong. Decoding the JWKS with a second library in the tests catches it.
-- **`aud` is always set and always required** (RFC 8725 §3.9). Kiln has many relying parties, so a token for Vault must never pass at AWS.
+- **`aud` is always set and always required** (RFC 8725 §3.9). Hod has many relying parties, so a token for Vault must never pass at AWS.
 - **No `azp` claim.** AWS checks `azp` instead of `aud` when it's present.
-- **Keep it apart from Kiln's other JWTs** (RFC 8725 §3.12, cross-JWT confusion). Kiln signs GitHub App JWTs with the app's key and verifies runner assertions signed by runners. OIDC tokens get their own key, their own `iss` and `aud`, and a `typ`. The bis draft says `typ: JWT` isn't real explicit typing, but GitHub, GitLab and Buildkite all send `JWT` and the clouds expect it. So send `JWT`, and rely on the distinct key and issuer for separation.
+- **Keep it apart from Hod's other JWTs** (RFC 8725 §3.12, cross-JWT confusion). Hod signs GitHub App JWTs with the app's key and verifies runner assertions signed by runners. OIDC tokens get their own key, their own `iss` and `aud`, and a `typ`. The bis draft says `typ: JWT` isn't real explicit typing, but GitHub, GitLab and Buildkite all send `JWT` and the clouds expect it. So send `JWT`, and rely on the distinct key and issuer for separation.
 - **Treat every claim value as attacker input** (bis §3.10). Org and project names are limited to `[A-Za-z0-9._-]`, so they can't contain `:` or `@`, and git refs can't contain `:`. Refs *can* contain `@` and most other characters, which is why the ref goes last in `sub`.
 - **Times:** `iat` now, `exp` short, and `nbf` a little in the past for clock skew. The clocks are AWS's and Google's, not the runner's.
 - **Only short-lived tokens:** Vault's JWT auth doesn't call back to the issuer, so a token can't be revoked. Its docs ask for short lifetimes for exactly this reason, which supports choice 2.
@@ -214,8 +214,8 @@ Option 3 is what GitHub users do today. It works with any subject, so `name@ID` 
 
 - **Rotation as in section 3:** publish the next key first, then sign with it, then retire the old key after the longest lifetime plus the JWKS `max-age`. A self-hosted Kubernetes issuer's most common outage is changing the signing key and the published JWKS separately.
 - **GCP uploads and Vault static keys don't follow rotation.** `rotate-key` must say so, and print the new JWKS for whoever pasted the old one.
-- **Clouds fetch at exchange time,** so a Kiln outage, or a JWKS behind a firewall, fails deploys that need no other part of Kiln. The static export (choice 5) also helps here: S3 is up when Kiln isn't.
-- **Trust policies are the user's half, and most failures are there** (section 4). Kiln's share: docs whose every example checks `sub` and `aud`, a warning that the issuer alone is never enough, and maybe later a `kiln oidc check-policy` that lints an AWS trust policy.
+- **Clouds fetch at exchange time,** so a Hod outage, or a JWKS behind a firewall, fails deploys that need no other part of Hod. The static export (choice 5) also helps here: S3 is up when Hod isn't.
+- **Trust policies are the user's half, and most failures are there** (section 4). Hod's share: docs whose every example checks `sub` and `aud`, a warning that the issuer alone is never enough, and maybe later a `hod oidc check-policy` that lints an AWS trust policy.
 
 ## 7. Smaller points, not contested
 
@@ -226,7 +226,7 @@ Option 3 is what GitHub users do today. It works with any subject, so `name@ID` 
 - **Crate:** `jsonwebtoken` 11 with its `aws_lc_rs` backend, since aws-lc-rs is already in the server for secrets. aws-lc-rs signs RS256 itself. The public key's `n` and `e` go into the JWK by hand, because `jsonwebtoken`'s JWK module is for reading keys.
 - **End-to-end test:** a Vault dev container with JWT auth, given `jwt_validation_pubkeys` (no HTTPS needed), a role with `bound_audiences` and `bound_subject`, and a step that logs in with `vault write auth/jwt/login`.
 - **Docs:** trust policies for AWS (`StringEquals` on `aud` and `sub`), GCP (an attribute condition on `assertion.sub`), Azure (a federated credential with the exact subject) and Vault, each checking `sub`. Plus a warning box: "never trust the issuer alone".
-- **Fix pipeline-format.md:** `kiln/npm-auth` can't use identity (registries don't trust self-hosted issuers), and `identity: true` contradicts the required audience.
+- **Fix pipeline-format.md:** `hod/npm-auth` can't use identity (registries don't trust self-hosted issuers), and `identity: true` contradicts the required audience.
 
 ## Sources
 

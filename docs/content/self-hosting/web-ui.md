@@ -15,10 +15,10 @@ The server serves the web UI at its root, `http://localhost:8080/` in the quick 
 Keys on the lists: `j` and `k` move, `↵` opens, `r` reruns the selected run's failed jobs, `/` filters, `N` runs the pipeline. **⌘K** (Ctrl+K) anywhere opens a search over runs, their failed jobs and projects, scoped to the project you're in until `⌫` removes the scope; `>` lists only actions, such as rerunning, running the pipeline or switching the theme. Searching the text of logs across runs isn't there yet.
 
 ```sh
-kiln ui                       # opens the UI in a browser, already signed in
-kiln ui --no-open             # prints the link instead: it works once, within a minute
+hod ui                       # opens the UI in a browser, already signed in
+hod ui --no-open             # prints the link instead: it works once, within a minute
 ```
 
-Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `KILN_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `KILN_ADMIN_TOKEN` changes. Behind a reverse proxy, keep `KILN_PUBLIC_URL` the address people open, and pass the `Origin` and `Sec-Fetch-*` headers through. The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
+Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `HOD_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `HOD_ADMIN_TOKEN` changes. Behind a reverse proxy, keep `HOD_PUBLIC_URL` the address people open, and pass the `Origin` and `Sec-Fetch-*` headers through. The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
 
-The image has the UI built in. A server built from source has it only with `just ui-build` and then `cargo build -p kiln-server --features ui`; without it, pages say so and the API works as before.
+The image has the UI built in. A server built from source has it only with `just ui-build` and then `cargo build -p hod-server --features ui`; without it, pages say so and the API works as before.

@@ -1,6 +1,6 @@
 # Logs: rows, the terminal model and the viewer
 
-How Kiln turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
+How Hod turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
 
 Built in UI phase 2 (2026-11-29); the viewer (section 8) in UI phase 4 (2026-11-30); the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
 
@@ -13,7 +13,7 @@ Background: how Buildkite, GitHub Actions and GitLab render logs and where they 
 1. **The server interprets the terminal output, once.** A terminal model in the log hub, in Rust, turns raw bytes into **rows** as chunks arrive. Browsers, the API, agents and search all see the same rows.
 2. **A log is not a screen.** The model is a growing list of rows with a small **live area** at the bottom, where `\r` and cursor movement can still rewrite text. Rows above it are final.
 3. **A row gets its line number when it becomes final, and keeps it forever.** `#L142` means the same line in the UI, the API, the CLI and a triage citation. Rows are stored, never recomputed.
-4. **Raw bytes stay.** `kiln logs` in a terminal and "download raw" get exactly what the program printed.
+4. **Raw bytes stay.** `hod logs` in a terminal and "download raw" get exactly what the program printed.
 5. **The same pass builds the rest:** a summary for the minimap, a search index, and an index from row numbers to storage positions.
 6. **The viewer is simple because the server did the hard part.** React for the frame, and a small hand-written log body that reuses about 100 row elements and sets their text with `textContent`. Never `innerHTML`.
 7. **Everything has a cap.** Logs are untrusted input; hostile output can't use unbounded memory, crash the log hub, or run code in a viewer's browser.
@@ -48,10 +48,10 @@ A real terminal is a fixed grid (say 120×40) that programs can write anywhere o
 ```
  row 1838  Compiling serde v1.0.219            ┐
  row 1839  Compiling tokio v1.48.0             │ final: numbered, never change
- row 1840  Compiling kiln-engine v0.1.0        ┘
+ row 1840  Compiling hod-engine v0.1.0        ┘
  ───────────────────────────────────────────────
  (live)    Building [=======>      ] 412/731   ┐ live area (last 50 rows):
- (live)    ⠙ Checking kiln-server              ┘ the cursor can still move here
+ (live)    ⠙ Checking hod-server              ┘ the cursor can still move here
 ```
 
 - **The live area is the last 50 rows.** Cursor movement is clamped to it: moving up from its top row stays on its top row. That bounds memory and makes everything above it final.
@@ -63,7 +63,7 @@ Live viewers see the live area as provisional rows that may still change (sectio
 
 ### Parsing: the `vte` crate
 
-[`vte`](https://crates.io/crates/vte) is Alacritty's parser for terminal escape sequences, a state machine after Paul Williams' DEC parser. It splits bytes into printable characters, control bytes (`\r`, `\n`, backspace, tab) and escape sequences (CSI, OSC, ESC), and keeps its state between calls, so a sequence cut in two by a chunk boundary still parses. Full emulators (`alacritty_terminal`, `vt100`) model a fixed screen and scrollback, which is the wrong shape for a log, so Kiln uses only the parser and writes the model itself.
+[`vte`](https://crates.io/crates/vte) is Alacritty's parser for terminal escape sequences, a state machine after Paul Williams' DEC parser. It splits bytes into printable characters, control bytes (`\r`, `\n`, backspace, tab) and escape sequences (CSI, OSC, ESC), and keeps its state between calls, so a sequence cut in two by a chunk boundary still parses. Full emulators (`alacritty_terminal`, `vt100`) model a fixed screen and scrollback, which is the wrong shape for a log, so Hod uses only the parser and writes the model itself.
 
 ### Applying the input
 
@@ -102,7 +102,7 @@ A final row is:
 | `ts` | Unix milliseconds of its first byte |
 | `part` | `setup`, a step index, or a service name; services have logs of their own with their own numbers |
 | `group` | The innermost group it belongs to (section 4), if any |
-| `flags` | `kiln` (a message from Kiln itself), `cut` (longer than 64 KiB), `rewritten` (with a count). Later: `masked` (contains a masked secret) and `stderr` (section 9), which need the runner to say so |
+| `flags` | `hod` (a message from Hod itself), `cut` (longer than 64 KiB), `rewritten` (with a count). Later: `masked` (contains a masked secret) and `stderr` (section 9), which need the runner to say so |
 | `mark` | `error`, `warning` or `notice`, with the file, line, column and title, when the program tagged the row (section 4) |
 | `cols` | Its width in terminal columns, for exact wrapped heights (section 8) |
 | `spans` | The text as runs of one style each |
@@ -117,14 +117,14 @@ Styles repeat a lot, so stored and sent rows refer to a per-log style table rath
 ### Groups
 
 - **Steps are the top level.** The setup and each step are groups, from the runner's `StepStarted`/`StepFinished` events, not from text.
-- **Groups inside a step** come from GitHub's `::group::name` / `::endgroup::`, the one tag syntax Kiln reads (section 11, decision 6). Markers are recognised on final rows' plain text. A `::group::` row becomes the group's header row, showing its name; the `::endgroup::` row isn't a row at all.
+- **Groups inside a step** come from GitHub's `::group::name` / `::endgroup::`, the one tag syntax Hod reads (section 11, decision 6). Markers are recognised on final rows' plain text. A `::group::` row becomes the group's header row, showing its name; the `::endgroup::` row isn't a row at all.
 - Groups nest. A group that never ends is closed by its step's end.
 - A step's group appears with its first final row: a running step whose output is all still in the live area has none yet.
 - Not read: GitLab's `section_start`/`section_end` markers (they could come later; they hide in a terminal behind `\r` and an erase, so the model would have to catch them before the erase) and Buildkite's `---`, `+++` and `~~~`, which a `git diff` in the log (`--- a/file`, `+++ b/file`) would turn into groups.
 
-### Kiln's own messages
+### Hod's own messages
 
-What Kiln itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying) is flagged `kiln` and shown differently from program output. The engine reports each of these messages apart from program output, and the runner sends it as a chunk of its own with `kiln: true` on its `LogChunk`, so a program can't fake one by printing `kiln: …`. The executors' few messages of their own (a step's timeout, image pulls) still arrive as program output. Fully structured messages, which agents could read without parsing English, can come later.
+What Hod itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying) is flagged `hod` and shown differently from program output. The engine reports each of these messages apart from program output, and the runner sends it as a chunk of its own with `hod: true` on its `LogChunk`, so a program can't fake one by printing `hod: …`. The executors' few messages of their own (a step's timeout, image pulls) still arrive as program output. Fully structured messages, which agents could read without parsing English, can come later.
 
 ### Marks: errors and warnings are tagged, never guessed
 
@@ -138,7 +138,7 @@ A row is an error, a warning or a notice only when the program that printed it s
 
 The command row becomes a row showing the message, with `mark` set to its level, file, line, column and title. Many tools print this format already (`ruff --output-format=github`, ESLint and Biome's GitHub reporters, golangci-lint), so they need nothing new. `::stop-commands::TOKEN` turns commands off until `::TOKEN::`, as on GitHub, for printing untrusted text that might contain them.
 
-Kiln doesn't guess. LLM triage tools find error lines with keyword lists (`error`, `fatal`, `panic`, …) plus a diff against recent successful runs (LogSage; SAP HANA's study), and both report false positives that a careful filter then removes. Guessed lines can come later with triage, stored as hints next to the rows, never as marks. A failed job with no marks opens at the end of its failed step, where most failures show (Buildkite's MCP server recommends its tail tool for that reason).
+Hod doesn't guess. LLM triage tools find error lines with keyword lists (`error`, `fatal`, `panic`, …) plus a diff against recent successful runs (LogSage; SAP HANA's study), and both report false positives that a careful filter then removes. Guessed lines can come later with triage, stored as hints next to the rows, never as marks. A failed job with no marks opens at the end of its failed step, where most failures show (Buildkite's MCP server recommends its tail tool for that reason).
 
 Marks are presentation only: they never change a job's result.
 
@@ -158,7 +158,7 @@ The byte endpoints stay as they are. Rows are added next to them:
 | `GET …/jobs/{job}/rows/overview?buckets=` | The summary the minimap draws: per bucket (up to 2,000), its rows, errors, warnings, the step, and the time range; and the first error |
 | `GET …/jobs/{job}/groups` | The group tree with each group's line range, steps titled with their names, for the step list and folding |
 
-All of them take `?attempt=`, and the same exist for services. All are experimental (`x-kiln-stability`). `plain` and the spans are both in every row; `?fields=plain` leaves out the spans and styles for agents and scripts. Live rows are numbered 0. Details in [rest-api.md](rest-api.md), section 5.
+All of them take `?attempt=`, and the same exist for services. All are experimental (`x-hod-stability`). `plain` and the spans are both in every row; `?fields=plain` leaves out the spans and styles for agents and scripts. Live rows are numbered 0. Details in [rest-api.md](rest-api.md), section 5.
 
 ## 6. Storage
 
@@ -168,7 +168,7 @@ All of them take `?attempt=`, and the same exist for services. All are experimen
   - `log_groups` and `log_marks`: the group tree with line ranges, and the marked rows. Both are small and capped (section 7).
 - **When the attempt ends,** segments are merged into ones of about 4,096 rows, written one after another into one blob per log (`logs/{job}/{attempt}.rows`), and the segment table keeps each one's place in the blob. That index is what lets the viewer jump to row 1,500,000 without reading the rest, which was the open question about reading compressed logs in the middle.
 - **The overview** comes from the segments' counts and the marks. **Search** is a scan of the `plain` text segment by segment (fast enough for most logs), with an n-gram index added if large logs need it.
-- The raw blob stays, for "download raw" and `kiln logs`.
+- The raw blob stays, for "download raw" and `hod logs`.
 - **Logs from before rows existed** get their rows built once from the raw blob the first time they are read, with step boundaries and times from the `steps` table, and are stored like any other.
 
 ## 7. Limits
@@ -183,7 +183,7 @@ Logs come from untrusted programs. Every structure has a cap, and hitting one is
 | Style table | 4,096 styles per log | Further new styles fall back to the default style |
 | Groups | 10,000 per log | Further group markers stay plain text |
 | Marks | 10,000 per log | Further workflow commands stay plain text |
-| Log size | 100 MiB per attempt, `KILN_LOG_LIMIT` (per org later) | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
+| Log size | 100 MiB per attempt, `HOD_LOG_LIMIT` (per org later) | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
 
 Ignored sequences are counted per log, so a program the model handles badly shows up in the numbers rather than as silent garbage.
 
@@ -195,7 +195,7 @@ Built in UI phase 4 (2026-11-30), in `ui/src/log/`: the body (`body.ts`) with ex
 
 - **React for the frame:** the toolbar, the step and group list, the search box, the attempt switcher and the minimap.
 - **The log body is its own small component.** It keeps a pool of about 100 row elements. Scrolling and streaming never create or remove elements: they set each row's spans with `textContent` and move the rows. No HTML parsing, no React work per row, nothing new for the garbage collector. VS Code's editor and xterm.js's DOM renderer work this way.
-- **Long lines wrap by default,** as every major CI viewer does (GitHub, Buildkite, Bitbucket), with a toggle that's remembered. GitHub's write-up says *estimating* the heights of wrapped lines cut lines off in their viewer. Kiln doesn't estimate: the log font is monospace and the model knows every row's width in columns (section 2), so a row's height is `ceil(columns / visible columns)` lines, exact before anything renders, and recomputed when the viewer is resized.
+- **Long lines wrap by default,** as every major CI viewer does (GitHub, Buildkite, Bitbucket), with a toggle that's remembered. GitHub's write-up says *estimating* the heights of wrapped lines cut lines off in their viewer. Hod doesn't estimate: the log font is monospace and the model knows every row's width in columns (section 2), so a row's height is `ceil(columns / visible columns)` lines, exact before anything renders, and recomputed when the viewer is resized.
 
 ### Opening and following
 
@@ -228,7 +228,7 @@ A strip beside the scrollbar, drawn with Canvas2D from `rows/overview`: step ban
 
 ## 9. Safety
 
-- **Log text is never HTML.** Rows travel as JSON and the viewer sets text with `textContent`, so a test printing `<img src=x onerror=…>` prints exactly that. Buildkite's `terminal-to-html`, which produces HTML, says in its README that its output isn't hardened against XSS and should be sanitised; Kiln avoids the question by never producing HTML.
+- **Log text is never HTML.** Rows travel as JSON and the viewer sets text with `textContent`, so a test printing `<img src=x onerror=…>` prints exactly that. Buildkite's `terminal-to-html`, which produces HTML, says in its README that its output isn't hardened against XSS and should be sanitised; Hod avoids the question by never producing HTML.
 - **Links** are `http` and `https` only, open in a new tab with `rel="noopener noreferrer"`, and show their target on hover.
 - **Secrets** are masked on the runner before bytes leave it, as today, so rows, search, copy and downloads never see them.
 - **Agents** get log text only as labelled data fields, never in tool descriptions or messages ([ai-agents.md](research/ai-agents.md), idea 9).
@@ -245,13 +245,13 @@ A strip beside the scrollbar, drawn with Canvas2D from `rows/overview`: step ban
 
 Taken 2026-11-29 as defaults that match what other CI systems do:
 
-1. **Long lines wrap by default,** with a remembered toggle (section 8). GitHub, Buildkite and Bitbucket wrap; Kiln's monospace rows make wrapped heights exact.
-2. **The log limit is 100 MiB per attempt,** an org setting. A job past it fails with reason `log_limit` and keeps what came before. GitLab's default is the same 100 MB and fails the job; Buildkite's is 1 GiB and cancels the job. Kiln keeps a running attempt's chunks in Postgres, which argues for the lower default.
+1. **Long lines wrap by default,** with a remembered toggle (section 8). GitHub, Buildkite and Bitbucket wrap; Hod's monospace rows make wrapped heights exact.
+2. **The log limit is 100 MiB per attempt,** an org setting. A job past it fails with reason `log_limit` and keeps what came before. GitLab's default is the same 100 MB and fails the job; Buildkite's is 1 GiB and cancels the job. Hod keeps a running attempt's chunks in Postgres, which argues for the lower default.
 3. **The first version has all of section 2:** colours and styles, `\r`, cursor movement and erasing, OSC 8 links and the alternate screen. With `vte` parsing, links and the alternate screen are a few cases each. Inline images come later.
 4. **Rewritten text isn't kept as rows.** A progress bar redrawn 300 times is one row flagged `rewritten`; the raw log keeps every version. (Buildkite's MCP server keeps lines that were printed and then cleared; an agent that needs them can read the raw log.)
 5. **Rows are built in the log hub,** not on the runner: one place and one version of the model, and runners stay simple.
-6. **Errors and warnings are tagged, never guessed** (section 4): GitHub's workflow commands are the one tag syntax, for marks and groups alike, because tools already print it. A Kiln escape sequence of its own, invisible in a terminal, waits for a need that GitHub's commands can't meet.
-7. **Kiln's own messages are a flag on the runner's chunk,** not text a program could print.
+6. **Errors and warnings are tagged, never guessed** (section 4): GitHub's workflow commands are the one tag syntax, for marks and groups alike, because tools already print it. A Hod escape sequence of its own, invisible in a terminal, waits for a need that GitHub's commands can't meet.
+7. **Hod's own messages are a flag on the runner's chunk,** not text a program could print.
 
 ## Sources
 

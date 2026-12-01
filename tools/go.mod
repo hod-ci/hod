@@ -1,4 +1,4 @@
-module github.com/itayporezky/kiln/tools
+module github.com/hod-ci/hod/tools
 
 go 1.27.4
 

@@ -259,7 +259,7 @@ export class LogBody {
     el.className = [
       'log-line',
       e.kind === 'live' && 'log-live',
-      row?.kiln && 'log-kiln',
+      row?.hod && 'log-hod',
       row?.mark && `log-${row.mark.level}`,
       sel && 'log-sel',
       n && n === s.current && 'log-current',
@@ -299,7 +299,7 @@ export class LogBody {
           'Redrawn this many times; the raw log has every version',
         ),
       )
-    if (row.kiln) parts.unshift(note('kiln', 'log-kiln-tag'))
+    if (row.hod) parts.unshift(note('hod', 'log-hod-tag'))
     text.replaceChildren(...parts)
   }
 }

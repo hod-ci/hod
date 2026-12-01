@@ -2,7 +2,7 @@
 # nightly toolchain: just fuzz <target> [seconds]. Not part of the
 # workspace: libFuzzer needs nightly and its own build flags.
 [package]
-name = "kiln-fuzz"
+name = "hod-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -17,14 +17,14 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 buffa = { version = "0.9.2", features = ["json"] }
 http = "1"
-kiln-auth = { path = "../crates/kiln-auth" }
-kiln-cel = { path = "../crates/kiln-cel" }
-kiln-engine = { path = "../crates/kiln-engine" }
-kiln-forge = { path = "../crates/kiln-forge" }
-kiln-api = { path = "../crates/kiln-api" }
-kiln-log = { path = "../crates/kiln-log" }
-kiln-pipeline = { path = "../crates/kiln-pipeline" }
-kiln-proto = { path = "../crates/kiln-proto" }
+hod-auth = { path = "../crates/hod-auth" }
+hod-cel = { path = "../crates/hod-cel" }
+hod-engine = { path = "../crates/hod-engine" }
+hod-forge = { path = "../crates/hod-forge" }
+hod-api = { path = "../crates/hod-api" }
+hod-log = { path = "../crates/hod-log" }
+hod-pipeline = { path = "../crates/hod-pipeline" }
+hod-proto = { path = "../crates/hod-proto" }
 
 [[bin]]
 name = "webhook_parse"

@@ -2,7 +2,7 @@
 //! error, never a panic. The first byte picks the event.
 #![no_main]
 
-use kiln_forge::{Forge, Forgejo, GitLab};
+use hod_forge::{Forge, Forgejo, GitLab};
 use libfuzzer_sys::fuzz_target;
 
 const EVENTS: [&str; 9] = [

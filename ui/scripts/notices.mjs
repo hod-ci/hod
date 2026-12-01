@@ -1,4 +1,4 @@
-// Writes the web UI's part of THIRD-PARTY-NOTICES.txt (.kiln/notices/,
+// Writes the web UI's part of THIRD-PARTY-NOTICES.txt (.hod/notices/,
 // the Dockerfile) to the file given: the licence and notice files of every
 // package the UI's build ships (production dependencies), as notices/go.sh
 // does for Go modules.
@@ -19,7 +19,7 @@ const packages = Object.values(list)
   .sort((a, b) => a.name.localeCompare(b.name))
 const rule = '-'.repeat(70)
 const parts = [
-  'npm packages (the web UI, embedded in kiln-server)',
+  'npm packages (the web UI, embedded in hod-server)',
   '==================================================',
 ]
 for (const p of packages) {

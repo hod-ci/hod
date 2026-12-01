@@ -1,4 +1,4 @@
-// The frame around every signed-in page: the top bar (the Kiln mark, then
+// The frame around every signed-in page: the top bar (the Hod mark, then
 // where you are: org / project / run; the stream's state, the account
 // menu), the page, and the footer the AGPL asks for (design/ui.md,
 // section 1).
@@ -13,7 +13,7 @@ import { getTheme, setTheme, type Theme } from '~/lib/theme'
 import { useOpenPalette } from '~/palette/Palette'
 import { Button, IconButton } from './Button'
 import { Kbd } from './Kbd'
-import { KilnMark } from './KilnMark'
+import { Mark } from './Mark'
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from './Menu'
 
 export function AppShell({
@@ -37,9 +37,9 @@ export function AppShell({
           to="/$org"
           params={{ org }}
           className="flex items-center"
-          aria-label={`Kiln: ${org} overview`}
+          aria-label={`Hod: ${org} overview`}
         >
-          <KilnMark className="size-6" />
+          <Mark className="size-6" />
         </Link>
         <nav aria-label="Breadcrumbs" className="flex min-w-0 items-center gap-1.5 text-[13px]">
           <Link
@@ -106,8 +106,8 @@ export function PlainShell({ title, children }: { title: string; children: React
   return (
     <div className="flex min-h-full flex-col">
       <header className="sticky top-0 z-30 flex h-12 items-center gap-3 border-subtle border-b bg-base/90 px-4 backdrop-blur">
-        <Link to="/" className="flex items-center" aria-label="Kiln home">
-          <KilnMark className="size-6" />
+        <Link to="/" className="flex items-center" aria-label="Hod home">
+          <Mark className="size-6" />
         </Link>
         <span className="text-[13px] text-primary" aria-current="page">
           {title}
@@ -227,7 +227,7 @@ export function Footer() {
   return (
     <footer className="border-subtle border-t py-3 text-[12px] text-faint">
       <div className="mx-auto flex max-w-6xl flex-wrap gap-x-4 gap-y-1 px-4">
-        <span>Kiln {data?.version ?? ''}</span>
+        <span>Hod {data?.version ?? ''}</span>
         <span>AGPL-3.0-only</span>
         {data?.source && (
           <a href={data.source} className="hover:text-secondary" rel="noreferrer">

@@ -1,5 +1,5 @@
 // Joining an org through an invite link (design/auth.md, phase A4). The
-// link is /invite#kiln_inv_…: the secret is in the fragment, so it never
+// link is /invite#hod_inv_…: the secret is in the fragment, so it never
 // reaches a server's or a proxy's logs. It is kept in sessionStorage while
 // the browser signs in, then sent once, with Join.
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { ApiError, api, call } from '~/api/client'
 import { currentSessionQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
-import { KilnMark } from '~/components/KilnMark'
+import { Mark } from '~/components/Mark'
 import { ErrorPanel } from '~/components/Panels'
 import { Centered } from './__root'
 
@@ -16,8 +16,8 @@ export const Route = createFileRoute('/invite')({
   component: Invite,
 })
 
-const KEY = 'kiln-invite'
-const PREFIX = 'kiln_inv_'
+const KEY = 'hod-invite'
+const PREFIX = 'hod_inv_'
 
 /** The invite's secret: from the link's fragment (then dropped from the
  * address bar), else from before signing in. */
@@ -43,9 +43,9 @@ function Invite() {
 
   const title = (
     <div className="mb-4 flex items-center gap-2">
-      <KilnMark className="size-6" />
+      <Mark className="size-6" />
       <h1 className="font-semibold text-[17px]">
-        {join.data ? `You're in ${join.data.org}` : 'Join an org on Kiln'}
+        {join.data ? `You're in ${join.data.org}` : 'Join an org on Hod'}
       </h1>
     </div>
   )
@@ -86,7 +86,7 @@ function Invite() {
       <Centered>
         {title}
         <p className="text-secondary">
-          You were invited to an org on this Kiln server. Sign in first; you'll come back here to
+          You were invited to an org on this Hod server. Sign in first; you'll come back here to
           join.
         </p>
         <div className="pt-2">
@@ -105,7 +105,7 @@ function Invite() {
     <Centered>
       {title}
       <p className="text-secondary">
-        You were invited to an org on this Kiln server. Join as{' '}
+        You were invited to an org on this Hod server. Join as{' '}
         <span className="font-medium text-primary">{session.data.user.name}</span>?
       </p>
       {join.error && <ErrorPanel error={join.error} title="Couldn't join" />}

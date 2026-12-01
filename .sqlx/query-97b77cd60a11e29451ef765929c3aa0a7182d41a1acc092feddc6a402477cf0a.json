@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oidc_keys\n             SET retires_at = least(coalesce(retires_at, 'infinity'),\n                                    hod_now() + $1::interval + $2::interval)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Interval",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "97b77cd60a11e29451ef765929c3aa0a7182d41a1acc092feddc6a402477cf0a"
+}

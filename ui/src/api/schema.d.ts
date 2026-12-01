@@ -91,7 +91,7 @@ export interface paths {
     }
     /**
      * A component's files, a gzipped tar, from the server's cache: for
-     *     `kiln local run` on a machine that can't reach the registry.
+     *     `hod local run` on a machine that can't reach the registry.
      */
     get: operations['get_component_files']
     put?: never
@@ -384,8 +384,8 @@ export interface paths {
     }
     /**
      * Read a job's log from a byte offset.
-     * @description Poll with the offset from the `kiln-log-next-offset` header to follow a
-     *     running job, until `kiln-log-complete` is `true`. Each attempt has its
+     * @description Poll with the offset from the `hod-log-next-offset` header to follow a
+     *     running job, until `hod-log-complete` is `true`. Each attempt has its
      *     own log; `attempt` picks an earlier one.
      */
     get: operations['get_log']
@@ -551,7 +551,7 @@ export interface paths {
     /**
      * Read a job's service's log from a byte offset.
      * @description Like the job's log (`…/jobs/{job}/log`): poll with the offset from the
-     *     `kiln-log-next-offset` header until `kiln-log-complete` is `true`. A
+     *     `hod-log-next-offset` header until `hod-log-complete` is `true`. A
      *     service's log is what it wrote while its job ran.
      */
     get: operations['get_service_log']
@@ -867,8 +867,8 @@ export interface paths {
     /**
      * Create a registration token for a runner pool.
      * @description The response is the only place the secret (`token`, starting with
-     *     `kiln_reg_`) appears; the server keeps only its hash. Runners register with
-     *     it (`KILN_RUNNER_TOKEN=<token> kiln runner start`).
+     *     `hod_reg_`) appears; the server keeps only its hash. Runners register with
+     *     it (`HOD_RUNNER_TOKEN=<token> hod runner start`).
      */
     post: operations['create_runner_token']
     delete?: never
@@ -948,7 +948,7 @@ export interface paths {
     put?: never
     /**
      * Start a manual run of a repository at a commit.
-     * @description The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and
+     * @description The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and
      *     stores the run with its jobs; jobs with nothing to wait for are queued at
      *     once. The project is created on the first trigger for a repository URL,
      *     which needs the org's `member` role; an existing project's runs need its
@@ -1081,9 +1081,9 @@ export interface paths {
     get?: never
     put?: never
     /**
-     * Approve a token `kiln login` asked for.
+     * Approve a token `hod login` asked for.
      * @description Needs a browser session signed in under 10 minutes ago. Answers where
-     *     to send the browser: `kiln login`'s address on 127.0.0.1, with a code
+     *     to send the browser: `hod login`'s address on 127.0.0.1, with a code
      *     the CLI trades for the token within a minute.
      */
     post: operations['create_cli_code']
@@ -1145,9 +1145,9 @@ export interface paths {
     /**
      * Receive a Forgejo (or Gitea) webhook.
      * @description Configure it on the repository (or org) in Forgejo: this URL, content type
-     *     `application/json`, the server's `KILN_FORGEJO_WEBHOOK_SECRET` as the
+     *     `application/json`, the server's `HOD_FORGEJO_WEBHOOK_SECRET` as the
      *     secret, and the push and pull request events. The body is signed with
-     *     HMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln
+     *     HMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Hod
      *     stores the delivery and answers at once; pushes and pull requests are
      *     processed in the background (`GET …/webhooks/deliveries` shows what
      *     happened). A delivery ID already stored returns that delivery and starts
@@ -1175,7 +1175,7 @@ export interface paths {
      *     requests are stored and become runs in the background; "Re-run" on a
      *     check run or suite reruns jobs. A repeat of a delivery that failed (GitHub's
      *     "Redeliver" keeps the ID) is processed again. The check run and suite
-     *     events that Kiln's own check runs cause are answered without being
+     *     events that Hod's own check runs cause are answered without being
      *     stored.
      */
     post: operations['github_webhook']
@@ -1198,9 +1198,9 @@ export interface paths {
      * Receive a GitLab webhook (design/forges.md, section 9).
      * @description Configure it on the project (or group) in GitLab: this URL, the push,
      *     tag push and merge request events, and the server's
-     *     `KILN_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and
+     *     `HOD_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and
      *     later: `webhook-signature`, checked with `webhook-id` and a
-     *     `webhook-timestamp` at most 5 minutes off) or `KILN_GITLAB_WEBHOOK_SECRET`
+     *     `webhook-timestamp` at most 5 minutes off) or `HOD_GITLAB_WEBHOOK_SECRET`
      *     as its secret token (`X-Gitlab-Token`), or both. Answered at once; pushes
      *     and merge requests are processed in the background. GitLab's "Resend
      *     Request" keeps the delivery's ID (`webhook-id`), so it starts nothing
@@ -1221,7 +1221,7 @@ export interface paths {
       cookie?: never
     }
     /**
-     * The kiln-runner builds this server hands out: its version, and each
+     * The hod-runner builds this server hands out: its version, and each
      *     build's target, SHA-256 and size. Needs no token.
      */
     get: operations['list_runner_downloads']
@@ -1240,7 +1240,7 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    /** One kiln-runner build, for a target from the list. Needs no token. */
+    /** One hod-runner build, for a target from the list. Needs no token. */
     get: operations['get_runner_download']
     put?: never
     post?: never
@@ -1282,7 +1282,7 @@ export interface paths {
     put?: never
     /**
      * Sign a browser in with a login code or the admin token: sets the
-     *     session cookie. Needs no token, but must come from Kiln's own pages.
+     *     session cookie. Needs no token, but must come from Hod's own pages.
      *     Experimental.
      */
     post: operations['sign_in']
@@ -1302,7 +1302,7 @@ export interface paths {
     get?: never
     put?: never
     /**
-     * A one-time code that signs a browser in: `kiln ui` opens
+     * A one-time code that signs a browser in: `hod ui` opens
      *     `/login?code=…` with it. It works once, for a minute. Experimental.
      */
     post: operations['create_login_code']
@@ -1324,7 +1324,7 @@ export interface paths {
     put?: never
     post?: never
     /**
-     * Sign out: ends the session and clears its cookie. Must come from Kiln's
+     * Sign out: ends the session and clears its cookie. Must come from Hod's
      *     own pages. Experimental.
      */
     delete: operations['sign_out']
@@ -1401,7 +1401,7 @@ export interface paths {
     get?: never
     put?: never
     /**
-     * Trade a `kiln login` code and its PKCE verifier for the token.
+     * Trade a `hod login` code and its PKCE verifier for the token.
      * @description Needs no credentials: the code works once, within a minute, and only
      *     with the verifier whose SHA-256 the CLI sent when it asked.
      */
@@ -1463,7 +1463,7 @@ export interface components {
   schemas: {
     /** @description `POST /api/v1/invites/accept`: join an org through an invite link. */
     AcceptInvite: {
-      /** @description The secret after `/invite#`, starting with `kiln_inv_`. */
+      /** @description The secret after `/invite#`, starting with `hod_inv_`. */
       token: string
     }
     /** @description Where joining through an invite link left the caller. */
@@ -1501,7 +1501,7 @@ export interface components {
       next_cursor?: string | null
     }
     /**
-     * @description Where the browser goes next: `kiln login`'s loopback address, with a
+     * @description Where the browser goes next: `hod login`'s loopback address, with a
      *     one-time code.
      */
     CliCodeRedirect: {
@@ -1509,7 +1509,7 @@ export interface components {
       redirect: string
     }
     /**
-     * @description `POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `kiln login`
+     * @description `POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `hod login`
      *     asked for. Needs a browser session signed in under 10 minutes ago.
      */
     CreateCliCode: {
@@ -1520,11 +1520,11 @@ export interface components {
        * @description How many days it lasts [default: 30].
        */
       days?: number | null
-      /** @description What the token is for, such as `kiln on laptop`. */
+      /** @description What the token is for, such as `hod on laptop`. */
       name: string
       /**
        * Format: int32
-       * @description The port `kiln login` listens on, on 127.0.0.1 (1024 to 65535).
+       * @description The port `hod login` listens on, on 127.0.0.1 (1024 to 65535).
        */
       port: number
       role?: components['schemas']['TokenRole'] | null
@@ -1624,7 +1624,7 @@ export interface components {
     CreatedToken: {
       /** @description What it is. */
       info: components['schemas']['PersonalToken']
-      /** @description The token, starting with `kiln_pat_`. Send it as `Authorization: Bearer`. */
+      /** @description The token, starting with `hod_pat_`. Send it as `Authorization: Bearer`. */
       token: string
     }
     /** @description `GET /api/v1/sessions/current`: who the caller is. Experimental. */
@@ -1644,7 +1644,7 @@ export interface components {
       server_admin: boolean
       user?: components['schemas']['User'] | null
     }
-    /** @description A webhook delivery: what a forge sent, and what Kiln did with it. */
+    /** @description A webhook delivery: what a forge sent, and what Hod did with it. */
     Delivery: {
       /**
        * Format: int32
@@ -1662,7 +1662,7 @@ export interface components {
       finished_at?: string | null
       /** @description The forge kind: `forgejo`. */
       forge: string
-      /** @description Kiln's ID for it (a UUID). */
+      /** @description Hod's ID for it (a UUID). */
       id: string
       /** @description Why it was ignored or failed, or why its last attempt failed. */
       reason: string
@@ -1691,7 +1691,7 @@ export interface components {
      */
     DeliveryStatus: 'pending' | 'done' | 'ignored' | 'failed'
     /**
-     * @description `POST /api/v1/tokens/exchange`: trade a `kiln login` code and its PKCE
+     * @description `POST /api/v1/tokens/exchange`: trade a `hod login` code and its PKCE
      *     verifier for the token.
      */
     ExchangeCliCode: {
@@ -1752,7 +1752,7 @@ export interface components {
       hosts: components['schemas']['GuardHost'][]
       /** @description `audit` (everything allowed and recorded) or `block`. */
       mode: string
-      /** @description The guard's component (`kiln/egress-guard@v1`). */
+      /** @description The guard's component (`hod/egress-guard@v1`). */
       origin: string
     }
     /** @description One host a guard saw, during one step. */
@@ -2041,7 +2041,7 @@ export interface components {
      */
     JobStatus: 'pending' | 'waiting' | 'queued' | 'assigned' | 'running' | 'canceling' | 'ended'
     /**
-     * @description A locked component, as `kiln.lock` holds it (design/components.md,
+     * @description A locked component, as `hod.lock` holds it (design/components.md,
      *     section 8).
      */
     LockedComponent: {
@@ -2243,8 +2243,8 @@ export interface components {
        * @description The innermost group it belongs to (`groups`), if any.
        */
       group?: number | null
-      /** @description A message from Kiln itself, not from the job's programs. */
-      kiln?: boolean
+      /** @description A message from Hod itself, not from the job's programs. */
+      hod?: boolean
       mark?: components['schemas']['LogMark'] | null
       /**
        * Format: int64
@@ -2360,10 +2360,10 @@ export interface components {
     }
     /**
      * @description `POST /api/v1/sessions/codes`: a one-time code that signs a browser in
-     *     (`kiln ui`). Experimental.
+     *     (`hod ui`). Experimental.
      */
     LoginCode: {
-      /** @description The code, starting with `kiln_login_`. Works once. */
+      /** @description The code, starting with `hod_login_`. Works once. */
       code: string
       /**
        * Format: date-time
@@ -2602,11 +2602,11 @@ export interface components {
     }
     /**
      * @description `POST /api/v1/orgs/{org}/components/resolve`: resolve published
-     *     components under the org's policy, for `kiln component update`.
+     *     components under the org's policy, for `hod component update`.
      */
     ResolveComponents: {
       /**
-       * @description What `kiln.lock` holds now, by reference: for the tag-move alarm and
+       * @description What `hod.lock` holds now, by reference: for the tag-move alarm and
        *     the change report.
        */
       lock?: {
@@ -2654,7 +2654,7 @@ export interface components {
     /** @description A run: one execution of a project's pipeline for an event. */
     Run: {
       /**
-       * @description Who started the run: the forge login for a webhook's run, the Kiln
+       * @description Who started the run: the forge login for a webhook's run, the Hod
        *     user's name (or `admin`) for a manual one; empty if unknown.
        */
       actor?: string
@@ -2786,7 +2786,7 @@ export interface components {
      * @enum {string}
      */
     RunStatus: 'queued' | 'waiting' | 'running' | 'canceling' | 'ended'
-    /** @description One kiln-runner build: `GET /api/v1/runner-downloads/{target}`. */
+    /** @description One hod-runner build: `GET /api/v1/runner-downloads/{target}`. */
     RunnerDownload: {
       /** @description SHA-256 of the binary, in hex. */
       sha256: string
@@ -2799,14 +2799,14 @@ export interface components {
       target: string
     }
     /**
-     * @description `GET /api/v1/runner-downloads`: the kiln-runner builds this server
-     *     hands out, for `kiln runner start` to install the server's own version.
+     * @description `GET /api/v1/runner-downloads`: the hod-runner builds this server
+     *     hands out, for `hod runner start` to install the server's own version.
      *     Needs no token.
      */
     RunnerDownloads: {
       /** @description One build per target; empty when the server has none. */
       downloads: components['schemas']['RunnerDownload'][]
-      /** @description Kiln version of the server, and so of these builds. */
+      /** @description Hod version of the server, and so of these builds. */
       version: string
     }
     /** @description An org's runners: those not gone, then those gone in the last day. */
@@ -2850,13 +2850,13 @@ export interface components {
       slots: number
       /** @description `online`, `draining` or `gone`. */
       status: string
-      /** @description Kiln version. */
+      /** @description Hod version. */
       version: string
     }
     /** @description A registration token. Its secret is shown only once, when it is created. */
     RunnerToken: {
       /**
-       * @description It is the server's configured token (`KILN_RUNNER_TOKEN`), which the
+       * @description It is the server's configured token (`HOD_RUNNER_TOKEN`), which the
        *     API can't delete.
        */
       configured: boolean
@@ -2877,7 +2877,7 @@ export interface components {
       /** @description The pool runners join with it. */
       pool: string
       /**
-       * @description The secret, starting with `kiln_reg_`. Only in the response that
+       * @description The secret, starting with `hod_reg_`. Only in the response that
        *     creates the token.
        */
       token?: string | null
@@ -2919,7 +2919,7 @@ export interface components {
       cron: string
       last_fire?: components['schemas']['Fire'] | null
       /**
-       * @description Its name, unique in the project: `event.name` and `KILN_SCHEDULE` in
+       * @description Its name, unique in the project: `event.name` and `HOD_SCHEDULE` in
        *     its runs.
        */
       name: string
@@ -3039,7 +3039,7 @@ export interface components {
        *     whoever runs a modified one offers its source here.
        */
       source: string
-      /** @description Kiln version of the server. */
+      /** @description Hod version of the server. */
       version: string
     }
     /** @description A service of a job attempt: a container that ran beside it. */
@@ -3092,7 +3092,7 @@ export interface components {
     SetSecret: {
       /**
        * @description The published components whose steps alone get it, by name without
-       *     a version (`kiln/deploy`): the seal (design/components.md,
+       *     a version (`hod/deploy`): the seal (design/components.md,
        *     section 8). Empty for none. Absent: the current ones stay (none, for
        *     a new secret).
        */
@@ -3120,7 +3120,7 @@ export interface components {
     }
     /** @description A provider people sign in with: `/login/<name>` starts it. */
     SignInProvider: {
-      /** @description `github` (Kiln's GitHub App) or `oidc`. */
+      /** @description `github` (Hod's GitHub App) or `oidc`. */
       kind: string
       /** @description Its name in `/login/<name>`. */
       name: string
@@ -3576,7 +3576,7 @@ export interface operations {
           'application/gzip': unknown
         }
       }
-      /** @description Not in the org's cache: lock it with kiln component update */
+      /** @description Not in the org's cache: lock it with hod component update */
       404: {
         headers: {
           [name: string]: unknown
@@ -4401,9 +4401,9 @@ export interface operations {
       200: {
         headers: {
           /** @description True when the attempt has ended and this response reaches the end of its log */
-          'kiln-log-complete'?: boolean
+          'hod-log-complete'?: boolean
           /** @description Offset to read from next */
-          'kiln-log-next-offset'?: number
+          'hod-log-next-offset'?: number
           [name: string]: unknown
         }
         content: {
@@ -4778,9 +4778,9 @@ export interface operations {
       200: {
         headers: {
           /** @description True when the attempt has ended and this response reaches the end of the log */
-          'kiln-log-complete'?: boolean
+          'hod-log-complete'?: boolean
           /** @description Offset to read from next */
-          'kiln-log-next-offset'?: number
+          'hod-log-next-offset'?: number
           [name: string]: unknown
         }
         content: {
@@ -6674,7 +6674,7 @@ export interface operations {
           'application/json': components['schemas']['Delivery']
         }
       }
-      /** @description Nothing to do, and not stored: a check run or suite event that Kiln's own check runs caused */
+      /** @description Nothing to do, and not stored: a check run or suite event that Hod's own check runs caused */
       204: {
         headers: {
           [name: string]: unknown
@@ -6816,7 +6816,7 @@ export interface operations {
     }
     requestBody?: never
     responses: {
-      /** @description The kiln-runner binary */
+      /** @description The hod-runner binary */
       200: {
         headers: {
           [name: string]: unknown

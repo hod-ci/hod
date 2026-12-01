@@ -1,11 +1,11 @@
 # Components (milestone 3): design and phases
 
-Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [design/research/components.md](research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 (publishing, the lock, trust and the first-party set) was built on 2026-11-28; C3 (templates and the egress guard) was planned on 2026-11-28 and isn't built yet.
+Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Hod reuses steps and jobs, in place of GitHub actions (ADR-0004). Hod's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [design/research/components.md](research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 (publishing, the lock, trust and the first-party set) was built on 2026-11-28; C3 (templates and the egress guard) was planned on 2026-11-28 and isn't built yet.
 
 Decided with the user on 2026-11-27:
 - **Three phases.**
   - **C1:** the contract and local components.
-  - **C2:** publishing, `kiln.lock`, trust and the first-party set.
+  - **C2:** publishing, `hod.lock`, trust and the first-party set.
   - **C3:** templates and the egress guard.
 - **Two run modes, declared in the manifest:**
   - `runs: container`, the default: the component gets a container of its own, with the job's workspace mounted;
@@ -13,7 +13,7 @@ Decided with the user on 2026-11-27:
 
   WASM is a spike later.
 - **Sources:**
-  - local paths (`./.kiln/components/<name>`);
+  - local paths (`./.hod/components/<name>`);
   - OCI registries, pinned by digest.
 
   No git.
@@ -40,12 +40,12 @@ Decided for C1 on 2026-11-27, after more research ([research](research/component
 
 Decided for C2 on 2026-11-28, after more research ([research](research/components.md), "C2 deep-dive"):
 - **A version's age is the verified signature's time:** Rekor's integrated time under its SET, or an RFC 3161 timestamp. A signature without one (a key signature with no log entry) counts from when this server first saw the digest. The `org.opencontainers.image.created` annotation is never used: the publisher writes it, so it can be backdated. OCI registries keep no push time, and Renovate's `minimumReleaseAge` has one only for Docker Hub.
-- **Names:** only `kiln/` is built in (the first-party registry). Org policy can add prefixes (`acme/` → `registry.acme.com/ci`). Any other component is a full reference with a host (`ghcr.io/x/deploy@v3`); there's no default registry for bare names, which is Docker Hub's typosquatting pattern.
+- **Names:** only `hod/` is built in (the first-party registry). Org policy can add prefixes (`acme/` → `registry.acme.com/ci`). Any other component is a full reference with a host (`ghcr.io/x/deploy@v3`); there's no default registry for bare names, which is Docker Hub's typosquatting pattern.
 - **Versions:** `@v1`, `@v1.4` and `@v1.4.2` (the `v` optional) take the highest exact semver tag in range, as GitLab's catalog does. Pre-releases only when written in full. Floating tags in the registry are ignored.
-- **The CLI goes through the server** for `kiln component update` and `kiln local run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
+- **The CLI goes through the server** for `hod component update` and `hod local run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
 - **One manifest per component,** not an image index: no planned component has per-platform files. An index can come later without changing references.
-- **`kiln component publish`** signs with a P-256 key (`--key`) or not at all (`--no-sign`). Keyless signatures are made with `cosign sign` (v3) in GitHub or GitLab CI; Kiln verifies both. `--keyless` comes later.
-- **The first-party set lives in `components/` in the Kiln repo,** tagged `<name>/vX.Y.Z`, published by Kiln's own pipeline and signed with a Kiln project key whose public half is built into Kiln. Rotating it takes a Kiln release.
+- **`hod component publish`** signs with a P-256 key (`--key`) or not at all (`--no-sign`). Keyless signatures are made with `cosign sign` (v3) in GitHub or GitLab CI; Hod verifies both. `--keyless` comes later.
+- **The first-party set lives in `components/` in the Hod repo,** tagged `<name>/vX.Y.Z`, published by Hod's own pipeline and signed with a Hod project key whose public half is built into Hod. Rotating it takes a Hod release.
 - **Pipeline `registries:`** (credentials for private job, service and component images) is not in C2. Components need only the server's registry credentials, since runners fetch them through the server.
 
 Decided for C3 on 2026-11-28, after more research ([research](research/components.md), "C3 deep-dive: templates" and "C3 deep-dive: the egress guard"):
@@ -54,12 +54,12 @@ Decided for C3 on 2026-11-28, after more research ([research](research/component
 - **A `steps` input type,** placed in the template's steps with `- steps: ${{ inputs.<name> }}`, as Azure's `stepList` and CircleCI's `steps` are. That's how a platform template sets up, runs the caller's steps, then scans.
 - **Secrets are mapped, never inherited.** A template's grants use the template's own names, and the caller maps them to the org's (`secrets: {registry: CRATES_TOKEN}`). An unmapped name is a compile error. GitHub's `secrets: inherit` passes every secret, even ones the template never declared.
 - **No nesting:** a template uses step components, not other templates.
-- **No structural conditionals:** inputs can't add or drop jobs or steps (Azure's `${{ if }}` and `${{ each }}`). A template varies through `if:` on its jobs and steps and through `steps` inputs, so `kiln plan --expand` shows the same jobs for every caller.
+- **No structural conditionals:** inputs can't add or drop jobs or steps (Azure's `${{ if }}` and `${{ each }}`). A template varies through `if:` on its jobs and steps and through `steps` inputs, so `hod plan --expand` shows the same jobs for every caller.
 - **A template is a `component.yaml` with `jobs:`** in place of `runs:`, locked, published and signed exactly as a step component.
 - **A guard is the job's gateway,** not a peer in its network namespace. With `docker: true` the job shares the namespace of a privileged dind sidecar, and a privileged container started there flushed a guard's firewall rules in a test. The job goes on a network of its own with the guard as its only route out, and the guard filters in its own namespace.
 - **Block mode** allows addresses from the guard's own DNS answers, and on TCP 443 and 80 also checks the TLS SNI or the `Host` header against the allowlist. UDP 443 is refused, so QUIC falls back to TCP. TLS isn't intercepted, so domain fronting and Encrypted Client Hello are documented limits.
 - **The guard is the job's only resolver.** In block mode a name that isn't allowed is refused, so DNS exfiltration through a public resolver (harden-runner's CVE-2026-32946 and -32947) has nowhere to go.
-- **`kiln/egress-guard` is one Rust binary** in the Kiln repo, published as a first-party component.
+- **`hod/egress-guard` is one Rust binary** in the Hod repo, published as a first-party component.
 - **Allowed hosts:**
   - the job's `allow:` plus its components' `network:` lists, with nothing implicit;
   - presets for common groups (`preset:npm`);
@@ -68,17 +68,17 @@ Decided for C3 on 2026-11-28, after more research ([research](research/component
 - **Blocked connections are rejected,** not dropped, so tools fail fast.
 - **A guard asks for `needs: { gateway: true }`.** Only first-party guards get it unless policy names others, and a job has at most one gateway guard.
 
-Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln local run --network host` on Kiln's own pipeline must pass.
+Each phase ends with something that runs. After every phase, `just test` (with `HOD_REQUIRE_DOCKER` and `HOD_REQUIRE_DB` on) and `hod local run --network host` on Hod's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
 
 **Protects against:**
 - **Injection through inputs.** Inputs reach code as env vars and files, never as script text (GitHub's `${{ inputs.x }}` in `run:`, GitLab's `$[[ ]]`).
-- **A tag repointed upstream** (tj-actions in 2025; trivy-action in 2026, where 75 of its 76 tags were force-pushed). Pipelines use digests from `kiln.lock`, so a moved tag changes nothing. `kiln component update` reports the move as a probable compromise instead of taking it (C2).
+- **A tag repointed upstream** (tj-actions in 2025; trivy-action in 2026, where 75 of its 76 tags were force-pushed). Pipelines use digests from `hod.lock`, so a moved tag changes nothing. `hod component update` reports the move as a probable compromise instead of taking it (C2).
 - **A malicious new version** that looks like a normal release. A 3-day cooldown holds third-party versions back, and the update diff calls out new secrets, new hosts and a switch to `runs: job` (C2).
 - **Earlier steps reading a component's secret.** A `runs: container` component runs in its own container and PID namespace. Processes left behind by earlier steps can't read its environment or memory.
 - **Install scripts stealing registry credentials.** The `.npmrc` that `npm-auth` writes is only there during the steps granted `NPM_TOKEN`, so `npm ci` without the grant doesn't see it.
-- **Egress to unknown hosts** (C3). `kiln/egress-guard` in block mode is the job's only route out, and allows only the hosts listed by the job and its components, also from containers started with `docker: true`.
+- **Egress to unknown hosts** (C3). `hod/egress-guard` in block mode is the job's only route out, and allows only the hosts listed by the job and its components, also from containers started with `docker: true`.
 
 **Doesn't protect against:**
 - **A `runs: job` component, or code that ran earlier in the job.** Both have the job's full access, as `run:` steps do. **The job stays the boundary** ([secrets.md](secrets.md), section 7). Policy decides who may ship `runs: job` components.
@@ -133,9 +133,9 @@ needs:   { secrets: [SLACK_TOKEN], network: [slack.com] }
 - **`requires:`** is checked before the step starts (`command -v` in the job container), so a missing `tar` fails clearly instead of halfway through (GitLab Functions users hit this).
 - **`cache:`** defaults to `never`. A wrong "pure" default means a skipped deploy (Dagger had to add a compatibility flag after making caching the default). A component with `needs.secrets` or `needs.identity` can't be cached.
 - **A `runs: job` entrypoint** is a static binary, or a script with a `shell:` that the image has. That's how one component runs in any image, Alpine included, and later on macOS hosts.
-- **`$KILN_COMPONENT_DIR`** is the component's own directory, read-only, so an entrypoint can find its files.
-- **`runs: container` needs `image:`,** and the image needs `sh`: Kiln writes secrets and runs the entrypoint through it, as in the job container.
-- **Symlinks** resolve inside the repository, the same way in `kiln local run`, on the server and on a runner (`kiln_pipeline::files::resolve`). A link inside the component stays a link in its copy. One pointing elsewhere in the repository, such as `common.sh -> ../../scripts/common.sh`, is followed when the job starts and its target copied in, since only the component's directory is mounted. One that leaves the repository (absolute, or `..` past the root), or points at nothing, is a compile error naming the link. The component's directory and its `component.yaml` may be links too.
+- **`$HOD_COMPONENT_DIR`** is the component's own directory, read-only, so an entrypoint can find its files.
+- **`runs: container` needs `image:`,** and the image needs `sh`: Hod writes secrets and runs the entrypoint through it, as in the job container.
+- **Symlinks** resolve inside the repository, the same way in `hod local run`, on the server and on a runner (`hod_pipeline::files::resolve`). A link inside the component stays a link in its copy. One pointing elsewhere in the repository, such as `common.sh -> ../../scripts/common.sh`, is followed when the job starts and its target copied in, since only the component's directory is mounted. One that leaves the repository (absolute, or `..` past the root), or points at nothing, is a compile error naming the link. The component's directory and its `component.yaml` may be links too.
 - **Unknown keys are errors,** as in the pipeline file.
 
 ## 3. Pipeline syntax
@@ -146,7 +146,7 @@ jobs:
     image: debian:12
     steps:
       - id: go
-        uses: ./.kiln/components/setup-go
+        uses: ./.hod/components/setup-go
         with:
           version_file: go.mod
       - run: go build ./...                    # PATH and GOROOT come from setup-go
@@ -155,7 +155,7 @@ jobs:
   notify:
     needs: [build]
     steps:
-      - uses: ./.kiln/components/slack-notify
+      - uses: ./.hod/components/slack-notify
         with:
           channel: "#builds"
           message: ${{ "Built " + event.sha }}
@@ -163,7 +163,7 @@ jobs:
 ```
 
 - **`id:`** names a step for `steps.<id>.outputs.<name>` and `steps.<id>.result` (KIL-73) in later steps' `env:`, `with:` and `if:`. Ids are unique within a job and follow the output-name rules. `result` is `success`, `failure`, `skipped` or `cancelled`, taken before `allow_failure` (GitHub's `outcome`); a cached step is `success`. Since a failed step skips the ones after it, `failure` is only seen after `allow_failure` steps and in `post:`.
-- **`uses:`** is a local path in C1 (`./` relative to the repo root, and inside the repo) and an OCI reference from C2 (`kiln/setup-go@v1`, `ghcr.io/acme/deploy@v3`).
+- **`uses:`** is a local path in C1 (`./` relative to the repo root, and inside the repo) and an OCI reference from C2 (`hod/setup-go@v1`, `ghcr.io/acme/deploy@v3`).
 - **`with:`** values are templates, type-checked against the inputs when the pipeline compiles, CEL expressions included. They may use `steps.<id>.outputs` of earlier steps.
 - **A `uses:` step takes** `id`, `name`, `with`, `env`, `dir`, `if`, `secrets`, `identity`, `timeout`, `allow_failure`, `files` and `outputs` (to re-declare a component output as the job's). It never takes `run:`, `image:` or `cache:`: caching is the manifest's to declare. Nor `push:` for now (decided 2026-11-28): push grants would go to the component's code; push from a `run:` step until a publishing component needs it.
 - **Grants are checked** against `needs:`. A missing secret is a compile error naming the component and the secret. A grant the component doesn't need is allowed: the step may be a wrapper's.
@@ -171,24 +171,24 @@ jobs:
 ## 4. Inputs, outputs and exports
 
 - **Inputs:**
-  - each input is set as `KILN_INPUT_<NAME>` (upper-cased; lists as JSON);
-  - each is also written to `$KILN_INPUTS/<name>`;
-  - all of them are written together to `$KILN_INPUTS.json`;
+  - each input is set as `HOD_INPUT_<NAME>` (upper-cased; lists as JSON);
+  - each is also written to `$HOD_INPUTS/<name>`;
+  - all of them are written together to `$HOD_INPUTS.json`;
   - nothing is ever substituted into a script;
-  - secrets never become inputs. They stay files in `$KILN_SECRETS`.
-- **Input names** follow the output-name rules (letters, digits and `_`), so `KILN_INPUT_<NAME>` is always a valid shell name. GitHub keeps hyphens in `INPUT_<NAME>`, which bash can't read. Required inputs are enforced when the pipeline compiles; GitHub doesn't enforce `required`.
-- **Outputs** use the existing `$KILN_OUTPUTS` contract (pipeline-format.md, section 15), declared in the manifest instead of the step. Each component step gets a `$KILN_OUTPUTS` of its own, since two components may both output `version`. Later steps read them as `steps.<id>.outputs`, and a step's `outputs:` re-declares one as the job's.
+  - secrets never become inputs. They stay files in `$HOD_SECRETS`.
+- **Input names** follow the output-name rules (letters, digits and `_`), so `HOD_INPUT_<NAME>` is always a valid shell name. GitHub keeps hyphens in `INPUT_<NAME>`, which bash can't read. Required inputs are enforced when the pipeline compiles; GitHub doesn't enforce `required`.
+- **Outputs** use the existing `$HOD_OUTPUTS` contract (pipeline-format.md, section 15), declared in the manifest instead of the step. Each component step gets a `$HOD_OUTPUTS` of its own, since two components may both output `version`. Later steps read them as `steps.<id>.outputs`, and a step's `outputs:` re-declares one as the job's.
 - **Exports:**
-  - the component writes JSON lines to `$KILN_EXPORTS`, like `{"env":"GOROOT","value":"/opt/go"}` or `{"path":"/opt/go/bin"}`;
+  - the component writes JSON lines to `$HOD_EXPORTS`, like `{"env":"GOROOT","value":"/opt/go"}` or `{"path":"/opt/go/bin"}`;
   - after the step, the engine checks each line against `exports:`. An undeclared name fails the step (`bad_export`), as a bad output does;
   - exports apply to every later step in the job, `post:` included;
   - PATH additions go in front of the container's own `$PATH`, read once per job, or Docker's default PATH when the image sets none (GitHub's runner loses `sh` there, actions/runner#3210). On the host they go in front of the runner's PATH.
 - **Checked when the pipeline compiles:**
   - two components in one job exporting the same name;
   - the job's `env:`, or a later step's, setting a name a component exports (or `PATH` when one exports `path: true`);
-  - exports of `PATH` (only `path: true` may change it), of `KILN_*`, of the built-in reserved names, or of hook variables (`LD_*`, `DYLD_*`, `BASH_ENV`, `NODE_OPTIONS` and the like).
+  - exports of `PATH` (only `path: true` may change it), of `HOD_*`, of the built-in reserved names, or of hook variables (`LD_*`, `DYLD_*`, `BASH_ENV`, `NODE_OPTIONS` and the like).
 - **Exports that hold a secret** (`exports: { files: [{ name: npmrc, path: ~/.npmrc, secret: NPM_TOKEN }] }`):
-  - the component writes the file's content to `$KILN_EXPORT_FILES/<name>`;
+  - the component writes the file's content to `$HOD_EXPORT_FILES/<name>`;
   - the engine keeps it with the job's secrets (the tmpfs on Docker, the 0700 directory on the host);
   - it's placed at its path (`~` is the step's home) only before steps granted that secret, as a writable copy with mode 0600, since `docker` writes to its config. A file already there is moved aside and put back after the step;
   - it's removed after each one, whether the step passed, failed or was cancelled;
@@ -200,7 +200,7 @@ jobs:
 ## 5. Run modes and executors
 
 **`runs: job`:**
-- **Mounting.** At job start, the engine copies each local component's directory out of the source, so a step that edits `.kiln/components/` can't change what runs later. The Docker executor bind-mounts each copy read-only at `/kiln/components/<step>` when it creates the job container; the IR lists them up front.
+- **Mounting.** At job start, the engine copies each local component's directory out of the source, so a step that edits `.hod/components/` can't change what runs later. The Docker executor bind-mounts each copy read-only at `/hod/components/<step>` when it creates the job container; the IR lists them up front.
 - **Running.** The entrypoint runs through the same `docker exec` path as `run:` steps, with the step's env, inputs, secrets and identity files.
 - **On the host executor** the entrypoint runs from the copy on disk.
 
@@ -220,9 +220,9 @@ jobs:
 
 ## 6. `post:`
 
-- **When:** a component's `post:` runs after the job's steps, **in reverse order**, if its own step started. It runs whatever happened next: success, failure, a step or job timeout, or `fail_fast`; after a run cancel, which removes the job's containers, it is skipped for now (KIL-125). A timeout's `KILN_JOB_STATUS` is `cancelled`. A step skipped by its `if:`, or never reached, has no post.
-- **Timeouts and cancels stop only the running step** when the job has posts; the job's container stays until the posts are done. Posts run beyond the job's timeout, as GitHub's do (GitLab's `after_script` has to fit inside it). A second Ctrl-C in `kiln local run` removes everything at once.
-- **How:** in the component's run mode, with the step's grants, file exports and every export, plus `KILN_JOB_STATUS` (`success`, `failure` or `cancelled`), and a timeout of its own (5 minutes by default, `post.timeout`).
+- **When:** a component's `post:` runs after the job's steps, **in reverse order**, if its own step started. It runs whatever happened next: success, failure, a step or job timeout, or `fail_fast`; after a run cancel, which removes the job's containers, it is skipped for now (KIL-125). A timeout's `HOD_JOB_STATUS` is `cancelled`. A step skipped by its `if:`, or never reached, has no post.
+- **Timeouts and cancels stop only the running step** when the job has posts; the job's container stays until the posts are done. Posts run beyond the job's timeout, as GitHub's do (GitLab's `after_script` has to fit inside it). A second Ctrl-C in `hod local run` removes everything at once.
+- **How:** in the component's run mode, with the step's grants, file exports and every export, plus `HOD_JOB_STATUS` (`success`, `failure` or `cancelled`), and a timeout of its own (5 minutes by default, `post.timeout`).
 - **Result:** logged as a step of its own (`post: <name>`). A failed `post:` doesn't change the job's result unless the job had succeeded; the job then fails with `post` as the reason.
 - **On a lost runner** nothing runs. The next job gets a new container anyway.
 
@@ -235,24 +235,24 @@ jobs:
 ## 8. Lock and trust (C2)
 
 - **The artifact:**
-  - one OCI manifest with `artifactType: application/vnd.kiln.component.v1`;
-  - the config (`application/vnd.kiln.component.config.v1+yaml`) is `component.yaml`;
+  - one OCI manifest with `artifactType: application/vnd.hod.component.v1`;
+  - the config (`application/vnd.hod.component.config.v1+yaml`) is `component.yaml`;
   - one layer is a tar of the component's files, built the same way every time (sorted, mtime 0, modes and links kept);
   - a `runs: container` component's image is pinned by digest when it's published.
-- **`kiln.lock`**, at the repo root, records for each component:
-  - the reference as written (`kiln/setup-go@v1`);
+- **`hod.lock`**, at the repo root, records for each component:
+  - the reference as written (`hod/setup-go@v1`);
   - the version it resolved to;
   - the digest and the repository;
   - the signer identity that was verified;
   - the image digest.
 
   There's no nesting, so the closure is one level deep. The compiler refuses a published component that isn't in the lock. Local components need no entry: the commit pins them.
-- **`kiln component update [name]`:**
+- **`hod component update [name]`:**
   - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths and a switch to `runs: job` called out;
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
-- **A lock entry's version is its digest's:** the first time a server sees a `kiln.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `kiln component update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `kiln local run` without a server trusts the digest, as before.
+- **A lock entry's version is its digest's:** the first time a server sees a `hod.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `hod component update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `hod local run` without a server trusts the digest, as before.
 - **The cooldown:**
   - a third-party version must be 3 days old before `update` takes it;
   - first-party and the org's own components never wait;
@@ -264,29 +264,29 @@ jobs:
   - an unsigned component is refused, unless policy allows its source unsigned.
 - **Policy** lives in `[components]` in the server TOML, which seeds a per-org row in Postgres as other per-org data does (ADR-0011). It moves to the org config repo with KIL-44. It sets:
   - the allowed sources and signers;
-  - the `runs: job` allowlist. First-party `kiln/*`, the org's own namespace and local paths are allowed by default; a third-party `runs: job` component needs an entry;
+  - the `runs: job` allowlist. First-party `hod/*`, the org's own namespace and local paths are allowed by default; a third-party `runs: job` component needs an entry;
   - the cooldown;
   - blocked versions.
 - **Fetching:**
   - the server resolves tags, verifies signatures, and caches the files part of each component by digest;
   - runners fetch it from the server with the job token, as they clone through it (ADR-0014), so registry credentials stay on the server;
   - `runs: container` images are pulled by digest with `docker pull`. Mirroring images through the server comes later.
-- **The seal:** a policy can release a secret only to steps running a named, signed component (for example "`PROD_KEY` only to `kiln/deploy`"). On those steps `env:` is refused, so `LD_PRELOAD` or `NODE_OPTIONS` can't turn the trusted component into arbitrary code holding the secret.
+- **The seal:** a policy can release a secret only to steps running a named, signed component (for example "`PROD_KEY` only to `hod/deploy`"). On those steps `env:` is refused, so `LD_PRELOAD` or `NODE_OPTIONS` can't turn the trusted component into arbitrary code holding the secret.
 
 ## 9. Templates (C3)
 
 ```yaml
-# kiln.yaml
+# hod.yaml
 jobs:
   svc:
-    uses: ./.kiln/components/rust-service     # or acme/templates/rust-service@v3
+    uses: ./.hod/components/rust-service     # or acme/templates/rust-service@v3
     with:
       toolchain: stable
       test: [ { run: cargo test --all } ]       # a `steps` input
     needs: [lint]
     secrets: { registry: CRATES_TOKEN }       # template name: org secret
 
-# .kiln/components/rust-service/component.yaml
+# .hod/components/rust-service/component.yaml
 name: rust-service
 inputs:
   toolchain: { type: string, default: stable }
@@ -316,12 +316,12 @@ jobs:
 - **The caller sets only `needs`, `if`, `matrix`, `with` and `secrets`.** Its `if:` is ANDed into each job's. Its `matrix:` applies to each job, and a template job with a matrix of its own is then an error.
 - **Inputs are typed:** `string`, `bool`, `int`, `list(string)` and `steps`.
   - `with:` is checked in the caller's scope, with CEL included.
-  - In the template, `inputs.<name>` is a CEL variable, evaluated with the job's other values, never pasted into text. A literal is folded when the pipeline compiles. Scripts get inputs through `env:`, as everywhere in Kiln.
+  - In the template, `inputs.<name>` is a CEL variable, evaluated with the job's other values, never pasted into text. A literal is folded when the pipeline compiles. Scripts get inputs through `env:`, as everywhere in Hod.
   - A site that is chosen when the run is planned (`runs-on`, `concurrency.group`) refuses an input whose value reads `jobs.*`.
 - **`steps` inputs** are placed with `- steps: ${{ inputs.<name> }}` in a template's `steps:` list, and nowhere else. The caller's steps are compiled in the pipeline's file, can read earlier steps' `steps.<id>`, and can't use `inputs.*`.
 - **Secrets:** the template lists the names its grants use in `secrets:`. The caller maps each one to an org secret; a name left unmapped, or a mapping the template doesn't declare, is a compile error. Inside the template, each grant keeps the template's env var name, so its scripts don't change with the caller. There's no `inherit`.
-- **Every expanded job carries an origin** (`./.kiln/components/rust-service`, or `acme/templates/rust-service@3.1.0` with its digest). `kiln plan` notes it on each job, and `kiln plan --expand` also shows the inputs and which steps came from the pipeline. Diagnostics point at the file a job or step came from.
-- **Locked like step components.** A published template's steps may use published step components, which are locked in the caller's `kiln.lock` with the template, as one flat closure. It can't use `./` components: those have to be published on their own.
+- **Every expanded job carries an origin** (`./.hod/components/rust-service`, or `acme/templates/rust-service@3.1.0` with its digest). `hod plan` notes it on each job, and `hod plan --expand` also shows the inputs and which steps came from the pipeline. Diagnostics point at the file a job or step came from.
+- **Locked like step components.** A published template's steps may use published step components, which are locked in the caller's `hod.lock` with the template, as one flat closure. It can't use `./` components: those have to be published on their own.
 
 ## 10. Guards (C3)
 
@@ -330,14 +330,14 @@ jobs:
   build:
     docker: true
     guards:
-      - uses: kiln/egress-guard@v1
+      - uses: hod/egress-guard@v1
         with: { mode: block, allow: [preset:npm, api.example.com] }
     steps:
       - run: npm ci && npm test
 ```
 
 ```yaml
-# component.yaml of kiln/egress-guard
+# component.yaml of hod/egress-guard
 runs: container
 lifetime: job                 # from before the first step to after the last post:
 needs: { gateway: true }      # becomes the job's route out and its DNS
@@ -351,8 +351,8 @@ inputs:
   - The guard is also on the outgoing network, with `NET_ADMIN` in **its own** namespace only, and forwards what it allows.
   - Nothing in the job can reach the guard's rules, not even a privileged container started through dind, which is why the guard isn't in the job's namespace.
 - **The route contract:**
-  1. The runner starts the guard and waits for `/kiln/guard/ready`.
-  2. It runs the guard's image once more in the job's namespace, with `NET_ADMIN` and `KILN_GUARD_PHASE=route` and `KILN_GUARD_GATEWAY=<address>`, to set the default route.
+  1. The runner starts the guard and waits for `/hod/guard/ready`.
+  2. It runs the guard's image once more in the job's namespace, with `NET_ADMIN` and `HOD_GUARD_PHASE=route` and `HOD_GUARD_GATEWAY=<address>`, to set the default route.
   3. It points the job's DNS at the guard: the job container's `--dns`, and dind's `dockerd --dns`.
 
   The job's image needs nothing for this.
@@ -360,16 +360,16 @@ inputs:
   - On the host executor a job with a guard fails before it starts (reason code `config`).
   - If the guard exits during the job, the job has no route out, and it fails with `setup` and the guard's last log lines.
   - The run lists the guards that were active.
-- **What the runner hands the guard:** its inputs as for any component, and `KILN_GUARD_HOSTS`, the `network:` lists of the job's components with their origins.
-- **The report:** the guard writes one JSON line per connection or lookup to `/kiln/guard/report.jsonl`. After the job, the runner matches them to the steps by time; steps in a job run one at a time, and a service's traffic shows under the step it happened during. `kiln local run`, `kiln view` and the API show the hosts per step. In audit mode the report ends with an `allow:` list to paste.
+- **What the runner hands the guard:** its inputs as for any component, and `HOD_GUARD_HOSTS`, the `network:` lists of the job's components with their origins.
+- **The report:** the guard writes one JSON line per connection or lookup to `/hod/guard/report.jsonl`. After the job, the runner matches them to the steps by time; steps in a job run one at a time, and a service's traffic shows under the step it happened during. `hod local run`, `hod view` and the API show the hosts per step. In audit mode the report ends with an `allow:` list to paste.
 - **Who may be a gateway:**
-  - `kiln/*` guards, and those named in the org's `[components] gateway` policy;
-  - `kiln local run` also takes local ones, for developing a guard.
+  - `hod/*` guards, and those named in the org's `[components] gateway` policy;
+  - `hod local run` also takes local ones, for developing a guard.
 
   A job has at most one gateway guard, and a `lifetime: job` component can't be used as a step.
-- **`kiln/egress-guard`:**
+- **`hod/egress-guard`:**
   - **audit** mode resolves and allows everything, and records it.
-  - **block** mode allows the union of `allow:` and `KILN_GUARD_HOSTS`:
+  - **block** mode allows the union of `allow:` and `HOD_GUARD_HOSTS`:
     - DNS answers only for allowed names and refuses the rest;
     - addresses from its answers are allowed for the rest of the job;
     - on TCP 443 and 80 the TLS SNI or the `Host` header must be an allowed name, so another site on a shared CDN address isn't reachable;
@@ -384,13 +384,13 @@ inputs:
 ## 11. Phases
 
 ### Phase C1: The contract and local components (done 2026-11-28)
-- [x] Compiler (`crates/kiln-pipeline`): step `id:`, `uses:` and `with:`; a `Files` loader (`compile_with_files`: `FsFiles` for `kiln`, `MapFiles` with the fetched tree for the server, `git/fetch.rs`); `component.yaml` read with its own path in diagnostics (`compile/component.rs`); `with:` typed against the inputs, defaults filled in; `needs:` checked against the grants; exports checked against each other, `env:`, and the hook-variable list (`export_problem`).
+- [x] Compiler (`crates/hod-pipeline`): step `id:`, `uses:` and `with:`; a `Files` loader (`compile_with_files`: `FsFiles` for `hod`, `MapFiles` with the fetched tree for the server, `git/fetch.rs`); `component.yaml` read with its own path in diagnostics (`compile/component.rs`); `with:` typed against the inputs, defaults filled in; `needs:` checked against the grants; exports checked against each other, `env:`, and the hook-variable list (`export_problem`).
 - [x] `steps.<id>.outputs` and `steps.<id>.result` (KIL-73): a step's `if:` and env are evaluated when it is reached (`StepEval`); the server releases secrets to a step whose `if:` reads earlier steps.
 - [x] IR: `Step.id`, `Step.component`, `Step.with`; reason codes `bad_export` and `post`; `jobs.post_ms`.
-- [x] Engine (`crates/kiln-engine/src/component.rs`, `job.rs`): copies at job start, inputs three ways, per-step outputs, exports with PATH built on the container's own, secret-tied file exports, `post:` in reverse order, component cache keys.
-- [x] Executors: read-only mounts at `/kiln/components/<n>`, `/kiln/steps`, `run_component` (`runs: container`), `base_path`, exported files, `stop_step`.
-- [x] CLI: `kiln component init` and `kiln component test`.
-- [x] Kiln's own pipeline uses `.kiln/components/install-squawk` (`runs: job`, PATH export); `docs/examples/components/notify` is a `runs: container` component with a secret.
+- [x] Engine (`crates/hod-engine/src/component.rs`, `job.rs`): copies at job start, inputs three ways, per-step outputs, exports with PATH built on the container's own, secret-tied file exports, `post:` in reverse order, component cache keys.
+- [x] Executors: read-only mounts at `/hod/components/<n>`, `/hod/steps`, `run_component` (`runs: container`), `base_path`, exported files, `stop_step`.
+- [x] CLI: `hod component init` and `hod component test`.
+- [x] Hod's own pipeline uses `.hod/components/install-squawk` (`runs: job`, PATH export); `docs/examples/components/notify` is a `runs: container` component with a secret.
 
 What C1 left for later:
 - **Posts after a run cancel** (Ctrl-C, or a cancel from the server): the first signal still removes the job's containers, so posts are skipped then (KIL-125). They run after failures, timeouts and `fail_fast`.
@@ -399,38 +399,38 @@ What C1 left for later:
 - **Building a local component's Dockerfile** (KIL-115).
 
 ### Phase C2: Publishing, lock and trust (built 2026-11-28)
-- [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
-- [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln component update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln local run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
+- [x] The artifact format, and `hod component publish` (push, attach the signature): `crates/hod-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `hod component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
+- [x] `hod.lock` (`crates/hod-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `hod component update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `hod/` verified with the project key, third-party signers with `--signer`. `hod local run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
 - [x] Server (built 2026-11-28):
   - registry credentials in the server config (`[[components.registries]]`);
   - a resolver on `oci-client`;
   - verification on `sigstore-verify`;
   - the per-org policy from `[components]`;
   - the artifact cache by digest and a runner endpoint;
-  - the seal: a secret set with `--component kiln/deploy` goes only to steps running it, and those steps can't set `env:` or `dir:` (reason code `config`); refused at assignment;
-  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln component update`, `GET /orgs/{org}/components/{digest}/files` for `kiln local run`.
+  - the seal: a secret set with `--component hod/deploy` goes only to steps running it, and those steps can't set `env:` or `dir:` (reason code `config`); refused at assignment;
+  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `hod component update`, `GET /orgs/{org}/components/{digest}/files` for `hod local run`.
 - [x] Runner: fetch components by digest from the server, and pull images by digest. The files come through the assignment (`JobAssignment.components`, presigned blob URLs, checked against their SHA-256), so a runner never talks to a component's registry.
-- [x] `components/` in the Kiln repo (components/README.md):
+- [x] `components/` in the Hod repo (components/README.md):
   - `install-release`, `setup-go`, `npm-auth`, `oci-login` and `maven-settings` (`runs: job`). The credential files are exported tied to their secret, so removing them after each granted step is oci-login's logout;
   - `slack-notify` (`runs: container`);
   - `aws-credentials` on OIDC identity (S6): web-identity env for the AWS SDKs. `vault` needs exports tied to an identity grant (KIL-131);
-  - every example passes `kiln component test`; the offline ones run in `just test`;
+  - every example passes `hod component test`; the offline ones run in `just test`;
   - a `publish-components` job publishes `components/<name>` on a `<name>/v1.2.0` tag;
   - the cache presets move here later (KIL-129): they're Rust today.
 - [x] Docs: the lock format ([docs/content/reference/lock.md](../docs/content/reference/lock.md), for a Renovate manager), `[components]` in [Components](../docs/content/self-hosting/components.md).
 
 **Done when** (status 2026-11-28):
-- [ ] Kiln's own pipeline uses `kiln/install-release` from a registry, locked by digest, in place of install-squawk and the cargo-deny and nextest scripts. This waits for publishing to ghcr.io and the real project key (KIL-130); the same path is tested end to end against zot;
+- [ ] Hod's own pipeline uses `hod/install-release` from a registry, locked by digest, in place of install-squawk and the cargo-deny and nextest scripts. This waits for publishing to ghcr.io and the real project key (KIL-130); the same path is tested end to end against zot;
 - [x] a tag moved in a test registry stops `update` with the alarm;
 - [x] a version under 3 days old isn't taken;
 - [x] an unsigned or wrongly signed component is refused;
 - [x] a runner with no registry access runs the job.
 
 What C2 left for later:
-- **Publishing the first-party set** and the real project key (KIL-130). `KILN_PROJECT_KEY` is a placeholder whose private half was thrown away.
-- **`kiln/vault`** (KIL-131).
+- **Publishing the first-party set** and the real project key (KIL-130). `HOD_PROJECT_KEY` is a placeholder whose private half was thrown away.
+- **`hod/vault`** (KIL-131).
 - **`publish --keyless`** (KIL-126), pipeline `registries:` (KIL-127), per-platform artifacts (KIL-128), presets as components (KIL-129).
-- **Credential helpers:** the CLI reads `~/.docker/config.json` `auths` only, not `credsStore` or `credHelpers`; `KILN_REGISTRY_AUTH` covers one host.
+- **Credential helpers:** the CLI reads `~/.docker/config.json` `auths` only, not `credsStore` or `credHelpers`; `HOD_REGISTRY_AUTH` covers one host.
 
 ### Phase C3: Templates and the egress guard
 Built in four commits after the docs (plan approved 2026-11-28):
@@ -438,26 +438,26 @@ Built in four commits after the docs (plan approved 2026-11-28):
   - Compiler: `compile/template.rs`, expansion at the YAML node level before jobs compile, `<key>/<job>` names, the caller key allowlist, `inputs.*` in CEL, the `steps` input, the secrets mapping.
   - IR: `Job.template`, `Job.inputs`, `Location.file`.
   - Runtime: `inputs` bound when expressions are evaluated.
-  - `kiln plan --expand`.
+  - `hod plan --expand`.
   - What A left for later:
     - `inputs.*` in `runs-on`;
-    - `kiln component test` examples for templates;
+    - `hod component test` examples for templates;
     - outputs of the caller's steps, read from other jobs.
-- [x] **B. Published templates** (built 2026-11-28): refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln component update`; one flat closure in `kiln.lock`.
-- [x] **C. Guards** (built 2026-11-29; `crates/kiln-executor/src/docker/gateway.rs`, `crates/kiln-engine/src/guard.rs`, table `job_guard_hosts`):
+- [x] **B. Published templates** (built 2026-11-28): refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `hod component update`; one flat closure in `hod.lock`.
+- [x] **C. Guards** (built 2026-11-29; `crates/hod-executor/src/docker/gateway.rs`, `crates/hod-engine/src/guard.rs`, table `job_guard_hosts`):
   - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;
   - the gateway network, the route contract and dind's `--dns`;
   - failing closed on the host executor and when the guard exits;
-  - the report: step times, `job_guard_hosts`, the API, `kiln local run` and `kiln view`.
+  - the report: step times, `job_guard_hosts`, the API, `hod local run` and `hod view`.
 
   Tested with a test guard (alpine and an nft script).
-- [x] **D. `kiln/egress-guard`** (built 2026-11-29; nftables through the `nft` program in an Alpine image, since the netlink crates are GPL or link GPL libraries):
-  - `crates/kiln-egress-guard`: DNS, nftables, the SNI and `Host` proxy, presets, the report;
+- [x] **D. `hod/egress-guard`** (built 2026-11-29; nftables through the `nft` program in an Alpine image, since the netlink crates are GPL or link GPL libraries):
+  - `crates/hod-egress-guard`: DNS, nftables, the SNI and `Host` proxy, presets, the report;
   - `components/egress-guard` and its image;
   - the done-when tests, against fixture containers, with no internet.
 
 **Done when:**
-- a repo's jobs come from a template, and `kiln plan --expand` shows them with origins;
+- a repo's jobs come from a template, and `hod plan --expand` shows them with origins;
 - in block mode, a job's `curl` to an unlisted host fails and an allowed one works, also from a `docker: true` container;
 - audit mode lists the hosts;
 - a guard on the host executor fails the job before it starts.
@@ -465,22 +465,22 @@ Built in four commits after the docs (plan approved 2026-11-28):
 ## 12. Not in milestone 3
 
 - Building a local component's Dockerfile on the runner.
-- `forge:` grants: forge calls through Kiln's API, with a short-lived token per step.
+- `forge:` grants: forge calls through Hod's API, with a short-lived token per step.
 - The `runs: wasm` spike (setup-go as a WASI component, with the allowlist enforced without containers).
-- A Kiln-run Fulcio, for keyless signing of components built on Kiln.
+- A Hod-run Fulcio, for keyless signing of components built on Hod.
 - Nesting step components (capped at 3 levels if it ever comes).
 - Required templates and required guards: org policy that says which jobs must come from a template or run a guard. They come with environments in milestone 4.
 - Root for components (`needs: { root: true }`), only on pools that give each job its own VM.
 - Mirroring images through the server.
-- A Renovate manager for `kiln.lock`, upstream.
-- `kiln component publish --keyless` (KIL-126); until then keyless signatures come from `cosign sign`.
+- A Renovate manager for `hod.lock`, upstream.
+- `hod component publish --keyless` (KIL-126); until then keyless signatures come from `cosign sign`.
 - Pipeline `registries:` for private job, service and component images (KIL-127).
 - Per-platform component artifacts in an image index (KIL-128).
 - The cache presets as published data in `components/` (KIL-129).
 
 ## 13. Left for the team to settle while building
 
-- How `kiln component test` provides secrets to examples (probably `--secret`, as in `kiln local run`).
+- How `hod component test` provides secrets to examples (probably `--secret`, as in `hod local run`).
 - Whether `post:` gets the job's result as an input.
-- The exact JSON shape of `$KILN_EXPORTS` lines, and whether `files` exports without a secret are needed.
+- The exact JSON shape of `$HOD_EXPORTS` lines, and whether `files` exports without a secret are needed.
 - Whether a job behind a gateway can reach the runner host through its internal network's bridge address (to check with `com.docker.network.bridge.inhibit_ipv4` while building C).

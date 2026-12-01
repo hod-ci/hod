@@ -7,7 +7,7 @@ test('the page’s data seeds the run and job queries once', () => {
   const doc = document.implementation.createHTMLDocument()
   const el = doc.createElement('script')
   el.type = 'application/json'
-  el.id = 'kiln-first'
+  el.id = 'hod-first'
   el.textContent = JSON.stringify({
     org: 'acme',
     project: 'app',
@@ -22,5 +22,5 @@ test('the page’s data seeds the run and job queries once', () => {
   expect(qc.getQueryData(jobQuery('acme', 'app', 3, 'test (linux)').queryKey)).toMatchObject({
     id: 'j',
   })
-  expect(doc.getElementById('kiln-first')).toBeNull()
+  expect(doc.getElementById('hod-first')).toBeNull()
 })

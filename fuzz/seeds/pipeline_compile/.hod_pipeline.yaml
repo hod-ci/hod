@@ -1,0 +1,191 @@
+# Hod's own pipeline. Hod will build itself with this at v0.1 (VISION.md).
+# Hod is Rust; Go is only a build tool, for buf and the CEL checker module (ADR-0007).
+version: 0
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request: {}
+
+vars:
+  is_release: has(event.semver) && event.semver.prerelease == ""
+  version: 'has(event.semver) ? event.semver.version : "0.0.0-" + event.short_sha'
+  protos_changed: changed("proto/**", "buf.yaml")
+
+jobs:
+  protos:
+    image: golang:1.27
+    cache: [go]
+    steps:
+      - name: buf lint
+        run: go -C tools tool buf lint ..
+      - name: buf breaking
+        if: vars.protos_changed && has(event.pull_request)
+        run: go -C tools tool buf breaking .. --against "../.git#branch=$HOD_BASE_BRANCH"
+      - name: REST API breaking changes
+        if: has(event.pull_request) && changed("api/openapi.json")
+        run: |
+          if git show "$HOD_BASE_BRANCH:api/openapi.json" > /tmp/openapi-base.json 2>/dev/null; then
+            go -C tools tool oasdiff breaking /tmp/openapi-base.json ../api/openapi.json --fail-on ERR
+          else
+            echo "$HOD_BASE_BRANCH has no api/openapi.json: nothing to compare"
+          fi
+
+  # squawk lints the Postgres migrations (CONTRIBUTING.md, Migrations).
+  migrations:
+    image: debian:13-slim
+    steps:
+      - name: squawk
+        if: changed("crates/hod-store/migrations/**", ".squawk.toml", ".hod/install-squawk.sh")
+        run: |
+          apt-get update -qq && apt-get install -qq -y curl ca-certificates >/dev/null
+          sh .hod/install-squawk.sh /usr/local/bin
+          squawk crates/hod-store/migrations/*.sql
+
+  celcheck:
+    image: golang:1.27
+    cache: [go]
+    steps:
+      - name: build CEL checker module
+        run: GOOS=wasip1 GOARCH=wasm go build -C celcheck -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../target/celcheck.wasm .
+        cache:
+          inputs: [celcheck/go.mod, celcheck/go.sum, "celcheck/**/*.go"]
+        files: [target/celcheck.wasm]
+
+  # The rust image has no Go, so Rust jobs use the checker module built above
+  # instead of building it in crates/hod-cel/build.rs.
+  #
+  # The Rust jobs also cache their cargo profile directory, keyed on
+  # Cargo.lock, so third-party crates are compiled once per lock file. Only
+  # the profile directory, so target/celcheck.wasm from `celcheck` is never
+  # replaced by an old copy. trim-target.sh drops Hod's own crates before
+  # the cache saves it: they are rebuilt on every run anyway. The script is
+  # a key file too, since it decides what an entry holds.
+  lint:
+    needs: [celcheck]
+    image: rust:1.99
+    cache:
+      - rust
+      - paths: [target/debug]
+        key_files: ['**/Cargo.lock', .hod/trim-target.sh]
+    env:
+      HOD_CELCHECK_WASM: target/celcheck.wasm
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings && sh .hod/trim-target.sh target/debug
+
+  # Docker and Postgres tests start containers: the job gets its own Docker
+  # daemon, and the tests fail instead of skipping without one. The step is
+  # skipped when nothing the tests read changed: a commit that only touches
+  # docs doesn't run them again.
+  test:
+    needs: [celcheck]
+    image: rust:1.99
+    docker: true
+    cache:
+      - rust
+      - paths: [target/debug]
+        key_files: ['**/Cargo.lock', .hod/trim-target.sh]
+    env:
+      HOD_CELCHECK_WASM: target/celcheck.wasm
+      HOD_REQUIRE_DOCKER: "1"
+      HOD_REQUIRE_DB: "1"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      # The test registry and GitLab start first, in the job's Docker
+      # daemon, so GitLab boots while the tests build (design/testing.md,
+      # section 3). nextest runs every test binary at once; cargo test runs
+      # them one after another. It doesn't run doc tests, so those follow.
+      - run: >-
+          eval "$(bash dev/start-test-services.sh)" && export HOD_DIND_IMAGE &&
+          sh .hod/install-nextest.sh &&
+          cargo nextest run --workspace --profile ci &&
+          cargo test --workspace --doc &&
+          sh .hod/trim-target.sh target/debug
+        cache:
+          inputs:
+            - Cargo.toml
+            - Cargo.lock
+            - crates/
+            - proto/
+            - api/
+            - .sqlx/
+            - .hod/
+            - .cargo/
+            - .config/
+            - dev/
+            - buf.yaml
+            - buf.gen.yaml
+            - target/celcheck.wasm
+
+  # The nightly flake hunt (design/testing.md, section 6): no test is
+  # ever retried, so the end-to-end tests run 20 times over, and any failure
+  # is a flake to fix. Started by the server-side `nightly` schedule.
+  stress:
+    needs: [celcheck]
+    if: event.type == "schedule" && event.name == "nightly"
+    image: rust:1.99
+    docker: true
+    cache:
+      - rust
+      - paths: [target/debug]
+        key_files: ['**/Cargo.lock', .hod/trim-target.sh]
+    env:
+      HOD_CELCHECK_WASM: target/celcheck.wasm
+      HOD_REQUIRE_DOCKER: "1"
+      HOD_REQUIRE_DB: "1"
+      CARGO_INCREMENTAL: "0"
+    timeout: 3h
+    steps:
+      - run: >-
+          sh .hod/install-nextest.sh &&
+          cargo nextest run --workspace --profile ci --stress-count 20 -E 'group(e2e)'
+
+  build:
+    needs: [protos, migrations, celcheck, lint, test]
+    image: rust:1.99
+    cache:
+      - rust
+      - paths: [target/release]
+        key_files: ['**/Cargo.lock', .hod/trim-target.sh]
+    env:
+      HOD_VERSION: ${{ vars.version }}
+      HOD_CELCHECK_WASM: target/celcheck.wasm
+      CARGO_INCREMENTAL: "0"
+    steps:
+      # Copies the binaries out first: trimming removes them.
+      - run: |
+          cargo build --release --workspace
+          mkdir -p dist
+          cp target/release/hod target/release/hod-server dist/
+          sh .hod/trim-target.sh target/release
+        files: [dist/]
+
+  # The release archives of the hod CLI (static Linux binaries), for tags
+  # and manual runs, once lint and the tests pass. `just release` runs this
+  # job with `hod local run --files` and publishes its files.
+  # .hod/dist.sh pins zig and cargo-zigbuild; the tools are cached under
+  # /opt/hod-dist.
+  dist:
+    needs: [celcheck, lint, test]
+    if: vars.is_release || event.type == "manual"
+    image: rust:1.99
+    cache:
+      - rust
+      - paths: [/opt/hod-dist]
+        key_files: [.hod/dist.sh]
+      - paths: [target/x86_64-unknown-linux-musl/release, target/aarch64-unknown-linux-musl/release]
+        key_files: ['**/Cargo.lock', .hod/trim-target.sh]
+    env:
+      HOD_VERSION: ${{ vars.version }}
+      HOD_CELCHECK_WASM: target/celcheck.wasm
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: |
+          sh .hod/dist.sh "$HOD_VERSION"
+          sh .hod/trim-target.sh target/x86_64-unknown-linux-musl/release
+          sh .hod/trim-target.sh target/aarch64-unknown-linux-musl/release
+        files: [dist/]

@@ -1,6 +1,6 @@
-# Kiln — Vision
+# Hod — Vision
 
-> **Kiln** is a working name. Renaming is cheap until v0.1.
+> **Hod** is a working name. Renaming is cheap until v0.1.
 
 ## One line
 
@@ -25,7 +25,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 
 ## Principles
 
-1. **Pipelines are code, and they run locally.** Every pipeline compiles to one typed intermediate representation (IR). `kiln local run` on a laptop behaves the same as in CI.
+1. **Pipelines are code, and they run locally.** Every pipeline compiles to one typed intermediate representation (IR). `hod local run` on a laptop behaves the same as in CI.
 2. **Every run is ephemeral and isolated.** Steps run in containers (microVMs later; macOS VMs for macOS, where containers don't exist). Runners keep no state between jobs.
 3. **Caching is built in, not configured.** Steps are content-addressed by their inputs. Same inputs means the step is skipped.
 4. **Extensions can't break the core.** Extensions are sandboxed with declared permissions. There is no in-process plugin model.
@@ -33,14 +33,14 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 6. **Secure supply chain by default.** Provenance (SLSA), SBOMs and signing come with no setup.
 7. **The CI's own config lives in Git.** Org settings, runners, policies and permissions are declared in a repo. The UI is for reading and operating.
 8. **Observability is native.** Every run is an OpenTelemetry trace.
-9. **Start in 60 seconds, scale to a fleet.** `docker compose up` (Kiln and Postgres) to start. Managed Postgres, object storage and Kubernetes for production.
+9. **Start in 60 seconds, scale to a fleet.** `docker compose up` (Hod and Postgres) to start. Managed Postgres, object storage and Kubernetes for production.
 10. **The AI is grounded and accountable.** It reasons over data only CI has (logs, diffs, history, test stats), cites its evidence, states its confidence, and acts only with approval.
 
 ## What "AI native" means here
 
 - **Failure triage.** Every failed run gets a likely cause, the commit that introduced it, the evidence lines, and a suggested fix you can open as a PR in one click.
 - **Flaky-test intelligence.** Statistical flakiness detection, automatic quarantine, and issues filed with evidence.
-- **Migration.** Converts Jenkinsfiles into Kiln pipelines. GitHub Actions workflows are not converted; the pipeline format is deliberately familiar, so porting by hand is quick.
+- **Migration.** Converts Jenkinsfiles into Hod pipelines. GitHub Actions workflows are not converted; the pipeline format is deliberately familiar, so porting by hand is quick.
 - **Optimization.** Suggests parallelism and catches cache-busting mistakes.
 - **Agent-facing API and MCP server.** Coding agents can trigger runs, read structured failures and iterate. CI becomes the verification loop for agents.
 - **Bring your own model.** Works with local models (Ollama, vLLM) and any API provider. It can be fully disabled.
@@ -51,7 +51,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 - Color only carries state: pass, fail, flaky, running. One accent color.
 - The run page is the product: a live DAG on top and structured, searchable, streaming logs below. On a failed run, the explanation sits above the logs.
 - Real-time everywhere, so there is no refresh button.
-- The CLI is as good as the UI: `kiln logs -f`, `kiln run rerun`, `kiln debug <step>` (a shell in the failed step's exact environment).
+- The CLI is as good as the UI: `hod logs -f`, `hod run rerun`, `hod debug <step>` (a shell in the failed step's exact environment).
 
 ## Non-goals (v1)
 
@@ -65,15 +65,15 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 
 ## Success looks like
 
-- **v0.1:** Kiln builds itself with itself.
-- **v0.5:** A team can rewrite a real repo's GitHub Actions CI as a Kiln pipeline by hand in under an hour and see faster builds from caching.
-- **v1.0:** Teams run Kiln in production on Kubernetes, and the AI explanation is accepted as correct in most failed runs (we measure this).
+- **v0.1:** Hod builds itself with itself.
+- **v0.5:** A team can rewrite a real repo's GitHub Actions CI as a Hod pipeline by hand in under an hour and see faster builds from caching.
+- **v1.0:** Teams run Hod in production on Kubernetes, and the AI explanation is accepted as correct in most failed runs (we measure this).
 
 ## Open decisions
 
 | Decision | Options | Leaning |
 |---|---|---|
-| Name | Kiln, Relay, Anvil, Foreman, … | Kiln, used in code from 2026-11-18; rename before v0.1 if at all |
-| License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Decided 2026-11-23: the `kiln` CLI, `kiln-runner` and the crates they are built from under Apache-2.0, the server (`kiln-server`, `kiln-store`, `kiln-forge`) under AGPL-3.0-only (LICENSE) |
+| Name | Hod, Relay, Anvil, Foreman, … | Hod, used in code from 2026-11-18; rename before v0.1 if at all |
+| License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Decided 2026-11-23: the `hod` CLI, `hod-runner` and the crates they are built from under Apache-2.0, the server (`hod-server`, `hod-store`, `hod-forge`) under AGPL-3.0-only (LICENSE) |
 | Wedge user | GHA leavers / Jenkins refugees | GHA leavers |
 | First forge integration | GitHub / Forgejo / GitLab | Decided and built: Forgejo first, for the dev environment and offline tests, then the GitHub App and GitLab (2026-11-23 to 2026-11-25) |

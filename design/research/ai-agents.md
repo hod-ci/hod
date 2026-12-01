@@ -1,6 +1,6 @@
 # CI for AI agents
 
-Research for Kiln's agent-facing design, 2026-11-22: how CI is changing as coding agents write most changes, how other CI systems serve agents, where MCP is heading (including "code mode"), and what Kiln takes from it. Related: [live-updates.md](live-updates.md) and [ui.md](../ui.md). Nothing here is decided yet; the ideas are ranked at the end.
+Research for Hod's agent-facing design, 2026-11-22: how CI is changing as coding agents write most changes, how other CI systems serve agents, where MCP is heading (including "code mode"), and what Hod takes from it. Related: [live-updates.md](live-updates.md) and [ui.md](../ui.md). Nothing here is decided yet; the ideas are ranked at the end.
 
 ## What's changing
 
@@ -68,25 +68,25 @@ Agents increasingly write code that calls tools, rather than calling one tool pe
 - Progressive discovery: "a small entry point" that reveals more of the catalog as the conversation narrows.
 - Server Cards: `.well-known` metadata that describes a server without connecting to it.
 
-## Ideas for Kiln
+## Ideas for Hod
 
 Ranked by how much they matter. None is decided.
 
-| # | Idea | Why it fits Kiln |
+| # | Idea | Why it fits Hod |
 |---|---|---|
 | 1 | **Structured log rows** | Rows (`row`, `ts`, `step`, `group`, `flags`, `text`, plus a copy with ANSI stripped) as the main log format, not a second copy built afterwards as Buildkite did. Agents search and read rows; code-mode agents filter them; the UI and line addresses (`#L142`) use the same rows. Proposed in [logs.md](../logs.md) |
 | 2 | **A typed API, generated once** | MCP tools **with output schemas**, the REST API and a TypeScript SDK (protobuf-es) from one source, so code-mode agents never see `any` and the three never drift apart. Filters, pagination and field selection on every list |
 | 3 | **A few curated moves on top** | `failure_summary` (bounded: failed jobs and steps, relevant rows with their addresses, failed tests, a likely cause, known flakiness), `verify`, `search_logs`, `exec`. Buildkite's "make the right moves the easiest ones" and code mode's composable primitives aren't in conflict: the primitives are typed, and the curated moves are the entry points. The failure summary is also the UI's explanation above the logs: one feature, two outputs |
 | 4 | **A verify API** | "Run this change and tell me": a commit or a patch becomes a scratch run (no forge status, low priority, shared cache). It returns a **handle**, not a blocking wait: completion comes through MCP Tasks and subscriptions, on the same events as the UI's SSE stream. Claude Code's ten-minute limit on waiting code and the roadmap's server-initiated events both point this way |
-| 5 | **Reproducing the failing environment** | `kiln debug <step>` (already in VISION.md) as a tool: run commands in the failed step's image and workspace with its cache restored. Closes the verification gap the research describes. Code mode's main cost is needing a secure sandbox, and Kiln already is one: isolated, cached, with the project's own environment |
-| 6 | **Speed at agent volume** | Already strong: the content-addressed step cache, `changed_files` in CEL, `kiln plan`. Add: cancelling runs superseded by a newer push, reporting a job as failing as soon as its first test fails, and tiers (affected checks per push, the full suite before merge) |
-| 7 | **Agents as principals** | An agent identity with delegation ("agent X for person Y"), tokens scoped per tool (read, rerun, trigger, scratch runs only), compute budgets and rate limits per agent, and a kill switch. Enforced on the server per tool, using `Mcp-Name`. Follows the MCP roadmap's token exchange and workload identity; agents running inside Kiln jobs get job-scoped tokens, as in ADR-0013 |
+| 5 | **Reproducing the failing environment** | `hod debug <step>` (already in VISION.md) as a tool: run commands in the failed step's image and workspace with its cache restored. Closes the verification gap the research describes. Code mode's main cost is needing a secure sandbox, and Hod already is one: isolated, cached, with the project's own environment |
+| 6 | **Speed at agent volume** | Already strong: the content-addressed step cache, `changed_files` in CEL, `hod plan`. Add: cancelling runs superseded by a newer push, reporting a job as failing as soon as its first test fails, and tiers (affected checks per push, the full suite before merge) |
+| 7 | **Agents as principals** | An agent identity with delegation ("agent X for person Y"), tokens scoped per tool (read, rerun, trigger, scratch runs only), compute budgets and rate limits per agent, and a kill switch. Enforced on the server per tool, using `Mcp-Name`. Follows the MCP roadmap's token exchange and workload identity; agents running inside Hod jobs get job-scoped tokens, as in ADR-0013 |
 | 8 | **Agent changes are untrusted** | Agent-authored changes go to untrusted runner pools (ADR-0003), with no secrets and limited network access |
 | 9 | **Log content is untrusted input for agents** | A test can print "ignore previous instructions", and in code mode log text flows straight into the agent's code without the permission classifier seeing it. Log and test output only ever appear as typed, labelled data fields, never in tool descriptions or messages |
-| 10 | **Self-healing, done Nx's way** | Propose a fix, verify it with a scratch run, and commit by itself only for deterministic checks (format, lint, generated code). Guidance in a file in `.kiln/`. Confirmations use multi round-trip requests. Builds on 4 and 5 |
+| 10 | **Self-healing, done Nx's way** | Propose a fix, verify it with a scratch run, and commit by itself only for deterministic checks (format, lint, generated code). Guidance in a file in `.hod/`. Confirmations use multi round-trip requests. Builds on 4 and 5 |
 | 11 | **Flaky tests as data** | Agents waste effort "fixing" flaky tests. Flakiness in the failure summary, and quarantine, stop that. Already planned; agent volume makes it more urgent |
-| 12 | **Evaluating the tools with agents** | A set of real failures, agents working them through Kiln's MCP server, and a fresh session reviewing each trace for broken reasoning and missing tools. Run in CI as the AI layer's eval |
-| 13 | **Responses sized for tokens** | Bounded defaults, field selection, cursor pagination, errors that say how to fix them (as `kiln validate` does with file:line:col), cacheable `tools/list` with `ttlMs`, a small curated tool set with the rest discoverable, and an `llms.txt` |
+| 12 | **Evaluating the tools with agents** | A set of real failures, agents working them through Hod's MCP server, and a fresh session reviewing each trace for broken reasoning and missing tools. Run in CI as the AI layer's eval |
+| 13 | **Responses sized for tokens** | Bounded defaults, field selection, cursor pagination, errors that say how to fix them (as `hod validate` does with file:line:col), cacheable `tools/list` with `ttlMs`, a small curated tool set with the rest discoverable, and an `llms.txt` |
 | 14 | **Push, not polling** | Agents subscribe to the same events as the UI (SSE, MCP subscriptions) rather than polling |
 
 ## Sources

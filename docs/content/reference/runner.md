@@ -1,21 +1,21 @@
 ---
-title: kiln-runner command reference
-description: "Every kiln-runner command and its options, as kiln-runner <command> --help prints them."
+title: hod-runner command reference
+description: "Every hod-runner command and its options, as hod-runner <command> --help prints them."
 ---
 
-# kiln-runner command reference
+# hod-runner command reference
 
-The same text as `kiln-runner <command> --help`. `kiln runner start` passes its arguments on to `kiln-runner start`. `just cli-docs` generates this page from the command tree: don't edit it by hand.
+The same text as `hod-runner <command> --help`. `hod runner start` passes its arguments on to `hod-runner start`. `just cli-docs` generates this page from the command tree: don't edit it by hand.
 
-## kiln-runner
+## hod-runner
 
 ```text
-Run jobs for a Kiln server. `kiln runner start` starts it with the server `kiln login` saved.
+Run jobs for a Hod server. `hod runner start` starts it with the server `hod login` saved.
 
-Usage: kiln-runner <COMMAND>
+Usage: hod-runner <COMMAND>
 
 Commands:
-  start    Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN to register)
+  start    Run jobs for a Hod server (needs HOD_RUNNER_TOKEN to register)
   version  Print the version
   help     Print this message or the help of the given subcommand(s)
 
@@ -27,18 +27,18 @@ Options:
           Print version
 ```
 
-## kiln-runner start
+## hod-runner start
 
 ```text
-Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN to register)
+Run jobs for a Hod server (needs HOD_RUNNER_TOKEN to register)
 
-Usage: kiln-runner start [OPTIONS] --server <URL>
+Usage: hod-runner start [OPTIONS] --server <URL>
 
 Options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --name <NAME>
           Name shown for this runner [default: the host name]
@@ -55,36 +55,36 @@ Options:
           Take one job, then exit: the server deregisters the runner when the job ends. Its key stays in memory, and it registers every time, as an autoscaler's runners do with one-time registration tokens
 
       --work-dir <DIR>
-          Where jobs' checkouts and workspaces go [default: a kiln-runner directory in the system's temporary directory]
+          Where jobs' checkouts and workspaces go [default: a hod-runner directory in the system's temporary directory]
 
       --network <NETWORK>
           Docker network for job containers, such as host
 
-          [env: KILN_DOCKER_NETWORK]
+          [env: HOD_DOCKER_NETWORK]
 
       --allow-docker
           Run jobs with `docker: true`: each gets a Docker daemon of its own in a privileged container. Only for runners that run trusted pipelines
 
-          [env: KILN_RUNNER_ALLOW_DOCKER]
+          [env: HOD_RUNNER_ALLOW_DOCKER]
 
       --dind-image <IMAGE>
           Image of the Docker daemon `docker: true` jobs get
 
-          [env: KILN_DIND_IMAGE]
+          [env: HOD_DIND_IMAGE]
           [default: docker:29.9.2-dind]
 
       --default-image <IMAGE>
           Image for jobs without image: [default: the engine's, debian:12-slim]
 
       --state-dir <DIR>
-          Where the runner keeps its identity (its ID and key) [default: $XDG_STATE_HOME/kiln/runner]
+          Where the runner keeps its identity (its ID and key) [default: $XDG_STATE_HOME/hod/runner]
 
-          [env: KILN_RUNNER_STATE_DIR]
+          [env: HOD_RUNNER_STATE_DIR]
 
       --git-protocols <GIT_PROTOCOLS>
           Comma-separated URL schemes jobs' repositories may be cloned with
 
-          [env: KILN_GIT_PROTOCOLS]
+          [env: HOD_GIT_PROTOCOLS]
           [default: https]
 
   -h, --help
@@ -94,25 +94,25 @@ Server options:
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  KILN_RUNNER_TOKEN=kiln_reg_… kiln-runner start --server https://ci.example.com
-  kiln-runner start --server https://ci.example.com --labels linux,amd64,gpu --slots 2
-  kiln-runner start --server https://ci.example.com --ephemeral   take one job, then exit
+  HOD_RUNNER_TOKEN=hod_reg_… hod-runner start --server https://ci.example.com
+  hod-runner start --server https://ci.example.com --labels linux,amd64,gpu --slots 2
+  hod-runner start --server https://ci.example.com --ephemeral   take one job, then exit
 ```
 
-## kiln-runner version
+## hod-runner version
 
 ```text
 Print the version
 
-Usage: kiln-runner version
+Usage: hod-runner version
 
 Options:
   -h, --help

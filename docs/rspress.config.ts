@@ -1,15 +1,15 @@
 import path from 'node:path'
 import { defineConfig } from '@rspress/core'
 
-// Kiln's docs site (design/docs-site.md). Pages live in content/;
+// Hod's docs site (design/docs-site.md). Pages live in content/;
 // scripts/public.mjs copies the OpenAPI document and the pipeline JSON
 // Schema into content/public/ before every build.
 export default defineConfig({
   root: 'content',
-  title: 'Kiln',
+  title: 'Hod',
   description:
     'Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, run the same on your laptop as on the server, and skip steps whose inputs did not change.',
-  globalStyles: path.join(import.meta.dirname, 'theme/kiln.css'),
+  globalStyles: path.join(import.meta.dirname, 'theme/hod.css'),
   markdown: {
     // Files in public/ are static files, not pages.
     link: { checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json'] } },

@@ -6,7 +6,7 @@ SQLX_OFFLINE = "true"
 
 [resolver]
 # Pick dependency features once for the whole workspace, not per command.
-# Without it, `cargo build -p kiln`, `cargo test -p kiln-cel` and a workspace
+# Without it, `cargo build -p hod`, `cargo test -p hod-cel` and a workspace
 # build each turn on different features of shared dependencies, so each builds
 # its own copy of wasmtime, tokio, rustls and sqlx: switching between them took
 # 15-60 s, against 0-1 s with this.

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM oidc_keys WHERE retires_at <= hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f7431a4f85d289e0a22ea97b94231227cf399492e6f8b459ab413cb3394be33f"
+}

@@ -1,0 +1,59 @@
+[package]
+name = "hod"
+description = "The hod CLI: validate, plan and run pipelines locally, talk to a server, and start runners (hod runner start hands over to hod-runner)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[[bin]]
+name = "hod"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+# Reading a local OIDC token's expiry (hod local run --identity).
+base64.workspace = true
+buffa.workspace = true
+clap = { workspace = true, features = ["env"] }
+clap_complete.workspace = true
+clap_mangen.workspace = true
+console.workspace = true
+dialoguer.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+hod-api = { workspace = true, features = ["client"] }
+hod-cel.workspace = true
+hod-engine.workspace = true
+# Reading the checkout the CLI runs in (KIL-100).
+hod-git.workspace = true
+hod-executor.workspace = true
+hod-oci.workspace = true
+hod-pipeline.workspace = true
+hod-proto.workspace = true
+hod-tls.workspace = true
+reqwest = { workspace = true, features = ["blocking", "json", "query"] }
+secrecy.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Checking the hod-runner `hod runner start` installs.
+sha2.workspace = true
+time.workspace = true
+url.workspace = true
+yaml-rust2.workspace = true
+# hod-oci's registry calls (hod component publish).
+tokio.workspace = true
+
+[dev-dependencies]
+hod-oci = { workspace = true, features = ["testing"] }
+insta.workspace = true
+hod-server = { workspace = true, features = ["testing"] }
+reqwest = { workspace = true, features = ["json"] }
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,53 @@
+[package]
+name = "hod-runner"
+description = "The Hod runner: runs jobs for a Hod server (hod-runner start, or hod runner start through the CLI)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[[bin]]
+name = "hod-runner"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+buffa.workspace = true
+clap = { workspace = true, features = ["env"] }
+connectrpc = { workspace = true, features = ["client", "client-tls"] }
+getrandom.workspace = true
+flate2.workspace = true
+hex.workspace = true
+hod-api = { workspace = true, features = ["client"] }
+hod-engine.workspace = true
+hod-executor.workspace = true
+hod-git.workspace = true
+hod-oci.workspace = true
+# Evaluation only: jobs arrive compiled, so no compiler and no CEL checker
+# (no wasmtime). `just runner-deps` checks it stays that way.
+hod-pipeline = { workspace = true, default-features = false }
+hod-runner-proto = { workspace = true, features = ["client", "identity"] }
+hod-tls.workspace = true
+libc.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+rustls.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["process", "sync"] }
+tokio-util.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# Tests compile their pipelines.
+hod-cel.workspace = true
+hod-pipeline.workspace = true
+hod-proto.workspace = true
+hod-server = { workspace = true, features = ["testing"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true

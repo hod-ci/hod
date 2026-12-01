@@ -1,11 +1,11 @@
-# Kiln
+# Hod
 
 Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, they run the same on your laptop as on the server, and steps whose inputs didn't change are skipped.
 
-> **Status:** early development, private. "Kiln" is a working name. The `kiln` CLI is ready for early users to try; the server isn't ready for other people yet.
+> **Status:** early development, private. "Hod" is a working name. The `hod` CLI is ready for early users to try; the server isn't ready for other people yet.
 
 ```yaml
-# .kiln/pipeline.yaml
+# .hod/pipeline.yaml
 version: 0
 on:
   push:
@@ -32,8 +32,8 @@ jobs:
 
 ## Highlights
 
-- **Run it locally.** `kiln local run` runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
-- **Checked before it runs.** Conditions are [CEL](https://cel.dev) expressions, type-checked at compile time. `kiln validate` reports a typo with its `file:line:col` before any job starts.
+- **Run it locally.** `hod local run` runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
+- **Checked before it runs.** Conditions are [CEL](https://cel.dev) expressions, type-checked at compile time. `hod validate` reports a typo with its `file:line:col` before any job starts.
 - **A step cache.** A step whose inputs didn't change is skipped and its files are restored, on your machine and on the server.
 - **Explicit data flow.** Each job starts from a fresh copy of the repository. Only declared `files` pass between jobs.
 - **Docker inside jobs.** `docker: true` gives a job its own Docker daemon, and `services:` runs databases and the like beside it.
@@ -47,23 +47,23 @@ jobs:
 Linux (x86_64 or arm64). The repository is private for now, so this needs the [GitHub CLI](https://cli.github.com) logged in:
 
 ```sh
-gh release download -R itayporezky/kiln -p install.sh -O - | sh
+gh release download -R hod-ci/hod -p install.sh -O - | sh
 ```
 
-Then, in a project with a `.kiln/pipeline.yaml`:
+Then, in a project with a `.hod/pipeline.yaml`:
 
 ```sh
-kiln validate   # compile and type-check the pipeline
-kiln plan       # what would run for a push to this branch, and why
-kiln local run  # run it in Docker
+hod validate   # compile and type-check the pipeline
+hod plan       # what would run for a push to this branch, and why
+hod local run  # run it in Docker
 ```
 
-[Getting started](docs/content/start/index.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Kiln.
+[Getting started](docs/content/start/index.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Hod.
 
 ## Self-hosting
 
 ```sh
-cp .env.example .env          # set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN
+cp .env.example .env          # set HOD_ADMIN_TOKEN and HOD_RUNNER_TOKEN
 docker compose up --build     # the server, a runner and Postgres
 ```
 
@@ -75,18 +75,18 @@ The user docs in `docs/content/` are also a site: `just docs-dev` serves it loca
 
 | | |
 |---|---|
-| [Getting started](docs/content/start/index.md) | Install `kiln`, write and run a first pipeline |
+| [Getting started](docs/content/start/index.md) | Install `hod`, write and run a first pipeline |
 | [Self-hosting](docs/content/self-hosting/index.md) | Run the server and runners |
-| [Reference](docs/content/reference/) | The pipeline format, the CLI, the runner, `kiln.lock` and the REST API |
-| [VISION.md](VISION.md) | Why Kiln exists, who it's for, non-goals |
+| [Reference](docs/content/reference/) | The pipeline format, the CLI, the runner, `hod.lock` and the REST API |
+| [VISION.md](VISION.md) | Why Hod exists, who it's for, non-goals |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the server, runners and CLI fit together; milestones |
 | [design/](design/) | Designs per area, starting with the [pipeline format](design/pipeline-format.md) |
 | [design/adr/](design/adr/) | Decision records |
 
 ## Feedback and contributing
 
-Tell us what was hard to express with the **Pipeline format** [issue template](https://github.com/itayporezky/kiln/issues/new/choose). To build Kiln and work on it, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Tell us what was hard to express with the **Pipeline format** [issue template](https://github.com/hod-ci/hod/issues/new/choose). To build Hod and work on it, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-The `kiln` CLI and `kiln-runner` are [Apache-2.0](LICENSES/Apache-2.0.txt), and the server is [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). The documentation is [CC-BY-4.0](LICENSES/CC-BY-4.0.txt), with code samples under Apache-2.0. [LICENSE](LICENSE) lists which parts are which.
+The `hod` CLI and `hod-runner` are [Apache-2.0](LICENSES/Apache-2.0.txt), and the server is [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). The documentation is [CC-BY-4.0](LICENSES/CC-BY-4.0.txt), with code samples under Apache-2.0. [LICENSE](LICENSE) lists which parts are which.

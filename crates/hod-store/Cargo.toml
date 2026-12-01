@@ -1,0 +1,36 @@
+[package]
+name = "hod-store"
+description = "The server's state in Postgres: migrations and every query (ADR-0008, design/server-state.md)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "AGPL-3.0-only"
+
+[dependencies]
+getrandom.workspace = true
+hex.workspace = true
+hod-api.workspace = true
+hod-auth.workspace = true
+hod-log.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+time.workspace = true
+uuid.workspace = true
+zstd.workspace = true
+
+[features]
+# The test helpers in testing.rs (a throwaway database per test), for this
+# crate's and hod-server's tests. Not in release builds.
+testing = []
+
+[dev-dependencies]
+hod-auth.workspace = true
+serde_json.workspace = true
+hod-log.workspace = true
+hod-store = { workspace = true, features = ["testing"] }
+time = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 # Caching in CI: prior art
 
-Research for Phase 6 (walking-skeleton.md), 2026-11-22: how other systems cache between runs, how their caches were attacked, and what Kiln takes from them. The decisions are in [runner-protocol.md](../runner-protocol.md), section 8, and [pipeline-format.md](../pipeline-format.md), section 7.
+Research for Phase 6 (walking-skeleton.md), 2026-11-22: how other systems cache between runs, how their caches were attacked, and what Hod takes from them. The decisions are in [runner-protocol.md](../runner-protocol.md), section 8, and [pipeline-format.md](../pipeline-format.md), section 7.
 
 ## Two kinds of cache
 
@@ -10,7 +10,7 @@ Every system has one or both:
 |---|---|---|
 | Who | Nx, Turborepo, Bazel, Buildkite's `cache exec` | GitHub Actions, GitLab, CircleCI, Buildkite, Woodpecker, Semaphore, Dagger's cache volumes |
 | Key | must match exactly: a wrong hit ships a broken build | may fall back to an older entry: a stale folder only costs downloads |
-| Kiln | step cache (`cache.inputs` on a step) | dependency cache (`cache:` on a job) |
+| Hod | step cache (`cache.inputs` on a step) | dependency cache (`cache:` on a job) |
 
 ## How keys and fallbacks work
 
@@ -21,9 +21,9 @@ Every system has one or both:
 - **Semaphore:** `cache restore` takes a comma-separated list of keys.
 - **Nx and Turborepo:** a task hash over its inputs; the remote cache stores outputs and terminal output, never sources. Nx entries can't be overwritten.
 
-Kiln: step-cache keys are exact. A dependency-cache entry's family (paths, preset, job, image) works as the fallback prefix, so nobody writes restore keys by hand. Entries are immutable and the first commit wins, as on CircleCI.
+Hod: step-cache keys are exact. A dependency-cache entry's family (paths, preset, job, image) works as the fallback prefix, so nobody writes restore keys by hand. Entries are immutable and the first commit wins, as on CircleCI.
 
-The job's name is part of a dependency-cache family. Without it, two jobs with the same lock file (Kiln's `protos` and `celcheck` both hash a `go.sum`) share a key, the first to save wins, and the other never saves the modules it downloads.
+The job's name is part of a dependency-cache family. Without it, two jobs with the same lock file (Hod's `protos` and `celcheck` both hash a `go.sum`) share a key, the first to save wins, and the other never saves the modules it downloads.
 
 ## Scopes
 
@@ -33,7 +33,7 @@ The job's name is part of a dependency-cache family. Without it, two jobs with t
 - **Buildkite:** registry policies with scopes and CEL rules. The docs warn that branch names aren't trust boundaries: a fork can call its branch `master` unless fork branch names are prefixed.
 - **Bazel:** the docs suggest letting only CI write the remote cache. Later writing points out that "CI" is too coarse, because presubmits run unreviewed code.
 
-Kiln: the server picks the scopes from the stored run, never from a branch name, and only default-branch runs write the default branch's scope.
+Hod: the server picks the scopes from the stored run, never from a branch name, and only default-branch runs write the default branch's scope.
 
 ## How caches were attacked
 
@@ -48,7 +48,7 @@ Kiln: the server picks the scopes from the stored run, never from a branch name,
 - **Nx, CVE-2025-36852 ("CREEP"):** an untrusted pull request writes an artifact that a trusted build restores. Fixed by the token split above.
 - **SLSA L3:** "It MUST NOT be possible for one build to inject false entries into a build cache." Khan's advice is to not use the cache in release builds.
 
-Kiln:
+Hod:
 - Scopes as above.
 - Tag runs use no cache.
 - Blob keys under the uploading job's prefix, checked at commit.
@@ -62,7 +62,7 @@ Kiln:
 - **Buildkite:** entries expire 3 days after creation or their last exact restore; fallback restores don't count. Buildkite never deletes the S3 objects, so a lifecycle rule must.
 - **GitLab and Woodpecker:** the S3 bucket's lifecycle rules.
 
-Kiln: 7 days unused, a 10 GiB cap per scope, and Kiln's own GC loop deletes blobs (ADR-0009).
+Hod: 7 days unused, a 10 GiB cap per scope, and Hod's own GC loop deletes blobs (ADR-0009).
 
 ## Rust
 
@@ -73,7 +73,7 @@ Kiln: 7 days unused, a 10 GiB cap per scope, and Kiln's own GC loop deletes blob
   - It doesn't follow `CARGO_TARGET_DIR`.
 - **sccache:** caches compiler outputs per crate in S3. It suits ephemeral runners, and avoids one large archive.
 
-Kiln: the `rust` preset caches only the registry and git checkouts, since `target/` is large and needs cleaning logic. A pipeline can add `paths: [target]`. sccache stays an option for later.
+Hod: the `rust` preset caches only the registry and git checkouts, since `target/` is large and needs cleaning logic. A pipeline can add `paths: [target]`. sccache stays an option for later.
 
 ## Sources
 

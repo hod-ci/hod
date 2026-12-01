@@ -1,0 +1,129 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kid, public_der, format, kek_id, wrapped_key, ciphertext, created_at,\n                    activates_at, retires_at, activates_at <= hod_now() AS \"active!\"\n             FROM oidc_keys\n             WHERE retires_at IS NULL OR retires_at > hod_now()\n             ORDER BY activates_at, created_at, kid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kid",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "kid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "public_der",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "public_der"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "format",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kek_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "kek_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "wrapped_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "wrapped_key"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "ciphertext"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "activates_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "activates_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "retires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "retires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "4b23476d038850127b5248eb0313cc46f5837c75caed405e39e01a0cd5991930"
+}

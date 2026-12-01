@@ -1,13 +1,13 @@
-# Secrets in CI: prior art, incidents, and what Kiln takes from them
+# Secrets in CI: prior art, incidents, and what Hod takes from them
 
-Research for milestone 3. Started 2026-11-23 with `act`, and widened on 2026-11-25 to a dozen CI systems and tools and eight incidents. Revised the same day after questions on per-step versus per-job grants and on what runs alongside a step. **Decided 2026-11-25** (the open choices at the end) and **built** as phases S1 to S6 of [design/secrets.md](../secrets.md), 2026-11-25 to 2026-11-27, with OIDC in [oidc.md](oidc.md) and [ADR-0019](../adr/0019-oidc-issuer.md). Kiln's current design is in [pipeline-format.md](../pipeline-format.md) (section 7, components), ARCHITECTURE.md (Caching, Logs, Security model) and [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
+Research for milestone 3. Started 2026-11-23 with `act`, and widened on 2026-11-25 to a dozen CI systems and tools and eight incidents. Revised the same day after questions on per-step versus per-job grants and on what runs alongside a step. **Decided 2026-11-25** (the open choices at the end) and **built** as phases S1 to S6 of [design/secrets.md](../secrets.md), 2026-11-25 to 2026-11-27, with OIDC in [oidc.md](oidc.md) and [ADR-0019](../adr/0019-oidc-issuer.md). Hod's current design is in [pipeline-format.md](../pipeline-format.md) (section 7, components), ARCHITECTURE.md (Caching, Logs, Security model) and [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
 
 Claims are from vendor docs unless marked. Where only a secondary source or a partial read backs a claim, it says so.
 
-## Kiln today
+## Hod today
 
 - **No secrets yet.** The compiler reserves `secrets:` on jobs and steps as a future key and refuses it. execution.md lists secrets under "Not yet".
-- **Kiln's own credentials stay out of sight.**
+- **Hod's own credentials stay out of sight.**
   - The job token (`kjob_`) is held by the runner's supervisor; the job process never sees it (ADR-0013).
   - The checkout gets its token in an environment variable, never in a URL or `.git/config`.
   - A `push:` step's token goes in with `docker exec --env NAME`, the value held only in the CLI's environment, so `ps` on the host doesn't show it.
@@ -20,7 +20,7 @@ Claims are from vendor docs unless marked. Where only a secondary source or a pa
   - fork pull requests get no secrets; steps that read secrets aren't cached by default, and secrets never go into a cache key;
   - components declare `network:` (an egress allowlist) as well as `secrets:`.
 
-### How Kiln runs steps, and why that matters here
+### How Hod runs steps, and why that matters here
 
 The Docker executor starts **one container per job** and runs each step in it with `docker exec` (execution.md, section 3). A step's background processes keep running after the step ends. Three things follow:
 
@@ -30,11 +30,11 @@ The Docker executor starts **one container per job** and runs each step in it wi
    - **A poisoned workspace.** `npm publish` runs lifecycle scripts and `cargo publish` runs `build.rs`, so a granted step that builds or publishes runs whatever earlier steps left in the workspace.
 2. **A grant still protects against the common attack.** Most attacks are opportunistic: Codecov, Shai-Hulud and most npm malware grab the environment and readable files the moment they run, during an install, send them out, and leave. A secret granted only to the publish step isn't there to grab. A grant also keeps a secret out of logs and tools that print the environment, and out of `docker inspect`. It doesn't stop a targeted attack by code that ran earlier in the same job.
 3. **The job is the real boundary.** A job is a fresh container that gets only the `files:` it declares from the jobs it needs. To keep a secret away from code you don't trust, put the step that uses it in its own job. PyPI's trusted-publishing guide and GitHub's hardening guide recommend this: build without secrets, then publish in a second job. Security-minded projects do it. Most teams won't, because it's slower and Docker images are awkward to pass between jobs.
-4. **Kiln's runner is better placed than GitHub's.** On GitHub, the runner worker process holds every secret the job may use, and the job can read its memory with `sudo`. In Kiln the supervisor sits outside the container. A job container only ever holds what was granted to its steps.
+4. **Hod's runner is better placed than GitHub's.** On GitHub, the runner worker process holds every secret the job may use, and the job can read its memory with `sudo`. In Hod the supervisor sits outside the container. A job container only ever holds what was granted to its steps.
 
 ### What runs at the same time as a granted step
 
-Steps in a job run one after another; parallelism in Kiln is jobs and matrix instances (execution.md, section 1). But a granted step isn't alone:
+Steps in a job run one after another; parallelism in Hod is jobs and matrix instances (execution.md, section 1). But a granted step isn't alone:
 
 | Runs alongside | Exposure | What to do |
 |---|---|---|
@@ -49,7 +49,7 @@ Steps in a job run one after another; parallelism in Kiln is jobs and matrix ins
 
 **Host executor.** On a host runner, parallel jobs run as the same OS user, so one could read the secrets of another running at the same time. Buildkite has the same problem: an agent with `spawn: N` runs several jobs on one machine as one user, and isolation comes only from the Docker plugin or one job per VM. Options: run host jobs one at a time when any has a secret, a separate OS user per job slot, or document that a host runner is one trust domain.
 
-**If parallel steps are ever added, don't run them in one container.** Two steps running at once in one container share every secret either was granted, so per-step grants would mean nothing between them. Woodpecker runs parallel steps as separate containers. Jenkins `parallel` branches share the agent, so its credential scoping is binding only. GitHub and GitLab have no parallel steps. Buildkite's parallel "steps" are jobs, each on its own agent, which is Kiln's model: Kiln's jobs are Buildkite's steps.
+**If parallel steps are ever added, don't run them in one container.** Two steps running at once in one container share every secret either was granted, so per-step grants would mean nothing between them. Woodpecker runs parallel steps as separate containers. Jenkins `parallel` branches share the agent, so its credential scoping is binding only. GitHub and GitLab have no parallel steps. Buildkite's parallel "steps" are jobs, each on its own agent, which is Hod's model: Hod's jobs are Buildkite's steps.
 
 ## Prior art
 
@@ -132,7 +132,7 @@ Sources: [secrets](https://docs.dagger.io/api/secrets), [providers](https://docs
 - **A secret is a type.** It can't be passed where a string is expected, so it can't end up in a log, an image layer or a cache key by accident.
 - **Scrubbing** covers all output streams, and since 0.5 also multi-line values such as SSH keys and certificates.
 - **Secrets never go into the cache.** An operation that uses one doesn't include the value in its cache key.
-- **Providers by URI:** `env://NAME`, `file://path`, `cmd://"gh auth token"`, `op://vault/item/field` (1Password), `vault://`, `gcp://`, `aws://`, `libsecret://` (GNOME Keyring). This is the closest prior art for `kiln run`: the user says where each secret comes from, and nothing is read that wasn't named.
+- **Providers by URI:** `env://NAME`, `file://path`, `cmd://"gh auth token"`, `op://vault/item/field` (1Password), `vault://`, `gcp://`, `aws://`, `libsecret://` (GNOME Keyring). This is the closest prior art for `hod run`: the user says where each secret comes from, and nothing is read that wasn't named.
 
 ### BuildKit, act, 1Password
 
@@ -146,16 +146,16 @@ Sources: [secrets](https://docs.dagger.io/api/secrets), [providers](https://docs
 
 ## Incidents
 
-| Year | Incident | How the secrets got out | What it says to Kiln |
+| Year | Incident | How the secrets got out | What it says to Hod |
 |---|---|---|---|
 | 2021 | [Codecov bash uploader](https://about.codecov.io/apr-2021-post-mortem/) | A tampered script, run in CI for two months, sent every environment variable to the attacker | Code that runs in a job reads its whole environment. Give it only what was granted. |
 | 2021 | [Travis CI, CVE-2021-41077](https://nvd.nist.gov/vuln/detail/CVE-2021-41077) | For a week, a bug gave forks' PR builds the upstream's secrets | "No secrets for forks" is one server check. Test it, and fail closed. |
 | 2023 | [CircleCI](https://circleci.com/blog/jan-4-2023-incident-report) | A stolen employee session reached production; the secrets and their keys were taken | Keep the encryption key out of the database's reach (KMS), and make rotating everything possible. |
-| 2024 | [Ultralytics](https://blog.pypi.org/posts/2024-12-11-ultralytics-attack-analysis/) | A `pull_request_target` injection poisoned the Actions cache. Release builds then took the poisoned cache, and a leftover PyPI token was used later. | Untrusted runs never write a cache that trusted runs read (Kiln's scopes already do this). Prefer short-lived identity to stored tokens. |
-| 2025 | [tj-actions/changed-files](https://unit42.paloaltonetworks.com/github-actions-supply-chain-attack/) | A compromised action read `Runner.Worker`'s memory and printed the secrets base64-encoded twice, past masking, into public logs. 23,000 repos used it. | Masking can't stop code that wants to leak. The fix is not having the secret there: per-step grants, separate containers. Pin components by digest (`kiln.lock` does). |
+| 2024 | [Ultralytics](https://blog.pypi.org/posts/2024-12-11-ultralytics-attack-analysis/) | A `pull_request_target` injection poisoned the Actions cache. Release builds then took the poisoned cache, and a leftover PyPI token was used later. | Untrusted runs never write a cache that trusted runs read (Hod's scopes already do this). Prefer short-lived identity to stored tokens. |
+| 2025 | [tj-actions/changed-files](https://unit42.paloaltonetworks.com/github-actions-supply-chain-attack/) | A compromised action read `Runner.Worker`'s memory and printed the secrets base64-encoded twice, past masking, into public logs. 23,000 repos used it. | Masking can't stop code that wants to leak. The fix is not having the secret there: per-step grants, separate containers. Pin components by digest (`hod.lock` does). |
 | 2025 | [GhostAction](https://blog.gitguardian.com/ghostaction-campaign-3-325-secrets-stolen/) | Hijacked accounts pushed workflows that posted secrets to a webhook: 3,325 secrets from 817 repos. A 2026 wave was mostly held by GitHub's approval for first-time workflows. | A pipeline change on a branch shouldn't unlock production secrets. Bind secrets to branches and events. |
 | 2025–26 | [Shai-Hulud](https://blog.gitguardian.com/shai-hulud-2/) and Mini Shai-Hulud | An npm worm. Installed packages ran TruffleHog, read runner memory, and swapped CI tokens for npm publish rights, then published themselves again. | Dependency installs are the usual attacker. The secrets a publish step needs shouldn't be in the container where `npm install` ran. |
-| 2025 | [PromptPwnd](https://aikido.dev/blog/promptpwnd-github-actions-ai-agents) | AI agents in CI (Gemini CLI, Claude Code, Codex) read issue and PR text that told them to print secrets | Kiln's AI triage must never see a secret's value, and agents in jobs get grants like any step. |
+| 2025 | [PromptPwnd](https://aikido.dev/blog/promptpwnd-github-actions-ai-agents) | AI agents in CI (Gemini CLI, Claude Code, Codex) read issue and PR text that told them to print secrets | Hod's AI triage must never see a secret's value, and agents in jobs get grants like any step. |
 
 Two patterns run through all of these:
 - **Masking is a guard against accidents, not against attackers.** Every attack above ran code in the job and simply encoded or sent the value elsewhere.
@@ -168,7 +168,7 @@ What would have stopped each one is mostly not separating steps:
 | GhostAction: a pushed workflow steals secrets | Secrets released only to protected refs or events, so a change on a branch gets nothing |
 | Travis, pwn requests | No secrets for forks, enforced and tested on the server |
 | Codecov, Shai-Hulud, npm malware | Per-step grants (nothing present during installs), and short-lived scoped credentials (OIDC), so what's stolen expires |
-| tj-actions | Pinning by digest (`kiln.lock`), and per-step grants |
+| tj-actions | Pinning by digest (`hod.lock`), and per-step grants |
 | CircleCI | Keys in a cloud key service, write-only values, rotating everything |
 | Code that sends data anywhere | Egress limits (later, with microVMs) |
 
@@ -176,7 +176,7 @@ What would have stopped each one is mostly not separating steps:
 
 ### Scope: who can get a secret
 
-| | GitHub | GitLab | Buildkite | CircleCI | Woodpecker | Kiln today (design) |
+| | GitHub | GitLab | Buildkite | CircleCI | Woodpecker | Hod today (design) |
 |---|---|---|---|---|---|---|
 | Stored at | org, repo, environment | instance, group, project | cluster (and pipeline, 2026) | org (contexts), project | org, repo | org (ADR-0011) |
 | Released by | environment rules; scoped secrets (roadmap) | protected refs, environment scope | policy claims: pipeline, branch, queue | security groups, expressions | events, images, plugins only | — |
@@ -199,7 +199,7 @@ No system scopes secrets per step except through a separate container: Woodpecke
 | Tekton | each step (env or volume per container) | a container per step, in one pod | Mostly: shared network and volumes, not processes by default |
 | Dagger, BuildKit | each operation (`withExec`, `RUN --mount=type=secret`) | a container per operation | Yes |
 
-Systems either give secrets to the whole job, or get real per-step grants from a container per step. GitHub, Azure and Jenkins sit in between: per-step mapping in one shared environment. That keeps secrets out of logs and out of steps that don't use them, but doesn't stop malicious code. Kiln's planned per-step grants are in this middle group.
+Systems either give secrets to the whole job, or get real per-step grants from a container per step. GitHub, Azure and Jenkins sit in between: per-step mapping in one shared environment. That keeps secrets out of logs and out of steps that don't use them, but doesn't stop malicious code. Hod's planned per-step grants are in this middle group.
 
 ### What secrets are used for
 
@@ -257,10 +257,10 @@ Researched 2026-11-25. Nothing here is built.
 **Postgres has no built-in answer:**
 - **No transparent data encryption in core,** as of PostgreSQL 18. Percona's `pg_tde` needs Percona's patched server; storage-hook patches are under review on pgsql-hackers ([wiki](https://wiki.postgresql.org/wiki/Transparent_Data_Encryption)). The docs' own options are disk encryption (LUKS, dm-crypt) and `pgcrypto` ([encryption options](https://www.postgresql.org/docs/current/encryption-options.html)).
 - **`pgcrypto` runs inside the server,** so the key and the plaintext reach Postgres in every query. Keys written as literals can show up in `pg_stat_activity` and the server log. Bound values are logged in full by default whenever `log_statement` or `log_min_duration_statement` logs a statement: `log_parameter_max_length` defaults to `-1` ([config](https://postgresqlco.nf/doc/en/param/log_parameter_max_length/), [commit](https://postgresql.org/message-id/E1jK599-0004hg-8V%40gemulon.postgresql.org)). An admin turning on slow-query logging would then write secrets to disk.
-- **So encrypt in the Kiln server process,** and send Postgres only ciphertext. Then logs, WAL, replicas, `pg_dump` and backups only ever hold ciphertext. sqlx binds parameters rather than inlining them, and maps `Vec<u8>` to `bytea`.
+- **So encrypt in the Hod server process,** and send Postgres only ciphertext. Then logs, WAL, replicas, `pg_dump` and backups only ever hold ciphertext. sqlx binds parameters rather than inlining them, and maps `Vec<u8>` to `bytea`.
 - **Disk encryption is still worth recommending** for the database volume, against stolen disks. It does nothing against someone who can query.
 
-**Binding a ciphertext to its row.** Associated data (AEAD's "AD") stops a value being copied into another project's row and decrypted there. Tink's docs give the same example: a user ID as associated data "prevents an attacker from moving medical history from one user to another" ([Tink AEAD](https://developers.google.com/tink/aead)). The pgsql-hackers discussion on column encryption adds the catch: it only works if the associated data comes from what the *application* expects, not from columns read back from the same row, because a malicious DBA controls those too ([thread](https://postgresql.org/message-id/4e00941c1028e6760da23e8f0ed42f2873bdf923.camel%40vmware.com)). Kiln knows which org, project and name it asked for, so it builds the AD from those. Rolling a secret back to an older version's ciphertext stays possible for someone with write access to the DB. The audit trail records versions, so that can be detected.
+**Binding a ciphertext to its row.** Associated data (AEAD's "AD") stops a value being copied into another project's row and decrypted there. Tink's docs give the same example: a user ID as associated data "prevents an attacker from moving medical history from one user to another" ([Tink AEAD](https://developers.google.com/tink/aead)). The pgsql-hackers discussion on column encryption adds the catch: it only works if the associated data comes from what the *application* expects, not from columns read back from the same row, because a malicious DBA controls those too ([thread](https://postgresql.org/message-id/4e00941c1028e6760da23e8f0ed42f2873bdf923.camel%40vmware.com)). Hod knows which org, project and name it asked for, so it builds the AD from those. Rolling a secret back to an older version's ciphertext stays possible for someone with write access to the DB. The audit trail records versions, so that can be detected.
 
 **Envelope encryption details:**
 - **One data key (DEK) per secret version,** random, used for exactly one encryption. This sidesteps AES-GCM's nonce limit: with random 96-bit nonces NIST caps a key at 2^32 encryptions ([AWS on the bounds](https://aws.amazon.com/blogs/security/how-aws-kms-and-aws-encryption-sdk-overcome-symmetric-encryption-bounds)), and a 2024 paper argues random 96-bit nonces shouldn't be allowed at all ([ePrint 2024/1111](https://eprint.iacr.org/2024/1111.pdf)). One encryption per key makes nonce reuse impossible.
@@ -271,7 +271,7 @@ Researched 2026-11-25. Nothing here is built.
 - **v1, a key file** named in the server config: 32 random bytes, mode 0600, never in the DB or its backups. The server refuses to start if secrets exist and the key is missing (as Woodpecker does).
 - **Later, a KMS:** AWS KMS (`aws-sdk-kms`, `GenerateDataKey` with an encryption context), GCP KMS, Vault Transit. Then the KEK never sits on the server's disk or in its memory, which is the lesson from CircleCI.
 
-**Rust crates.** Both `ring` 0.17 and `aws-lc-rs` 1.19 are already compiled into `kiln-server` today (rustls, `object_store`, `kiln-forge`), so neither adds a build cost.
+**Rust crates.** Both `ring` 0.17 and `aws-lc-rs` 1.19 are already compiled into `hod-server` today (rustls, `object_store`, `hod-forge`), so neither adds a build cost.
 
 | Crate | For | Notes |
 |---|---|---|
@@ -285,14 +285,14 @@ Not chosen: Google Tink for Rust (unofficial and barely maintained), `age` (made
 
 **Keeping plaintext out of memory dumps.** The server and the runner's supervisor both hold plaintext briefly. Prior art: Bitcoin Core and others `mlock` secret buffers and mark them `MADV_DONTDUMP`; the `os-memlock` crate wraps both ([docs](https://docs.rs/os-memlock)). A simpler process-wide step is `prctl(PR_SET_DUMPABLE, 0)` at startup. It turns off core dumps, and also stops other processes of the same user from attaching with `ptrace` or reading `/proc/<pid>/mem`, which matters for the runner supervisor on the host executor.
 
-**Where the plaintext exists:** server memory while releasing a secret to a job, TLS to the runner, the supervisor's memory, and the granted step's tmpfs file. Never in Postgres, logs, the IR, cache keys or API responses. All of it is in `kiln-store` and `kiln-server` (AGPL), so the CLI links none of it. Client-side encryption (proposal 14) would be the one exception, and its crate would have to be Apache- or MIT-licensed.
+**Where the plaintext exists:** server memory while releasing a secret to a job, TLS to the runner, the supervisor's memory, and the granted step's tmpfs file. Never in Postgres, logs, the IR, cache keys or API responses. All of it is in `hod-store` and `hod-server` (AGPL), so the CLI links none of it. Client-side encryption (proposal 14) would be the one exception, and its crate would have to be Apache- or MIT-licensed.
 
 ### OIDC (milestone 4 today)
 
 - **GitHub, GitLab (`id_tokens:`), Buildkite and CircleCI** all issue per-job JWTs. GitLab lets each job name its audience; GitHub has one per request.
 - **The most common misconfiguration is a trust policy with no `sub` condition**, so that any repository using the same issuer can assume the role ([Tinder security](https://lifeattinder.com/blog/identifying-vulnerabilities-in-github-actions-aws-oidc-configurations)). Next come wildcards over org names that someone else can register after a rename. GitHub started issuing immutable, ID-based `sub` claims for new repositories in July 2026 (secondary sources: [AWS Builder Center](https://builder.aws.com/content/3Gkby3FG8juxMqEXkwPzk5hsPz3/github-oidc-changes-that-can-break-aws-deployments/), [Classmethod](https://dev.classmethod.jp/en/articles/try-github-actions-oidc-immutable-subject-claim/)).
-- **Kiln can design `sub` well from day one.** Use stable IDs rather than names, put org, project, ref and pipeline in the claims, and make the audience required per grant (`identity: { audience: ... }`, as pipeline-format.md already says).
-- **Trusted publishing** on PyPI, npm and crates.io doesn't trust a self-hosted issuer (ci-migration README, blockers 3–4). Kiln's OIDC reaches clouds and Vault, not registries.
+- **Hod can design `sub` well from day one.** Use stable IDs rather than names, put org, project, ref and pipeline in the claims, and make the audience required per grant (`identity: { audience: ... }`, as pipeline-format.md already says).
+- **Trusted publishing** on PyPI, npm and crates.io doesn't trust a self-hosted issuer (ci-migration README, blockers 3–4). Hod's OIDC reaches clouds and Vault, not registries.
 
 ### Local runs
 
@@ -302,13 +302,13 @@ Not chosen: Google Tink for Rust (unofficial and barely maintained), `age` (made
 
 The ask in pipeline-format.md, "never from production by default", fits Dagger's model: nothing is read unless the user names its source.
 
-## Proposals for Kiln (to decide in milestone 3 planning)
+## Proposals for Hod (to decide in milestone 3 planning)
 
 Ordered by what stops the attacks above, most first. Revised 2026-11-25 after the per-step and parallel-execution questions; the earlier list ranked per-step isolation too high.
 
 **What stops real attacks:**
 
-1. **Bind secrets to refs and events on the server,** not only to projects. GitHub's roadmap, GitLab's protected variables and Buildkite's policies all do this, and it's what stops GhostAction. Proposed: a secret has an optional rule (CEL, Kiln's expression language), such as `ref.protected` or `event.type == "push" && ref.name == "main"`. Without one, it is released to every non-fork run of the project.
+1. **Bind secrets to refs and events on the server,** not only to projects. GitHub's roadmap, GitLab's protected variables and Buildkite's policies all do this, and it's what stops GhostAction. Proposed: a secret has an optional rule (CEL, Hod's expression language), such as `ref.protected` or `event.type == "push" && ref.name == "main"`. Without one, it is released to every non-fork run of the project.
 2. **Fork pull requests get no secrets** (KIL-7), checked on the server when it plans a run, and tested (Travis CVE).
 3. **Grants per step, documented as exposure control, not isolation.** A secret is kept away from the steps that don't need it, above all from dependency installs, which stops the opportunistic attacks (Codecov, Shai-Hulud). A job-level `secrets:` is shorthand for granting every step, for jobs that need a secret throughout. The docs say plainly that code that ran earlier in the same job can still reach a granted step, and that the boundary is the job.
 4. **Document the separate-job pattern** for publish and deploy: build without secrets, then publish in a job that `needs:` the build and gets only its `files:`. It needs nothing new, and it's the only real isolation for high-value secrets. Make it easy and show it in the examples, but don't count on most teams using it.
@@ -320,18 +320,18 @@ Ordered by what stops the attacks above, most first. Revised 2026-11-25 after th
 **Hygiene and correctness:**
 
 9. **A missing secret is an error, and names match exactly.** Concourse does this. GitHub and act give an empty string.
-10. **`kiln run` reads only what it is told to.** No default secrets file, and never the user's `gh` token. Proposed: Dagger-style sources, `--secret NAME=env:VAR|file:PATH|cmd:"…"`, or a prompt when nothing is named and stdin is a TTY.
-11. **Secrets arrive as files,** with an `env:` mapping for tools that want a variable. Proposed: `/run/kiln/secrets/<NAME>` on a tmpfs, written just before the granted step and removed after it. `docker exec --env` remains possible for the mapping, and keeps values out of `docker inspect` because they aren't set at container creation.
+10. **`hod run` reads only what it is told to.** No default secrets file, and never the user's `gh` token. Proposed: Dagger-style sources, `--secret NAME=env:VAR|file:PATH|cmd:"…"`, or a prompt when nothing is named and stdin is a TTY.
+11. **Secrets arrive as files,** with an `env:` mapping for tools that want a variable. Proposed: `/run/hod/secrets/<NAME>` on a tmpfs, written just before the granted step and removed after it. `docker exec --env` remains possible for the mapping, and keeps values out of `docker inspect` because they aren't set at container creation.
 12. **Never cache a step that reads a secret, and never put a secret into a key.** Add a test.
 13. **Secrets belong to an org.** The encryption key sits behind a small trait: a local key file for self-hosted, a cloud KMS for hosted ([ADR-0011](../adr/0011-multi-org.md#self-hosted-and-saas)). Forge connections keep their tokens here too (KIL-44).
 14. **Values are write-only.** The API never returns a value after it is saved: no `GET` of the value, and no UI reveal. Possibly also client-side encryption, as GitHub does it: the CLI encrypts to a server key, so values never travel in clear text through proxies or request logs.
 15. **The server sends a job only the secrets it was granted, as late as possible.** Two options: in the `Sync` job payload, encrypted to the runner's Ed25519-derived key (ADR-0013 lists "encrypting secrets to the runner's key" as not yet); or fetched by the supervisor with the job token just before the granted step (Buildkite, Concourse, GitLab).
-16. **Refuse secrets interpolated into pipeline values.** Buildkite refuses an upload that contains a secret. Kiln's CEL should refuse `secrets.X` in `env:`, names, `if:` and outputs at compile time, and secrets are never values in the IR. The grant is the only way in.
+16. **Refuse secrets interpolated into pipeline values.** Buildkite refuses an upload that contains a secret. Hod's CEL should refuse `secrets.X` in `env:`, names, `if:` and outputs at compile time, and secrets are never values in the IR. The grant is the only way in.
 17. **AI triage never sees secret values.** It reads masked logs only. Grants and outputs show names, never values. Agents run in jobs only as ordinary granted steps (PromptPwnd).
 18. **Rotation and audit from the start:**
     - each secret records who set it and when, and which runs used it (an audit row per release to a job, so N matrix instances are N rows);
     - one command lists everything a project can reach, for rotating after an incident (CircleCI);
-    - leaked Kiln tokens keep their prefixes for scanners.
+    - leaked Hod tokens keep their prefixes for scanners.
 
 **Later:**
 
@@ -348,7 +348,7 @@ Ordered by what stops the attacks above, most first. Revised 2026-11-25 after th
 
 Planned 2026-11-25 in [design/secrets.md](../secrets.md) and [ADR-0018](../adr/0018-secrets-storage.md). Decided with the user: choices 1 (local, then static, then OIDC in milestone 3), 2 (an optional CEL rule per secret), 3 (per step, with a job-level shorthand) and 6 (files by default, with an env mapping; sent in the job assignment). Recommended in the plan and not contested: 7 (encodings, refuse values under 8 bytes), 8 (a key file in v1, KMS later), 10 (`aws-lc-rs`). Left open for the team then, and settled while building: 4 (warn only, S2: leftover processes are reported, not stopped) and 9 (`env:`, `file:` and `cmd:`, all in S1). Choice 5 is decided as: one job at a time with secrets on a host runner (S5). All six phases were built by 2026-11-27.
 
-1. **Which kinds go into milestone 3:** local secrets (`kiln run`), static server secrets, OIDC federation (milestone 4 today)? Auth components (`npm-auth`, `maven-settings`) need the first two. Every incident above argues for OIDC, but registries don't trust self-hosted issuers.
+1. **Which kinds go into milestone 3:** local secrets (`hod run`), static server secrets, OIDC federation (milestone 4 today)? Auth components (`npm-auth`, `maven-settings`) need the first two. Every incident above argues for OIDC, but registries don't trust self-hosted issuers.
 2. **Release rules (1):** CEL rules per secret, or fixed flags (protected refs only, events), or environments with approvals (GitHub, GitLab), which aren't designed yet?
 3. **Grants (3):** per step with a job-level shorthand, or per job only (GitHub, GitLab, CircleCI)?
 4. **Leftover processes (7):** warn only, or also stop them before a granted step by default (breaks `server &` across that step)?

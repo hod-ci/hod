@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ui_sessions\n             WHERE expires_at < hod_now()\n                OR last_used_at < hod_now() - make_interval(secs => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80d10d919643126cbfb4ab60a8e1187157d4cd342bd8c1063dc40e2d938d88f4"
+}

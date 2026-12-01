@@ -3049,6 +3049,377 @@ dependencies = [
 ]
 
 [[package]]
+name = "hod"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "buffa",
+ "clap",
+ "clap_complete",
+ "clap_mangen",
+ "console",
+ "dialoguer",
+ "getrandom 0.3.4",
+ "hex",
+ "hod-api",
+ "hod-cel",
+ "hod-engine",
+ "hod-executor",
+ "hod-git",
+ "hod-oci",
+ "hod-pipeline",
+ "hod-proto",
+ "hod-server",
+ "hod-tls",
+ "insta",
+ "jiff 0.2.39",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "time",
+ "tokio",
+ "url",
+ "wiremock",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "hod-api"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "hod-tls",
+ "rustls",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
+ "utoipa",
+ "zeroize",
+]
+
+[[package]]
+name = "hod-auth"
+version = "0.0.0"
+dependencies = [
+ "crc32fast",
+ "insta",
+ "proptest",
+ "regex",
+ "uuid",
+]
+
+[[package]]
+name = "hod-cel"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "buffa",
+ "cel",
+ "globset",
+ "hod-proto",
+ "prost-reflect",
+ "serde",
+ "serde_json",
+ "wasmtime",
+ "wasmtime-wasi",
+]
+
+[[package]]
+name = "hod-egress-guard"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "hickory-proto",
+ "libc",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "hod-engine"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "buffa",
+ "cap-fs-ext",
+ "cap-std",
+ "hod-api",
+ "hod-cel",
+ "hod-executor",
+ "hod-git",
+ "hod-pipeline",
+ "hod-proto",
+ "libc",
+ "proptest",
+ "secrecy",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hod-executor"
+version = "0.0.0"
+dependencies = [
+ "aho-corasick",
+ "base64 0.23.1",
+ "ctrlc",
+ "libc",
+ "secrecy",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hod-forge"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "buffa",
+ "hex",
+ "hmac",
+ "hod-api",
+ "hod-proto",
+ "hod-tls",
+ "insta",
+ "proptest",
+ "reqwest",
+ "rustls-pki-types",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subtle",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "hod-git"
+version = "0.0.0"
+dependencies = [
+ "gix",
+ "hod-tls",
+ "reqwest",
+ "rustls",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hod-log"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "hod-api",
+ "insta",
+ "proptest",
+ "serde",
+ "serde_json",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "hod-oci"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "flate2",
+ "futures-util",
+ "globset",
+ "hex",
+ "hod-oci",
+ "hod-tls",
+ "http",
+ "jiff 0.2.39",
+ "oci-client",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sigstore-verify",
+ "tar",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "hod-pipeline"
+version = "0.0.0"
+dependencies = [
+ "buffa",
+ "hod-cel",
+ "hod-proto",
+ "jsonschema",
+ "proptest",
+ "semver",
+ "serde_json",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "hod-proto"
+version = "0.0.0"
+dependencies = [
+ "buffa",
+ "serde",
+]
+
+[[package]]
+name = "hod-runner"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "buffa",
+ "clap",
+ "connectrpc",
+ "flate2",
+ "getrandom 0.3.4",
+ "hex",
+ "hod-api",
+ "hod-cel",
+ "hod-engine",
+ "hod-executor",
+ "hod-git",
+ "hod-oci",
+ "hod-pipeline",
+ "hod-proto",
+ "hod-runner-proto",
+ "hod-server",
+ "hod-tls",
+ "libc",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tokio",
+ "tokio-util",
+ "url",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
+name = "hod-runner-proto"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "buffa",
+ "connectrpc",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hod-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hod-server"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "axum-server",
+ "base64 0.23.1",
+ "buffa",
+ "bytes",
+ "clap",
+ "connectrpc",
+ "croner",
+ "futures-util",
+ "getrandom 0.3.4",
+ "globset",
+ "hex",
+ "hmac",
+ "hod-api",
+ "hod-auth",
+ "hod-cel",
+ "hod-executor",
+ "hod-forge",
+ "hod-git",
+ "hod-log",
+ "hod-oci",
+ "hod-pipeline",
+ "hod-proto",
+ "hod-runner-proto",
+ "hod-server",
+ "hod-store",
+ "hod-tls",
+ "jiff 0.2.39",
+ "jsonwebtoken",
+ "libc",
+ "object_store",
+ "proptest",
+ "rcgen",
+ "regex",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "subtle",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "hod-store"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hex",
+ "hod-api",
+ "hod-auth",
+ "hod-log",
+ "hod-store",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
+name = "hod-tls"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tracing",
+ "webpki-roots",
+]
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3664,377 +4035,6 @@ dependencies = [
  "serde_json",
  "signature 3.0.0",
  "zeroize",
-]
-
-[[package]]
-name = "kiln"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "buffa",
- "clap",
- "clap_complete",
- "clap_mangen",
- "console",
- "dialoguer",
- "getrandom 0.3.4",
- "hex",
- "insta",
- "jiff 0.2.39",
- "kiln-api",
- "kiln-cel",
- "kiln-engine",
- "kiln-executor",
- "kiln-git",
- "kiln-oci",
- "kiln-pipeline",
- "kiln-proto",
- "kiln-server",
- "kiln-tls",
- "reqwest",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "sqlx",
- "time",
- "tokio",
- "url",
- "wiremock",
- "yaml-rust2",
-]
-
-[[package]]
-name = "kiln-api"
-version = "0.0.0"
-dependencies = [
- "clap",
- "kiln-tls",
- "rustls",
- "serde",
- "serde_json",
- "time",
- "url",
- "utoipa",
- "zeroize",
-]
-
-[[package]]
-name = "kiln-auth"
-version = "0.0.0"
-dependencies = [
- "crc32fast",
- "insta",
- "proptest",
- "regex",
- "uuid",
-]
-
-[[package]]
-name = "kiln-cel"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "buffa",
- "cel",
- "globset",
- "kiln-proto",
- "prost-reflect",
- "serde",
- "serde_json",
- "wasmtime",
- "wasmtime-wasi",
-]
-
-[[package]]
-name = "kiln-egress-guard"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "hickory-proto",
- "libc",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "kiln-engine"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "buffa",
- "cap-fs-ext",
- "cap-std",
- "kiln-api",
- "kiln-cel",
- "kiln-executor",
- "kiln-git",
- "kiln-pipeline",
- "kiln-proto",
- "libc",
- "proptest",
- "secrecy",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kiln-executor"
-version = "0.0.0"
-dependencies = [
- "aho-corasick",
- "base64 0.23.1",
- "ctrlc",
- "libc",
- "secrecy",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kiln-forge"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "buffa",
- "hex",
- "hmac",
- "insta",
- "kiln-api",
- "kiln-proto",
- "kiln-tls",
- "proptest",
- "reqwest",
- "rustls-pki-types",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "subtle",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "url",
- "wiremock",
-]
-
-[[package]]
-name = "kiln-git"
-version = "0.0.0"
-dependencies = [
- "gix",
- "kiln-tls",
- "reqwest",
- "rustls",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kiln-log"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "insta",
- "kiln-api",
- "proptest",
- "serde",
- "serde_json",
- "unicode-width",
- "vte",
-]
-
-[[package]]
-name = "kiln-oci"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "flate2",
- "futures-util",
- "globset",
- "hex",
- "http",
- "jiff 0.2.39",
- "kiln-oci",
- "kiln-tls",
- "oci-client",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "sigstore-verify",
- "tar",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "kiln-pipeline"
-version = "0.0.0"
-dependencies = [
- "buffa",
- "jsonschema",
- "kiln-cel",
- "kiln-proto",
- "proptest",
- "semver",
- "serde_json",
- "yaml-rust2",
-]
-
-[[package]]
-name = "kiln-proto"
-version = "0.0.0"
-dependencies = [
- "buffa",
- "serde",
-]
-
-[[package]]
-name = "kiln-runner"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "buffa",
- "clap",
- "connectrpc",
- "flate2",
- "getrandom 0.3.4",
- "hex",
- "kiln-api",
- "kiln-cel",
- "kiln-engine",
- "kiln-executor",
- "kiln-git",
- "kiln-oci",
- "kiln-pipeline",
- "kiln-proto",
- "kiln-runner-proto",
- "kiln-server",
- "kiln-tls",
- "libc",
- "reqwest",
- "rustls",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tar",
- "tokio",
- "tokio-util",
- "url",
- "wiremock",
- "zeroize",
-]
-
-[[package]]
-name = "kiln-runner-proto"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "buffa",
- "connectrpc",
- "ed25519-dalek",
- "getrandom 0.3.4",
- "kiln-proto",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kiln-server"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "axum",
- "axum-server",
- "base64 0.23.1",
- "buffa",
- "bytes",
- "clap",
- "connectrpc",
- "croner",
- "futures-util",
- "getrandom 0.3.4",
- "globset",
- "hex",
- "hmac",
- "jiff 0.2.39",
- "jsonwebtoken",
- "kiln-api",
- "kiln-auth",
- "kiln-cel",
- "kiln-executor",
- "kiln-forge",
- "kiln-git",
- "kiln-log",
- "kiln-oci",
- "kiln-pipeline",
- "kiln-proto",
- "kiln-runner-proto",
- "kiln-server",
- "kiln-store",
- "kiln-tls",
- "libc",
- "object_store",
- "proptest",
- "rcgen",
- "regex",
- "reqwest",
- "rustls",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "sqlx",
- "subtle",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "toml",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "url",
- "utoipa",
- "utoipa-axum",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "kiln-store"
-version = "0.0.0"
-dependencies = [
- "getrandom 0.3.4",
- "hex",
- "kiln-api",
- "kiln-auth",
- "kiln-log",
- "kiln-store",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "uuid",
- "zstd",
-]
-
-[[package]]
-name = "kiln-tls"
-version = "0.0.0"
-dependencies = [
- "reqwest",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "thiserror 2.0.21",
- "tracing",
- "webpki-roots",
 ]
 
 [[package]]

@@ -1,15 +1,15 @@
-# The IR (kiln.v1) into kiln-proto. The runner protocol has its own
+# The IR (hod.v1) into hod-proto. The runner protocol has its own
 # template, buf.gen.runner.yaml. Local plugins only (no Buf Schema
 # Registry), pinned in the justfile's `tools` recipe and installed into
 # tools/rust/bin. See ADR-0001.
 version: v2
 plugins:
   - local: tools/rust/bin/protoc-gen-buffa
-    out: crates/kiln-proto/src/gen
+    out: crates/hod-proto/src/gen
     opt: [views=true, json=true]
   - local: tools/rust/bin/protoc-gen-buffa-packaging
-    out: crates/kiln-proto/src/gen
+    out: crates/hod-proto/src/gen
     strategy: all
 inputs:
   - directory: proto
-    exclude_paths: [proto/kiln/runner]
+    exclude_paths: [proto/hod/runner]

@@ -1,0 +1,559 @@
+syntax = "proto3";
+
+package hod.runner.v1;
+
+import "hod/v1/event.proto";
+import "hod/v1/pipeline.proto";
+import "hod/v1/step.proto";
+
+// RunnerService is what `hod runner` calls on the server
+// (design/runner-protocol.md). The runner always calls the server, and
+// every call is unary and safe to retry.
+//
+// RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
+// access token, and a job's own RPCs (PushJobEvents, CompleteJob,
+// LookupCache, CommitCache, PrepareUpload, MintIdentity) its job token from the
+// assignment. A job token is for one job and one lease: once the job ends or
+// is given to another runner, its calls fail with UNAUTHENTICATED.
+service RunnerService {
+  // RegisterRunner exchanges a pool's registration token and the runner's
+  // public key for a runner ID and a first access token. Called once per
+  // runner identity: a restarted runner keeps its ID and key.
+  rpc RegisterRunner(RegisterRunnerRequest) returns (RegisterRunnerResponse);
+  // GetAccessToken exchanges an assertion signed with the runner's key for a
+  // fresh access token. Needs no bearer token. The runner calls it at start
+  // and before its access token expires.
+  rpc GetAccessToken(GetAccessTokenRequest) returns (GetAccessTokenResponse);
+  // Sync reports the runner's state, renews the leases of its jobs, and
+  // returns what to do next. Long-polls while the runner has free slots.
+  rpc Sync(SyncRequest) returns (SyncResponse);
+  // PushJobEvents sends a batch of a job's step events and log chunks.
+  rpc PushJobEvents(PushJobEventsRequest) returns (PushJobEventsResponse);
+  // CompleteJob reports how a job ended. Its lease ends with it. Idempotent:
+  // a retry with the same lease and result succeeds.
+  rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
+  // LookupCache checks the step cache for a key.
+  rpc LookupCache(LookupCacheRequest) returns (LookupCacheResponse);
+  // CommitCache stores an uploaded blob as a step cache entry. The first
+  // commit for a key wins.
+  rpc CommitCache(CommitCacheRequest) returns (CommitCacheResponse);
+  // PrepareUpload returns a presigned URL to upload one blob to object
+  // storage.
+  rpc PrepareUpload(PrepareUploadRequest) returns (PrepareUploadResponse);
+  // MintIdentity signs an OIDC token for a step granted `identity:`
+  // (design/secrets.md, phase S6). The supervisor asks for one before
+  // the step starts and again before it expires; the job process never
+  // holds a credential that can mint. Refused for runs from forks.
+  rpc MintIdentity(MintIdentityRequest) returns (MintIdentityResponse);
+}
+
+// RegisterRunnerRequest registers a new runner identity.
+message RegisterRunnerRequest {
+  // Registration token of the pool, created by an admin.
+  string registration_token = 1 [debug_redact = true];
+  // True for a runner that takes one job and exits. The server deregisters it
+  // when that job ends.
+  bool ephemeral = 2;
+  // The runner's Ed25519 public key, 32 bytes. Assertions for GetAccessToken
+  // must be signed with its private key.
+  bytes public_key = 3;
+  // What the runner is.
+  RunnerInfo info = 4;
+}
+
+// RunnerInfo is what a runner is: sent when it registers and each time it
+// gets an access token, so a restarted runner can change its labels, slots
+// or version without registering again.
+message RunnerInfo {
+  // Display name, for example the host name.
+  string name = 1;
+  // Labels the runner offers; jobs' runs-on must be a subset.
+  repeated string labels = 2;
+  // Operating system: "linux", "macos", "windows".
+  string os = 3;
+  // CPU architecture: "amd64", "arm64".
+  string arch = 4;
+  // Hod version of the runner.
+  string version = 5;
+  // How many jobs the runner runs at once.
+  uint32 slots = 6;
+  // Features the runner supports, for example "docker", "host". The server
+  // assigns only jobs whose needs these cover.
+  repeated string capabilities = 7;
+}
+
+// RegisterRunnerResponse identifies the runner from now on.
+message RegisterRunnerResponse {
+  // Runner ID, sent in every later call and as the assertions' subject.
+  string runner_id = 1;
+  // A first access token, so the runner can sync at once.
+  Credential credential = 2;
+  // The audience assertions must name: the server's public URL.
+  string audience = 3;
+}
+
+// GetAccessTokenRequest proves the runner holds its private key.
+message GetAccessTokenRequest {
+  // A JWT (RFC 7523) signed with the runner's key (EdDSA): iss and sub are the
+  // runner ID, aud the audience from RegisterRunnerResponse, exp at most 5
+  // minutes away, and jti unique; the server refuses a jti it has seen.
+  string assertion = 1 [debug_redact = true];
+  // What the runner is now.
+  RunnerInfo info = 2;
+}
+
+// GetAccessTokenResponse carries a fresh access token.
+message GetAccessTokenResponse {
+  // The access token.
+  Credential credential = 1;
+}
+
+// Credential is a short-lived runner access token.
+message Credential {
+  // Bearer token, starting with hod_runner_.
+  string token = 1 [debug_redact = true];
+  // When it expires, in Unix milliseconds.
+  int64 expires_at_ms = 2;
+}
+
+// SyncRequest is the runner's complete state.
+message SyncRequest {
+  // Runner ID from RegisterRunner.
+  string runner_id = 1;
+  // Slots that can take a job now.
+  uint32 free_slots = 2;
+  // Every job the runner is running.
+  repeated RunningJob running = 3;
+}
+
+// RunningJob is a job the runner is running.
+message RunningJob {
+  // Job ID from the assignment.
+  string job_id = 1;
+  // Lease from the assignment.
+  uint64 lease = 2;
+}
+
+// SyncResponse tells the runner what to do.
+message SyncResponse {
+  // Actions, in order.
+  repeated RunnerAction actions = 1;
+  // Milliseconds until the next Sync. The runner syncs sooner when a slot
+  // frees up.
+  uint64 next_sync_ms = 2;
+  // Milliseconds the leases of the jobs listed in the request are renewed
+  // for, counted by the runner from when it sent the request. A runner that
+  // can't sync again before then cancels those jobs itself.
+  uint64 lease_ttl_ms = 3;
+}
+
+// RunnerAction is one thing the server asks the runner to do.
+message RunnerAction {
+  // The action.
+  oneof action {
+    // Start a job.
+    JobAssignment run_job = 1;
+    // Stop a running job and complete it as cancelled.
+    CancelJob cancel_job = 2;
+    // Take no new jobs, finish running ones, and exit.
+    StopRunner stop = 3;
+  }
+}
+
+// CancelJob stops a running job.
+message CancelJob {
+  // Job ID.
+  string job_id = 1;
+  // Why, for the job's log.
+  string reason = 2;
+}
+
+// StopRunner asks the runner to drain and exit.
+message StopRunner {
+  // Why, for the runner's log: deregistered, version refused, ...
+  string reason = 1;
+}
+
+// JobAssignment is everything a runner needs to run one job.
+message JobAssignment {
+  // Job ID.
+  string job_id = 1;
+  // Lease, increasing with every grant of this job; renewed by every Sync
+  // that lists the job.
+  uint64 lease = 2;
+  // The job's attempt number, from 1, counting every assignment of the job
+  // (design/server-state.md). Logs are kept per attempt.
+  uint32 attempt = 3;
+  // The job, from the run's pipeline IR snapshot.
+  hod.v1.Job job = 4;
+  // Event the run is for.
+  hod.v1.Event event = 5;
+  // The pipeline's vars, for the job's expressions.
+  repeated hod.v1.Var vars = 6;
+  // What `jobs.<name>` reads in the job's expressions: the results of the
+  // jobs it needs, by job key, a matrix's instances already combined.
+  map<string, hod.v1.JobResult> job_results = 7;
+  // Where to get the source.
+  SourceRef source = 8;
+  // The jobs this one needs, a matrix's instances one by one, in the order
+  // their outputs are laid into the workspace.
+  repeated NeededJob needs = 9;
+  // Image for a job without `image:`.
+  string default_image = 10;
+  // Token valid only for this job and lease, until it ends. Authenticates
+  // the clone and the job's own RPCs.
+  string job_token = 11 [debug_redact = true];
+  // Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
+  uint64 cancel_grace_ms = 12;
+  // ID of the run the job belongs to (`HOD_RUN_ID`).
+  string run_id = 13;
+  // The run's attempt, from 1 (`HOD_RUN_ATTEMPT`). Rerunning a run's failed
+  // jobs starts its next attempt. `attempt` counts this job's assignments
+  // over all of the run's attempts.
+  uint32 run_attempt = 14;
+  // The cache scopes the job may use (design/runner-protocol.md,
+  // section 8). Unset means no cache: every step runs, and nothing is
+  // stored.
+  CacheAccess cache = 15;
+  // A push token for each step granted `push:` that runs on this event
+  // (never on pull requests; ADR-0014).
+  repeated PushGrant push_grants = 16;
+  // Milliseconds a job without a `timeout:` may run: the server's default.
+  uint64 job_timeout_ms = 17;
+  // Milliseconds no job may run longer than, whatever its `timeout:`;
+  // 0 for no cap.
+  uint64 max_job_timeout_ms = 18;
+  // The stored secrets the job's steps are granted, released to this run
+  // (design/secrets.md, section 5). Each is sent once, whatever the
+  // number of steps granted it: the job's steps say which get which, and
+  // under which variable.
+  repeated SecretValue secrets = 19;
+  // The published components the job's steps use (design/
+  // components.md, section 8): each one's files, from the server's cache,
+  // so the runner never talks to their registries.
+  repeated ComponentFiles components = 20;
+}
+
+// ComponentFiles is a published component's files.
+message ComponentFiles {
+  // Its manifest digest, as the job's steps name it ("sha256:<hex>").
+  string digest = 1;
+  // The files layer, a gzipped tar, with its SHA-256 and a download URL.
+  Blob files = 2;
+}
+
+// SecretValue is a stored secret's value.
+message SecretValue {
+  // Its name, as steps are granted it.
+  string name = 1;
+  // Its value.
+  string value = 2 [debug_redact = true];
+}
+
+// NeededJob is a job that the assigned job needs.
+message NeededJob {
+  // The job's name: for a matrix instance, such as "test (linux, 1.22)".
+  string name = 1;
+  // Its file archives, one per step with files.
+  JobFiles files = 2;
+}
+
+// PushGrant lets one step push, through the git proxy, to the refs its
+// `push:` names.
+message PushGrant {
+  // The step's index in the job.
+  uint32 step = 1;
+  // The push token, starting with hod_push_.
+  string token = 2 [debug_redact = true];
+}
+
+// CacheAccess is what a job may do with the step and dependency caches. The
+// server picks it from the job's run; the runner shows it in the job's log.
+message CacheAccess {
+  // The one scope the job's entries go to, such as refs/pull/7.
+  string write_scope = 1;
+  // The scopes lookups read, in order: the job's own first.
+  repeated string read_scopes = 2;
+}
+
+// SourceRef is the commit to check out.
+message SourceRef {
+  // The repository's own URL; the checkout's origin.
+  string clone_url = 1;
+  // Commit SHA.
+  string sha = 2;
+  // For repositories on the server's forge: the server's git proxy URL to
+  // clone from instead, authenticated by the job token (ADR-0014). Empty:
+  // clone clone_url directly.
+  string proxy_url = 3;
+}
+
+// JobFiles are the file archives of a finished job (`files:`).
+message JobFiles {
+  // One archive per step with files.
+  repeated Blob archives = 1;
+}
+
+// Blob is a file in object storage.
+message Blob {
+  // Object key.
+  string key = 1;
+  // Size in bytes.
+  int64 size = 2;
+  // SHA-256 of the content, hex.
+  string sha256 = 3;
+  // Presigned download URL: set only in what the server sends, when the
+  // receiver should fetch it.
+  string url = 4 [debug_redact = true];
+}
+
+// PushJobEventsRequest is a batch of one job's events.
+message PushJobEventsRequest {
+  // Job ID: the job token's job.
+  string job_id = 1;
+  // Events in sequence order.
+  repeated JobEvent events = 2;
+}
+
+// JobEvent is one thing that happened in a job.
+message JobEvent {
+  // Sequence number within the job, from 1. The server ignores numbers it
+  // already stored, so retried batches are harmless.
+  uint64 seq = 1;
+  // When it happened, in Unix milliseconds.
+  int64 time_ms = 2;
+  // The event.
+  oneof event {
+    // A step started.
+    hod.v1.StepStarted step_started = 3;
+    // A step ended.
+    hod.v1.StepFinished step_finished = 4;
+    // Output of a step, of the setup, or of a service.
+    LogChunk log = 5;
+    // A service started and is ready.
+    hod.v1.ServiceReady service_ready = 6;
+    // A service stopped while the job ran.
+    hod.v1.ServiceExited service_exited = 7;
+  }
+}
+
+// LogChunk is a piece of the job's log, or of one of its services' logs.
+// A job has one log: the setup log (image pulls, checkout), then each
+// step's output in order. Each service has a log of its own, written while
+// the steps run.
+message LogChunk {
+  // Byte offset of `data` in its log: the job's, or the service's.
+  uint64 offset = 1;
+  // Raw bytes, ANSI codes kept, secrets already masked.
+  bytes data = 2;
+  // Whose output it is.
+  oneof stream {
+    // A step's, by its index in the job.
+    uint32 step = 3;
+    // The job's setup: image pulls, checkout. Always true.
+    bool setup = 4;
+    // A service's, by its name.
+    string service = 5;
+  }
+  // A message from Hod itself (a cache hit, a retry), not a program's
+  // output. The server flags its rows `hod`; a program can't fake one.
+  bool hod = 6;
+}
+
+// PushJobEventsResponse acknowledges a batch.
+message PushJobEventsResponse {
+  // Highest sequence number stored.
+  uint64 stored_seq = 1;
+  // True if the job is cancelled: stop it and complete it as cancelled.
+  bool cancel = 2;
+  // Milliseconds between batches the server wants; 0 keeps the current.
+  uint64 flush_interval_ms = 3;
+}
+
+// CompleteJobRequest reports how a job ended.
+message CompleteJobRequest {
+  // Job ID: the job token's job.
+  string job_id = 1;
+  // How it ended.
+  JobOutcome outcome = 2;
+  // Why, for people, when it didn't succeed.
+  string reason = 3;
+  // File archives, uploaded with PrepareUpload.
+  JobFiles files = 4;
+  // Sequence number of the last event sent, so the server knows the log is
+  // complete.
+  uint64 last_seq = 5;
+  // The values its steps wrote to their `outputs:`, by name: only when it
+  // succeeded. The server refuses names the job doesn't declare, values of
+  // another type and values over the size limits.
+  map<string, hod.v1.OutputValue> outputs = 6;
+  // What the job's gateway guard saw, if it had one.
+  hod.v1.GuardReport guard = 7;
+}
+
+// JobOutcome is how a job on a runner ended: success, or why not
+// (design/runner-protocol.md, section 6). The server derives the
+// job's result from it: SETUP, CHECKOUT, RUNNER_ERROR and STORAGE end the
+// job as an error (Hod's or the infrastructure's fault), TIMEOUT as timed out, and
+// the others but SUCCESS and CANCELLED as a failure.
+enum JobOutcome {
+  // Not set: refused.
+  JOB_OUTCOME_UNSPECIFIED = 0;
+  // Every step succeeded, was skipped or had an allowed failure.
+  JOB_OUTCOME_SUCCESS = 1;
+  // A step failed.
+  JOB_OUTCOME_SCRIPT = 2;
+  // A step's declared file or output doesn't exist.
+  JOB_OUTCOME_MISSING_OUTPUT = 3;
+  // Two jobs it needs have different files at the same path, or matrix
+  // instances different values for an output it reads.
+  JOB_OUTCOME_OUTPUT_CONFLICT = 4;
+  // An expression (`if:`, `image`, `env`) couldn't be evaluated.
+  JOB_OUTCOME_EXPRESSION = 5;
+  // Preparing the job failed: the image pull, the container, the
+  // workspace.
+  JOB_OUTCOME_SETUP = 6;
+  // The runner couldn't check out the source.
+  JOB_OUTCOME_CHECKOUT = 7;
+  // The job's process on the runner died without a result.
+  JOB_OUTCOME_RUNNER_ERROR = 8;
+  // The job, or one of its steps, ran out of time (`timeout:`).
+  JOB_OUTCOME_TIMEOUT = 9;
+  // It was cancelled.
+  JOB_OUTCOME_CANCELLED = 10;
+  // Fetching the files of a job it needs, or storing its own, failed.
+  JOB_OUTCOME_STORAGE = 11;
+  // A step wrote an output that isn't of its declared type, or is too
+  // large.
+  JOB_OUTCOME_BAD_OUTPUT = 12;
+  // A step is granted a secret it can't have: it isn't set, or it isn't
+  // released to the run (design/secrets.md, section 5).
+  JOB_OUTCOME_SECRET = 13;
+  // A step's component exported a variable its component.yaml doesn't
+  // declare, or a value that holds a secret.
+  JOB_OUTCOME_BAD_EXPORT = 14;
+  // A component's `post:` failed in a job that had otherwise succeeded.
+  JOB_OUTCOME_POST = 15;
+  // The job asks for something that can't work on any runner: an image
+  // tag its registry doesn't have, an invalid image reference, docker: true
+  // or services on a host job. A failure, never retried.
+  JOB_OUTCOME_CONFIG = 16;
+}
+
+// CompleteJobResponse acknowledges a completed job.
+message CompleteJobResponse {}
+
+// CacheKind says which cache an entry belongs to.
+enum CacheKind {
+  // Treated as CACHE_KIND_STEP.
+  CACHE_KIND_UNSPECIFIED = 0;
+  // A step's files; a hit skips the step.
+  CACHE_KIND_STEP = 1;
+  // A job's dependency folders; a hit only makes the job faster.
+  CACHE_KIND_DEPENDENCY = 2;
+}
+
+// LookupCacheRequest asks for a cache entry, in the job's read scopes.
+message LookupCacheRequest {
+  // Job ID: the job token's job. The entry is looked up in the job's
+  // project.
+  string job_id = 1;
+  // Cache key: hex SHA-256 (design/execution.md, step cache).
+  string key = 2;
+  // Which cache.
+  CacheKind kind = 3;
+  // For a dependency cache: its family (hex SHA-256). Without an entry for
+  // `key`, the newest entry of the family is returned.
+  string family = 4;
+}
+
+// LookupCacheResponse answers a cache lookup.
+message LookupCacheResponse {
+  // The entry found; unset on a miss.
+  CacheHit hit = 1;
+}
+
+// CacheHit is a cache entry found by LookupCache.
+message CacheHit {
+  // The stored entry, with a download URL.
+  Blob blob = 1;
+  // Whether it is for the key asked for, rather than its family.
+  bool exact = 2;
+  // The scope it was found in.
+  string scope = 3;
+}
+
+// CommitCacheRequest stores an uploaded blob under a cache key, in the
+// job's write scope.
+message CommitCacheRequest {
+  // Job ID: the job token's job.
+  string job_id = 1;
+  // Cache key.
+  string key = 2;
+  // The uploaded blob, from PrepareUpload with BLOB_KIND_CACHE.
+  Blob blob = 3;
+  // Which cache.
+  CacheKind kind = 4;
+  // For a dependency cache: its family.
+  string family = 5;
+}
+
+// CommitCacheResponse acknowledges a commit.
+message CommitCacheResponse {
+  // Whether the blob was stored. A key that already had an entry keeps it,
+  // and the blob is deleted.
+  bool stored = 1;
+}
+
+// PrepareUploadRequest asks where to upload a blob.
+message PrepareUploadRequest {
+  // Job ID: the job token's job.
+  string job_id = 1;
+  // What the blob is.
+  BlobKind kind = 2;
+  // Size in bytes.
+  int64 size = 3;
+  // SHA-256 of the content, hex.
+  string sha256 = 4;
+}
+
+// BlobKind says what a blob is for.
+enum BlobKind {
+  // Unknown.
+  BLOB_KIND_UNSPECIFIED = 0;
+  // Files of a step, for jobs that need this one.
+  BLOB_KIND_FILES = 1;
+  // A step or dependency cache entry.
+  BLOB_KIND_CACHE = 2;
+}
+
+// PrepareUploadResponse says where to upload.
+message PrepareUploadResponse {
+  // The blob's object key, for CompleteJob or CommitCache.
+  string key = 1;
+  // Presigned URL to PUT the content to. It accepts only the size and
+  // SHA-256 of the request: more bytes, or other bytes, are refused and
+  // nothing is stored.
+  string url = 2 [debug_redact = true];
+  // Headers the PUT must send, such as S3's x-amz-checksum-sha256.
+  map<string, string> headers = 3;
+}
+
+// MintIdentityRequest asks for a step's OIDC token.
+message MintIdentityRequest {
+  // Job ID: the job token's job.
+  string job_id = 1;
+  // The step, by index in the job.
+  uint32 step = 2;
+  // The grant's name in the step's `identity:`.
+  string name = 3;
+}
+
+// MintIdentityResponse is a signed token.
+message MintIdentityResponse {
+  // The compact JWT.
+  string token = 1 [debug_redact = true];
+  // How long it is valid from now, in milliseconds: relative, so a runner
+  // whose clock disagrees with the server's still refreshes it in time.
+  uint64 expires_in_ms = 2;
+}

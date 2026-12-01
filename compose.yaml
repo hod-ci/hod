@@ -1,31 +1,31 @@
-# Quick start (ADR-0008): Kiln, a runner and Postgres on one machine.
+# Quick start (ADR-0008): Hod, a runner and Postgres on one machine.
 #
-#   cp .env.example .env     # then set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN
+#   cp .env.example .env     # then set HOD_ADMIN_TOKEN and HOD_RUNNER_TOKEN
 #   docker compose up --build
 #   curl http://localhost:8080/readyz
 #
-# Postgres data and Kiln's blobs live in named volumes. For production, point
-# DATABASE_URL at managed Postgres and KILN_STORAGE at S3 instead, and run
+# Postgres data and Hod's blobs live in named volumes. For production, point
+# DATABASE_URL at managed Postgres and HOD_STORAGE at S3 instead, and run
 # runners on other machines.
 services:
   postgres:
     image: postgres:18
     environment:
-      POSTGRES_USER: kiln
-      POSTGRES_PASSWORD: kiln
-      POSTGRES_DB: kiln
+      POSTGRES_USER: hod
+      POSTGRES_PASSWORD: hod
+      POSTGRES_DB: hod
     volumes:
       # Postgres 18 images keep data under a versioned directory inside this.
       - postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "kiln", "-d", "kiln"]
+      test: ["CMD", "pg_isready", "-U", "hod", "-d", "hod"]
       interval: 2s
       timeout: 5s
       retries: 30
 
-  kiln-server:
+  hod-server:
     build: .
-    image: kiln:dev
+    image: hod:dev
     # The server exits when an internal loop fails (docs/content/self-hosting/upgrading.md,
     # "Stopping"); this brings it back.
     restart: unless-stopped
@@ -33,51 +33,51 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://kiln:kiln@postgres:5432/kiln
-      KILN_ADMIN_TOKEN: ${KILN_ADMIN_TOKEN:?set KILN_ADMIN_TOKEN in .env (at least 32 characters)}
-      KILN_RUNNER_TOKEN: ${KILN_RUNNER_TOKEN:?set KILN_RUNNER_TOKEN in .env (at least 32 characters)}
+      DATABASE_URL: postgres://hod:hod@postgres:5432/hod
+      HOD_ADMIN_TOKEN: ${HOD_ADMIN_TOKEN:?set HOD_ADMIN_TOKEN in .env (at least 32 characters)}
+      HOD_RUNNER_TOKEN: ${HOD_RUNNER_TOKEN:?set HOD_RUNNER_TOKEN in .env (at least 32 characters)}
       # Runners download and upload blobs at URLs the server signs with this
       # base, so it must be reachable from runners: here, the runner below.
-      KILN_PUBLIC_URL: ${KILN_PUBLIC_URL:-http://kiln-server:8080}
-      KILN_STORAGE: file:///var/lib/kiln/blobs
+      HOD_PUBLIC_URL: ${HOD_PUBLIC_URL:-http://hod-server:8080}
+      HOD_STORAGE: file:///var/lib/hod/blobs
     ports:
-      - "127.0.0.1:${KILN_PORT:-8080}:8080"
-    # Longer than KILN_SHUTDOWN_TIMEOUT (25 s), so a stop finishes the
+      - "127.0.0.1:${HOD_PORT:-8080}:8080"
+    # Longer than HOD_SHUTDOWN_TIMEOUT (25 s), so a stop finishes the
     # requests in flight instead of being killed at docker stop's 10 s.
     stop_grace_period: 30s
     volumes:
-      - kiln:/var/lib/kiln
+      - hod:/var/lib/hod
 
-  kiln-runner:
-    image: kiln:dev
+  hod-runner:
+    image: hod:dev
     depends_on:
-      - kiln-server
-    entrypoint: ["kiln-runner", "start"]
+      - hod-server
+    entrypoint: ["hod-runner", "start"]
     # --allow-docker: jobs with `docker: true` get a Docker daemon of their
     # own, in a privileged container (ADR-0012). Remove it if this runner
     # runs pipelines you don't trust.
-    command: ["--server", "http://kiln-server:8080", "--work-dir", "/var/lib/kiln-runner", "--state-dir", "/var/lib/kiln-runner-state", "--allow-docker"]
+    command: ["--server", "http://hod-server:8080", "--work-dir", "/var/lib/hod-runner", "--state-dir", "/var/lib/hod-runner-state", "--allow-docker"]
     # The runner starts job containers on this machine's Docker, through its
     # socket. Access to the socket is root on the host anyway.
     user: root
     environment:
-      KILN_RUNNER_TOKEN: ${KILN_RUNNER_TOKEN:?set KILN_RUNNER_TOKEN in .env (at least 32 characters)}
+      HOD_RUNNER_TOKEN: ${HOD_RUNNER_TOKEN:?set HOD_RUNNER_TOKEN in .env (at least 32 characters)}
       # Plain http on Compose's own network, which never leaves this
-      # machine. For runners elsewhere, serve https (KILN_TLS_CERT and
-      # KILN_TLS_KEY on the server) or put a reverse proxy with TLS in front.
-      KILN_INSECURE_HTTP: "true"
+      # machine. For runners elsewhere, serve https (HOD_TLS_CERT and
+      # HOD_TLS_KEY on the server) or put a reverse proxy with TLS in front.
+      HOD_INSECURE_HTTP: "true"
       # host where Docker's default bridge network can't reach the internet.
-      KILN_DOCKER_NETWORK: ${KILN_DOCKER_NETWORK:-}
+      HOD_DOCKER_NETWORK: ${HOD_DOCKER_NETWORK:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # The host's Docker mounts job workspaces into job containers, so they
       # must be at the same path on the host as in this container.
-      - /var/lib/kiln-runner:/var/lib/kiln-runner
+      - /var/lib/hod-runner:/var/lib/hod-runner
       # The runner's identity (ADR-0013): kept, so a restarted runner is the
       # same runner and doesn't register again.
-      - kiln-runner-state:/var/lib/kiln-runner-state
+      - hod-runner-state:/var/lib/hod-runner-state
 
 volumes:
   postgres:
-  kiln:
-  kiln-runner-state:
+  hod:
+  hod-runner-state:

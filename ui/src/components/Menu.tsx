@@ -1,5 +1,5 @@
 // Menus on Base UI: keyboard, focus and positioning are Base UI's; the
-// look is Kiln's.
+// look is Hod's.
 import { Menu as Base } from '@base-ui/react/menu'
 import { Check } from 'lucide-react'
 import type { ComponentProps, ReactElement, ReactNode } from 'react'

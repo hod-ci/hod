@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO schedule_fires (org_id, schedule_id, scheduled_for, status, reason,\n                                           next_attempt_at, finished_at)\n               VALUES ($1, $2, $3, $4, $5, $3, CASE WHEN $6 THEN NULL ELSE hod_now() END)\n               ON CONFLICT (org_id, schedule_id, scheduled_for) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ca886fbb4da0b75b977ea5d26b8812e1d6717e3e4a2b5cca343bef9b31713d20"
+}

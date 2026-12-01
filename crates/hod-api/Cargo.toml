@@ -1,0 +1,30 @@
+[package]
+name = "hod-api"
+description = "The public REST API's types (design/rest-api.md), shared by hod-server and the hod CLI, and how clients reach a server (TLS)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[features]
+# utoipa schemas, for the server's OpenAPI document.
+openapi = ["dep:utoipa"]
+# How clients reach a server: the TLS flags and rustls config `hod` and
+# `hod-runner` share (`TlsArgs`).
+client = ["dep:clap", "dep:hod-tls", "dep:rustls", "dep:url"]
+
+[dependencies]
+clap = { workspace = true, features = ["env"], optional = true }
+hod-tls = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+url = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+zeroize.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

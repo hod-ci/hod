@@ -11,7 +11,7 @@ import { Minimap } from './minimap'
 import { get, type LogSource, LogStore } from './store'
 
 /**
- * `rows` and `live` events of `…/rows/stream` (kiln-api's LogRowsEvent and
+ * `rows` and `live` events of `…/rows/stream` (hod-api's LogRowsEvent and
  * LogLive, which the OpenAPI document doesn't list).
  */
 interface RowsEvent {
@@ -78,9 +78,9 @@ const stored = {
 }
 
 const prefs = {
-  wrap: () => stored.get('kiln.log.wrap') !== 'off',
+  wrap: () => stored.get('hod.log.wrap') !== 'off',
   stamps: (): Stamps => {
-    const v = stored.get('kiln.log.stamps')
+    const v = stored.get('hod.log.stamps')
     return v === 'time' || v === 'elapsed' ? v : 'off'
   },
 }
@@ -593,7 +593,7 @@ export class LogController {
 
   setWrap(wrap: boolean) {
     this.wrap = wrap
-    stored.set('kiln.log.wrap', wrap ? 'on' : 'off')
+    stored.set('hod.log.wrap', wrap ? 'on' : 'off')
     this.body.set({ wrap })
     this.refit()
     this.emit()
@@ -601,7 +601,7 @@ export class LogController {
 
   setStamps(stamps: Stamps) {
     this.stamps = stamps
-    stored.set('kiln.log.stamps', stamps)
+    stored.set('hod.log.stamps', stamps)
     this.body.set({ stamps, t0: this.t0 })
     this.refit()
     this.emit()

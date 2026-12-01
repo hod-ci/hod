@@ -4,8 +4,8 @@
 @import "@fontsource/ibm-plex-mono/500.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 
-/* Kiln's tokens: the "pottery kiln" palette from the mockups' "Brand
-   explorations" variables (design/mockups/kiln-ui.figcraft, modes Soot
+/* Hod's tokens: the "pottery hod" palette from the mockups' "Brand
+   explorations" variables (design/mockups/hod-ui.figcraft, modes Soot
    and Clay; design/ui.md, section 2). Stone surfaces; warmth only in the
    accent and the status colours. Soot (dark) is the default; Clay (light)
    follows the OS unless a theme was picked (public/theme.js sets
@@ -212,32 +212,32 @@
 }
 
 /* The job graph (run/graph/JobGraph.tsx): React Flow's base styles only,
-   with Kiln's colours. */
-.kiln-graph .react-flow__edge-path {
+   with Hod's colours. */
+.hod-graph .react-flow__edge-path {
   stroke: var(--color-strong);
   stroke-width: 1.5;
 }
 
-.kiln-graph .kiln-edge-waits .react-flow__edge-path {
+.hod-graph .hod-edge-waits .react-flow__edge-path {
   stroke-dasharray: 4 4;
 }
 
-.kiln-graph .react-flow__node {
+.hod-graph .react-flow__node {
   cursor: default;
 }
 
-.kiln-graph .react-flow__pane {
+.hod-graph .react-flow__pane {
   cursor: grab;
 }
 
 /* React Flow asks for its attribution to stay unless one subscribes. */
-.kiln-graph .react-flow__attribution {
+.hod-graph .react-flow__attribution {
   background: transparent;
   font-size: 10px;
   opacity: 0.5;
 }
 
-.kiln-graph .react-flow__attribution a {
+.hod-graph .react-flow__attribution a {
   color: var(--color-faint);
 }
 
@@ -342,11 +342,11 @@
   color: var(--color-primary);
 }
 
-.log-kiln .log-text {
+.log-hod .log-text {
   color: var(--color-secondary);
 }
 
-.log-kiln-tag {
+.log-hod-tag {
   margin-right: 1ch;
   padding: 0 4px;
   border-radius: 3px;

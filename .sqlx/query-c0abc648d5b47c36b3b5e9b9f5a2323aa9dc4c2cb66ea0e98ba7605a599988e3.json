@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM schedule_fires\n               WHERE status <> 'pending' AND created_at < hod_now() - make_interval(secs => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c0abc648d5b47c36b3b5e9b9f5a2323aa9dc4c2cb66ea0e98ba7605a599988e3"
+}

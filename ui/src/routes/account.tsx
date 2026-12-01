@@ -1,6 +1,6 @@
 // Your account (design/auth.md, phase A4): who you are at which provider,
 // your orgs and roles, and your personal tokens in every org, with a way to
-// make one. Making a token needs a recent sign-in, as `kiln login` does.
+// make one. Making a token needs a recent sign-in, as `hod login` does.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -95,7 +95,7 @@ function Tokens({ orgs }: { orgs: Schemas['Membership'][] }) {
       description={
         <>
           Tokens for the API and the CLI, one org each. A token does at most what you may, capped at
-          its role. <code className="font-mono">kiln login</code> makes one for you.
+          its role. <code className="font-mono">hod login</code> makes one for you.
         </>
       }
       actions={

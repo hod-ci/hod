@@ -14,7 +14,7 @@ Line numbers are as of `f7c2ca4`.
 
 **Done 2026-11-29** (`7f5b082`): the loops and the TLS reload task run in a named `JoinSet`; one that ends stops the server (drain, then a non-zero exit naming it). See [server-hardening.md](server-hardening.md).
 
-**Where:** `crates/kiln-server/src/lib.rs:355-366` (`serve`), `AbortOnDrop` at `lib.rs:329`, `ready` at `lib.rs:337`.
+**Where:** `crates/hod-server/src/lib.rs:355-366` (`serve`), `AbortOnDrop` at `lib.rs:329`, `ready` at `lib.rs:337`.
 
 `serve` starts nine long-running tasks:
 
@@ -45,7 +45,7 @@ The only trace is a panic message in the log.
 **Fix:**
 
 - Put the loops in a `tokio::task::JoinSet` and `select!` on it next to the
-  HTTP server. Kiln has no supervisor tree, so the simplest correct policy is
+  HTTP server. Hod has no supervisor tree, so the simplest correct policy is
   that any loop ending (panic or return) ends the process with a non-zero
   exit code. Kubernetes, systemd and compose then restart it. Every loop
   already resumes from the database, so a restart loses nothing.
@@ -58,9 +58,9 @@ The only trace is a panic message in the log.
 
 ## 2. Shutdown without TLS has no deadline
 
-**Done 2026-11-29** (`ccc99ee`): one serve path through axum-server, `KILN_SHUTDOWN_TIMEOUT` (25 s), and log streams and long polls end as shutdown starts. See [server-hardening.md](server-hardening.md).
+**Done 2026-11-29** (`ccc99ee`): one serve path through axum-server, `HOD_SHUTDOWN_TIMEOUT` (25 s), and log streams and long polls end as shutdown starts. See [server-hardening.md](server-hardening.md).
 
-**Where:** `crates/kiln-server/src/lib.rs:367-370` (plain HTTP) vs `lib.rs:374-383` (TLS).
+**Where:** `crates/hod-server/src/lib.rs:367-370` (plain HTTP) vs `lib.rs:374-383` (TLS).
 
 The TLS path calls `graceful_shutdown(Some(30s))`. The plain path calls
 `axum::serve(...).with_graceful_shutdown(shutdown)`, which has no deadline:
@@ -70,7 +70,7 @@ in-flight request to finish.
 Requests that stay open for a long time:
 
 - `GET …/log/stream` (`log_stream.rs`): SSE with a 15 s keep-alive, open
-  until the job ends. A `kiln logs -f` on a 2-hour job keeps it open for 2
+  until the job ends. A `hod logs -f` on a 2-hour job keeps it open for 2
   hours.
 - Runner long polls on the Connect service.
 - Large blob downloads.
@@ -92,17 +92,17 @@ the one in use.
   `axum_server` with a `Handle`.
 - Also end SSE streams when shutdown starts. A `CancellationToken` (or a
   `watch` channel) on `App` that `Follower::run` selects on lets the stream
-  close cleanly, and `kiln logs -f` reconnects to another server from its
+  close cleanly, and `hod logs -f` reconnects to another server from its
   offset.
-- Make the deadline a setting (`KILN_SHUTDOWN_TIMEOUT`), defaulting to 30 s.
+- Make the deadline a setting (`HOD_SHUTDOWN_TIMEOUT`), defaulting to 30 s.
 
 ---
 
 ## 3. Blob uploads have no size limit
 
-**Done 2026-11-29** (`599440f`, `9f6eb13`): upload URLs accept exactly the declared size and SHA-256 (S3: a signed `x-amz-checksum-sha256`), `KILN_JOB_FILES_LIMIT` (10 GiB), `CompleteJob` checks sizes, and `s3://` is tested against Garage. See [server-hardening.md](server-hardening.md).
+**Done 2026-11-29** (`599440f`, `9f6eb13`): upload URLs accept exactly the declared size and SHA-256 (S3: a signed `x-amz-checksum-sha256`), `HOD_JOB_FILES_LIMIT` (10 GiB), `CompleteJob` checks sizes, and `s3://` is tested against Garage. See [server-hardening.md](server-hardening.md).
 
-**Where:** `crates/kiln-server/src/blobs.rs:268` (`put`), `sign` at `blobs.rs:225`, `url` at `blobs.rs:101`.
+**Where:** `crates/hod-server/src/blobs.rs:268` (`put`), `sign` at `blobs.rs:225`, `url` at `blobs.rs:101`.
 
 `PUT /blobs/{key}` takes the raw `axum::body::Body` and streams it into
 object storage. axum's `DefaultBodyLimit` applies to `Bytes`, `String`,
@@ -132,7 +132,7 @@ either unless `Content-Length` is a signed header.
   reject (`413`, and `writer.abort()`) once the count passes `max_len`. For
   S3, sign `Content-Length` as a header.
 - Server-side caps: a maximum per cache entry and per job output
-  (`KILN_CACHE_MAX_ENTRY`, `KILN_OUTPUT_MAX`), and later a per-org storage
+  (`HOD_CACHE_MAX_ENTRY`, `HOD_OUTPUT_MAX`), and later a per-org storage
   quota (it fits the SaaS plans in ADR-0011).
 - Optional: a URL that can be used only once (the nonce stored on use).
   Overwriting a key with the same data is harmless, so this has low priority.
@@ -143,10 +143,10 @@ either unless `Content-Length` is a signed header.
 
 ## 4. Nothing ever deletes runs
 
-**Where:** `crates/kiln-store/src/*` and the migrations.
+**Where:** `crates/hod-store/src/*` and the migrations.
 
 The store only ever deletes rows from: `cache_entries`, `job_files`,
-`job_leases`, `job_output_values`, `job_tokens`, `kiln_pushes`, `log_chunks`,
+`job_leases`, `job_output_values`, `job_tokens`, `hod_pushes`, `log_chunks`,
 `oidc_keys`, `registration_tokens`, `runner_access_tokens`,
 `runner_assertions`, `schedule_fires`, `schedules`, `secrets`,
 `service_log_chunks` and `webhook_deliveries`.
@@ -163,7 +163,7 @@ hand would hit the cascades or orphan blobs.
 
 **Fix:**
 
-- Add a retention setting: `KILN_RUN_RETENTION_DAYS` server-wide, overridable
+- Add a retention setting: `HOD_RUN_RETENTION_DAYS` server-wide, overridable
   per org (or per project) later. Ended runs older than that are deleted.
 - A background loop (supervised, see finding 1) deletes in batches of ended
   runs older than the cutoff: first their blobs (logs, service logs,
@@ -181,8 +181,8 @@ hand would hit the cascades or orphan blobs.
 
 ## 5. Auth is one admin token for everything
 
-**Where:** `crates/kiln-server/src/auth.rs` (the module header still says "For
-now only the admin token"), `crates/kiln-server/src/api.rs:236-251` (the
+**Where:** `crates/hod-server/src/auth.rs` (the module header still says "For
+now only the admin token"), `crates/hod-server/src/api.rs:236-251` (the
 `Admin` extractor).
 
 Every REST route is checked against a single static admin token. It covers
@@ -230,7 +230,7 @@ Problems, most important first:
 
 ## 6. Errors are mostly strings
 
-**Done 2026-11-28** (95fc49c..54d23d8): thiserror in the libraries, anyhow in `kiln` and `kiln-runner`, `kiln_api::Chain`, reason code `config`, and the `just lint` ratchet (`.kiln/no-string-errors.sh`). The rules are in CONTRIBUTING.md, "Errors".
+**Done 2026-11-28** (95fc49c..54d23d8): thiserror in the libraries, anyhow in `hod` and `hod-runner`, `hod_api::Chain`, reason code `config`, and the `just lint` ratchet (`.hod/no-string-errors.sh`). The rules are in CONTRIBUTING.md, "Errors".
 
 **Where:** across the workspace (production code, excluding tests and generated code):
 
@@ -240,11 +240,11 @@ Problems, most important first:
 | `map_err(\|e\| format!(...))` | 127 |
 | `impl std::error::Error for X {}` with no `source()` | 18 |
 | `fn source(&self)` implemented | 2 |
-| `type Error = Box<dyn std::error::Error + Send + Sync>` | `kiln-server/src/lib.rs:249` |
+| `type Error = Box<dyn std::error::Error + Send + Sync>` | `hod-server/src/lib.rs:249` |
 
-Examples: `kiln-engine/src/job.rs:470` (`.map_err(|e| e.to_string())?` on
-the executor's start), `kiln-runner/src/identity.rs` and `kiln/src/run.rs`
-(`format!("{}: {e}", path.display())` everywhere), `kiln-store/src/lib.rs:65-94`
+Examples: `hod-engine/src/job.rs:470` (`.map_err(|e| e.to_string())?` on
+the executor's start), `hod-runner/src/identity.rs` and `hod/src/run.rs`
+(`format!("{}: {e}", path.display())` everywhere), `hod-store/src/lib.rs:65-94`
 (`Error::Db(sqlx::Error)` with no `source()`).
 
 **Why it matters:**
@@ -256,7 +256,7 @@ the executor's start), `kiln-runner/src/identity.rs` and `kiln/src/run.rs`
 - **The cause is lost.** With no `source()`, `tracing` and error reporters
   see one line. A `sqlx::Error::Io(ConnectionReset)` becomes "database:
   error communicating with database", with no chain.
-- **Strings cross crate boundaries.** `kiln-engine` reduces executor errors
+- **Strings cross crate boundaries.** `hod-engine` reduces executor errors
   to strings, so the runner can't tell "image not found" (the user's
   mistake: fail the job) from "Docker daemon unreachable" (the runner's
   fault: requeue the job).
@@ -265,14 +265,14 @@ the executor's start), `kiln-runner/src/identity.rs` and `kiln/src/run.rs`
 
 **Fix:**
 
-- Use `thiserror` in the library crates (`kiln-store`, `kiln-engine`,
-  `kiln-executor`, `kiln-forge`, `kiln-git`, `kiln-cel`, `kiln-pipeline`).
+- Use `thiserror` in the library crates (`hod-store`, `hod-engine`,
+  `hod-executor`, `hod-forge`, `hod-git`, `hod-cel`, `hod-pipeline`).
   `#[from]` / `#[source]` keep the chain.
-- For the binaries' top level (`kiln`, `kiln-runner`, `kiln-server` main),
+- For the binaries' top level (`hod`, `hod-runner`, `hod-server` main),
   `anyhow` or a small `Report` type is fine. Don't use it in libraries.
 - Start where it pays off most: the executor → engine → runner path, where
   telling a user error from an infrastructure error decides between failing
-  the job and requeueing it. Then `kiln-store::Error` (add `source()`, and a `NotFound`
+  the job and requeueing it. Then `hod-store::Error` (add `source()`, and a `NotFound`
   or `Conflict` variant where the store already knows).
 - Lint: a CI grep (or `clippy::disallowed_types`) to stop new
   `Result<_, String>` in library crates.
@@ -287,11 +287,11 @@ the executor's start), `kiln-runner/src/identity.rs` and `kiln/src/run.rs`
 a receiver that left, cleanup after a failure, `writeln!` to a `String`.
 These aren't:
 
-**a. Lost step logs.** **Done 2026-11-28** (`kiln-engine/src/log_file.rs`: a log file that can't be written warns once in the live log).
+**a. Lost step logs.** **Done 2026-11-28** (`hod-engine/src/log_file.rs`: a log file that can't be written warns once in the live log).
 
-- `crates/kiln-engine/src/job.rs:468` — `let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();`
-- `crates/kiln-engine/src/job.rs:1003` — the same for each step's `{index:02}.log`
-- `crates/kiln-engine/src/services.rs:73` — the same for each service log
+- `crates/hod-engine/src/job.rs:468` — `let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();`
+- `crates/hod-engine/src/job.rs:1003` — the same for each step's `{index:02}.log`
+- `crates/hod-engine/src/services.rs:73` — the same for each service log
 - `job.rs:471, 1038, 1085, 1095` and `services.rs:76` — `let _ = writeln!(f, ...)`
 
 If the file can't be created (permissions, a missing directory, ENOSPC), or a
@@ -304,13 +304,13 @@ matter most: the ones near the end.
 Fix: on the first failed create or write, report it once (a `RunEvent`
 warning, or a line in the live log stream, which goes over the network and
 not to the file), and keep going. At the end of the job, mark the attempt's
-log as incomplete (a flag the UI and `kiln logs` can show). Don't fail the
+log as incomplete (a flag the UI and `hod logs` can show). Don't fail the
 job over it: losing the log shouldn't change the result, but it must be
 visible.
 
 **b. Cache "used" stamps.**
 
-- `crates/kiln-engine/src/storage.rs:208` — `fn mark_used(entry) { let _ = fs::write(entry.join("used"), ""); }`
+- `crates/hod-engine/src/storage.rs:208` — `fn mark_used(entry) { let _ = fs::write(entry.join("used"), ""); }`
 
 `prune_caches` evicts by the `used` file's mtime. If the write fails (for
 example on a read-only or full disk), a cache that's hit on every run looks
@@ -320,10 +320,10 @@ have pruning fall back to the entry's own mtime when `used` is older than it.
 
 **c. Minor, but worth a look while you're there:**
 
-- `crates/kiln-engine/src/job.rs:1213` — `let _ = ctx.storage.cache_put(key, &staged);`
+- `crates/hod-engine/src/job.rs:1213` — `let _ = ctx.storage.cache_put(key, &staged);`
   A failed cache save is reasonably not fatal, but it should be logged. Today
   the next run just misses the cache, and nobody knows why.
-- `crates/kiln-api/src/tls.rs:63`, `crates/kiln-git/src/lib.rs:51` —
+- `crates/hod-api/src/tls.rs:63`, `crates/hod-git/src/lib.rs:51` —
   `let _ = roots.add(c);` drops native certificates that fail to parse. That's
   the usual practice, but count them and log once at debug level, so "my
   corporate CA isn't trusted" can be diagnosed.
@@ -334,20 +334,20 @@ have pruning fall back to the entry's own mtime when `used` is older than it.
 
 **Where:** `Cargo.toml` (workspace) and `cargo tree`.
 
-- **The CLI pulls in 510 crates** (`cargo tree -p kiln -e normal`).
-- **Two reqwest majors:** `reqwest 0.12` (Kiln) and `reqwest 0.13`
+- **The CLI pulls in 510 crates** (`cargo tree -p hod -e normal`).
+- **Two reqwest majors:** `reqwest 0.12` (Hod) and `reqwest 0.13`
   (`reqwest-gix`, for gix's transport). The workspace comment already says
-  "Goes once Kiln is on 0.13 too". That brings in two hyper-util/rustls glue
+  "Goes once Hod is on 0.13 too". That brings in two hyper-util/rustls glue
   trees.
 - **Two generations of RustCrypto traits:** `digest 0.10` and `0.11`,
   `block-buffer 0.10` and `0.12`, `crypto-common 0.1` and `0.2`, from `sha2
-  0.11` / `hmac 0.13` (Kiln) next to dependencies still on `sha2 0.10`.
+  0.11` / `hmac 0.13` (Hod) next to dependencies still on `sha2 0.10`.
 - **Two crypto backends:** `ring` (rustls, reqwest, sqlx, GitHub App JWTs)
   and `aws-lc-rs` (secret envelope encryption; also pulled in by
   `object_store`). `aws-lc-sys` is a big C/asm build.
 - **Two base64 versions:** `0.22` and `0.23`.
-- **wasmtime + Cranelift** in `kiln-cel`, linked into `kiln` (the CLI) and
-  `kiln-engine`, only to run cel-go's type checker (ADR-0002). This is the
+- **wasmtime + Cranelift** in `hod-cel`, linked into `hod` (the CLI) and
+  `hod-engine`, only to run cel-go's type checker (ADR-0002). This is the
   biggest single cost: the workspace needs 14 `[profile.dev.package.*]
   opt-level = 2` overrides to keep dev builds bearable, and it makes the CLI
   binary much larger.
@@ -358,7 +358,7 @@ growing with every crate.
 
 **Fix (cheapest first):**
 
-1. Move Kiln to reqwest 0.13 and drop `reqwest-gix` as a separate copy.
+1. Move Hod to reqwest 0.13 and drop `reqwest-gix` as a separate copy.
 2. `cargo tree -d -e normal` → bump or patch whatever still pulls in the
    `digest 0.10` tree and `base64 0.22`, where upstream has released.
 3. Pick one crypto backend. Either do envelope encryption with `ring`'s
@@ -366,10 +366,10 @@ growing with every crate.
    feature if it allows that, or move everything to aws-lc-rs (rustls
    supports both). One is enough.
 4. Revisit ADR-0002 now and then: check whether a native Rust CEL checker
-   has caught up with cel-go's type checking for Kiln's needs. If it has,
+   has caught up with cel-go's type checking for Hod's needs. If it has,
    wasmtime, Cranelift, the Go toolchain at build time and the `celcheck/`
    module all go away. Until then, think about whether the **CLI** needs the
-   checker at all (could `kiln run` and `kiln check` ask the server, or use
+   checker at all (could `hod run` and `hod check` ask the server, or use
    an optional feature?), so that only the server pays for it.
 5. Add a `cargo-deny` check (`multiple-versions = "warn"`, with an explicit
    skip list) so new duplicates show up in review.
@@ -378,11 +378,11 @@ growing with every crate.
 
 ## Not covered here (the short list from the chat)
 
-- `kiln-runner/src/supervisor.rs`: 7 futures that aren't `Send` (fine on
+- `hod-runner/src/supervisor.rs`: 7 futures that aren't `Send` (fine on
   the current runtime, but it ties the supervisor to it).
 - Base images are pinned by tag, not digest. `install.sh` verifies against
   `SHA256SUMS` from the same place as the binary (it catches corruption, not
-  compromise). CI runs only on Kiln itself: add an outside fallback.
-- Tests use a real-time sleep at `kiln-server/tests/it/server.rs:143`
+  compromise). CI runs only on Hod itself: add an outside fallback.
+- Tests use a real-time sleep at `hod-server/tests/it/server.rs:143`
   despite the clock abstraction, and the webhook tests poll on fixed 100 ms
   sleeps.

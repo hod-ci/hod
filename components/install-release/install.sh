@@ -1,8 +1,8 @@
-# kiln/install-release (component.yaml). Inputs: $KILN_INPUT_<NAME>; lists
-# as JSON, one entry per line in $KILN_INPUTS/<name>.
+# hod/install-release (component.yaml). Inputs: $HOD_INPUT_<NAME>; lists
+# as JSON, one entry per line in $HOD_INPUTS/<name>.
 set -eu
-name=$KILN_INPUT_NAME
-version=$KILN_INPUT_VERSION
+name=$HOD_INPUT_NAME
+version=$HOD_INPUT_VERSION
 platform=$(printf '%s-%s' "$(uname -s)" "$(uname -m)" | tr 'A-Z' 'a-z' | sed 's/arm64$/aarch64/')
 # "<platform>=<value>" from a list input, or nothing.
 pick() {
@@ -12,16 +12,16 @@ pick() {
             [ "$p" = "$platform" ] && printf '%s' "$v" && break
         done
 }
-asset=$(pick "$KILN_INPUT_ASSETS")
-sha256=$(pick "$KILN_INPUT_SHA256")
+asset=$(pick "$HOD_INPUT_ASSETS")
+sha256=$(pick "$HOD_INPUT_SHA256")
 if [ -z "$sha256" ]; then
     echo "install-release: no sha256 for $platform; give sha256: [$platform=<hex>, ...]" >&2
     exit 1
 fi
 fill() { printf '%s' "$1" | sed "s|{version}|$version|g; s|{asset}|$asset|g"; }
-url=$(fill "$KILN_INPUT_URL")
-inner=$(fill "$KILN_INPUT_PATH")
-dir="${HOME:-/tmp}/.kiln/tools/$name/$version"
+url=$(fill "$HOD_INPUT_URL")
+inner=$(fill "$HOD_INPUT_PATH")
+dir="${HOME:-/tmp}/.hod/tools/$name/$version"
 bin="$dir/bin"
 if [ ! -x "$bin/$name" ]; then
     tmp=$(mktemp -d)
@@ -42,6 +42,6 @@ if [ ! -x "$bin/$name" ]; then
     esac
     chmod 0755 "$bin/$name"
 fi
-printf '{"path":"%s"}\n' "$bin" >>"$KILN_EXPORTS"
-printf '%s' "$version" >"$KILN_OUTPUTS/version"
-printf '%s' "$bin/$name" >"$KILN_OUTPUTS/bin"
+printf '{"path":"%s"}\n' "$bin" >>"$HOD_EXPORTS"
+printf '%s' "$version" >"$HOD_OUTPUTS/version"
+printf '%s' "$bin/$name" >"$HOD_OUTPUTS/bin"

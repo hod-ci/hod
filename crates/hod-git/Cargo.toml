@@ -1,0 +1,19 @@
+[package]
+name = "hod-git"
+description = "Git through gitoxide, without the git binary: fetches, checkouts and file lists for hod-server and hod-runner (KIL-89), and the checkout the hod CLI runs in (KIL-100)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[dependencies]
+gix.workspace = true
+hod-tls.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+rustls.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

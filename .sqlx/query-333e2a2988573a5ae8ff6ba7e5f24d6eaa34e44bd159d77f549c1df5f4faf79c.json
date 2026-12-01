@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ui_login_codes WHERE expires_at < hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "333e2a2988573a5ae8ff6ba7e5f24d6eaa34e44bd159d77f549c1df5f4faf79c"
+}

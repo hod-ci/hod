@@ -1,5 +1,5 @@
 // Writes a Brotli (.br) and a gzip (.gz) copy next to every compressible
-// file of the build, so kiln-server serves them without compressing on
+// file of the build, so hod-server serves them without compressing on
 // each request (design/ui.md, section 3). Node's zlib only: no
 // dependency.
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 
 const dir = process.argv[2] ?? 'dist'
-// Not source maps: kiln-server leaves them out of the binary.
+// Not source maps: hod-server leaves them out of the binary.
 const compressible = /\.(html|js|mjs|css|svg|json|txt|wasm)$/
 
 async function* files(d) {

@@ -1,12 +1,12 @@
 # Testing: prior art and patterns
 
-Research for the testing overhaul, 2026-11-25: making Kiln's tests deeper, faster and deterministic, and adding GitLab as the third forge. The decisions, made with the user on 2026-11-25, are in [testing.md](../testing.md):
+Research for the testing overhaul, 2026-11-25: making Hod's tests deeper, faster and deterministic, and adding GitLab as the third forge. The decisions, made with the user on 2026-11-25, are in [testing.md](../testing.md):
 - GitLab is the next forge;
 - a real GitLab container runs in every test run, as Forgejo's does;
 - no test retries, ever;
 - property tests, fuzzing, mutation testing and coverage are added.
 
-## Where Kiln started
+## Where Hod started
 
 On 2026-11-24 the suite had 340 tests: 41 s of wall time and 463 s of total test time, on a 12-core machine with nextest. The critical path was real-time waits:
 
@@ -16,7 +16,7 @@ On 2026-11-24 the suite had 340 tests: 41 s of wall time and 463 s of total test
 | `forgejo::forgejo_pushes_and_pull_requests_run_and_report_statuses` | 29 s | a real Forgejo, runs, statuses |
 | `runner::a_killed_runners_job_is_requeued_and_finished_elsewhere` | 25 s | a lease expiry |
 | `docker::docker_jobs_get_their_own_daemon` | 24 s | dind start |
-| a dozen kiln-store tests | about 5 s each | not lease-bound; to profile |
+| a dozen hod-store tests | about 5 s each | not lease-bound; to profile |
 
 Every lease, retry and backoff deadline comes from Postgres `now()`, so no test can move time forward. Known flakes all came from timing: `long_polls_wake_up_when_a_job_is_queued` has a 1.5 s assert, and the killed-runner and rerun e2e tests fail under load.
 
@@ -49,34 +49,34 @@ There is no `retries` anywhere. Windows runs are split with `--partition hash:N/
 
 ### Test features
 
-uv gates tests by Cargo features (`test-pypi`, `test-git`, `test-python-managed`, `test-crates-io`). When `test-git` is off, the harness puts a failing `git` stub first on `PATH`: a test that needs git fails loudly instead of quietly using the system's. That is the same idea as Kiln's `KILN_REQUIRE_DOCKER`/`KILN_REQUIRE_DB`: no silent skips.
+uv gates tests by Cargo features (`test-pypi`, `test-git`, `test-python-managed`, `test-crates-io`). When `test-git` is off, the harness puts a failing `git` stub first on `PATH`: a test that needs git fails loudly instead of quietly using the system's. That is the same idea as Hod's `HOD_REQUIRE_DOCKER`/`HOD_REQUIRE_DB`: no silent skips.
 
 ## nextest features (0.9.152, November 2026)
 
-| Feature | Status | Use for Kiln |
+| Feature | Status | Use for Hod |
 |---|---|---|
 | Test groups `max-threads`, `threads-required`, `priority` (-100..100) | stable | `serial`; an `e2e` group with `priority` so the long tests start first |
 | Per-test overrides (`slow-timeout`, `test-group`, `priority`, `leak-timeout`) | stable | longer limits for the GitLab tests |
 | Retries, backoff, `flaky-result = "fail"`, JUnit `<flakyFailure>` | stable | not used: the user chose no retries |
 | `--stress-count N` (stress runs exit non-zero if any iteration fails, 0.9.148) | stable | a nightly stress run of the e2e group finds flakes |
-| Partitioning `slice:m/n`, `hash:m/n` | stable | not needed at Kiln's size |
+| Partitioning `slice:m/n`, `hash:m/n` | stable | not needed at Hod's size |
 | Archives (`cargo nextest archive`) | stable | building once and running on other runners, later |
 | Filtersets, including `rdeps(crate)`, `group()` | stable | run only the changed crates and their dependents on PRs |
-| Setup scripts (`[scripts.setup]`, exports env through `$NEXTEST_ENV`) | experimental | could start Postgres, Forgejo and GitLab once per run; Kiln starts them before the build instead, so they boot while it compiles |
+| Setup scripts (`[scripts.setup]`, exports env through `$NEXTEST_ENV`) | experimental | could start Postgres, Forgejo and GitLab once per run; Hod starts them before the build instead, so they boot while it compiles |
 | Record, replay, rerun (`-R latest`) | experimental | rerun only what failed, locally |
 
 ## Determinism and time
 
-- **Tokio's paused clock** (`#[tokio::test(start_paused = true)]`, `tokio::time::advance`) fakes Tokio's timers inside one process only. Kiln's deadlines are in Postgres (`next_attempt_at <= now()`, lease expiry), so a paused Tokio clock doesn't reach them.
-- **Turmoil** (Tokio project) and **MadSim** simulate hosts, networks and time in one thread. Both need every dependency to go through their shims; MadSim swaps the runtime with `--cfg madsim`. The S2 team found Turmoil wasn't enough on its own and added libc overrides for time and entropy (`mad-turmoil`). Too invasive for Kiln now: Postgres, Docker and git run outside the process.
-- **What fits Kiln:** a `Clock` in the server and store. Queries take the time as a parameter instead of calling `now()`, and the server's loops sleep on the clock. A test clock moves forward on demand and wakes the sleepers. Lease, retry, backoff and schedule tests then take milliseconds, and they can't fail on timing. Tests that span processes (a real `kiln runner` against a test server) keep real time, but wait on events instead of polling against deadlines.
+- **Tokio's paused clock** (`#[tokio::test(start_paused = true)]`, `tokio::time::advance`) fakes Tokio's timers inside one process only. Hod's deadlines are in Postgres (`next_attempt_at <= now()`, lease expiry), so a paused Tokio clock doesn't reach them.
+- **Turmoil** (Tokio project) and **MadSim** simulate hosts, networks and time in one thread. Both need every dependency to go through their shims; MadSim swaps the runtime with `--cfg madsim`. The S2 team found Turmoil wasn't enough on its own and added libc overrides for time and entropy (`mad-turmoil`). Too invasive for Hod now: Postgres, Docker and git run outside the process.
+- **What fits Hod:** a `Clock` in the server and store. Queries take the time as a parameter instead of calling `now()`, and the server's loops sleep on the clock. A test clock moves forward on demand and wakes the sleepers. Lease, retry, backoff and schedule tests then take milliseconds, and they can't fail on timing. Tests that span processes (a real `hod runner` against a test server) keep real time, but wait on events instead of polling against deadlines.
 
 ## Deeper testing
 
 - **Property tests** (`proptest`): random inputs with shrinking, plus regression files checked in. They fit pure code with invariants: the pipeline compiler (never panics, plans are deterministic), CEL (eval matches the type check), cron (next fire times move forward and keep their time zone across DST), globs, semver ordering, log masking across chunk boundaries.
 - **Fuzzing** (`cargo-fuzz`, libFuzzer, nightly toolchain): coverage-guided, for code that parses untrusted bytes: forge webhook payloads and signatures, pipeline YAML, runner protos, log masking. The seed corpus comes from recorded fixtures. Crashes become ordinary unit tests.
 - **Mutation testing** (`cargo-mutants`): changes the code (replaces a function body, flips a comparison) and checks that some test fails. `--in-diff` limits it to a PR's changed lines; `--shard k/n` splits a full run. Slow, so advisory.
-- **Coverage** (`cargo-llvm-cov nextest --branch`): line and branch coverage from the same nextest run, as lcov and HTML. It shows where tests are thin, and Kiln doesn't gate on it.
+- **Coverage** (`cargo-llvm-cov nextest --branch`): line and branch coverage from the same nextest run, as lcov and HTML. It shows where tests are thin, and Hod doesn't gate on it.
 
 ## Forges
 
@@ -104,7 +104,7 @@ uv gates tests by Cargo features (`test-pypi`, `test-git`, `test-python-managed`
   - fields are `before`, `after`, `ref`, `checkout_sha`, `commits` (the newest 20 only) and `total_commits_count`;
   - tags send `Tag Push Hook` instead, not a push;
   - a push that touches more than `push_event_hooks_limit` refs (3 by default) sends no webhook at all.
-  - Branch deletion and annotated tags aren't documented, so Kiln's recorded payloads settle them.
+  - Branch deletion and annotated tags aren't documented, so Hod's recorded payloads settle them.
 - **Merge requests:** `object_attributes.action` is one of `open`, `close`, `reopen`, `update`, `approval`, `approved`, `unapproval`, `unapproved` or `merge`. `oldrev` is present on `update` only when code changed. The payload also has `source_project_id`, `target_project_id`, `iid`, `source_branch`, `target_branch`, `draft` (`work_in_progress` is deprecated), `labels` and `last_commit.id`.
 - **Timestamps** in payloads changed in 19.0 from `2016-08-12 15:23:28 UTC` to ISO 8601 with milliseconds.
 - **Delivery:**

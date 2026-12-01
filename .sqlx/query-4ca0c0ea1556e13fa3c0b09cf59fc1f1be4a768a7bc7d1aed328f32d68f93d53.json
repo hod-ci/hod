@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE webhook_deliveries\n               SET status = 'done', run_id = $3, reason = '', finished_at = hod_now()\n               WHERE org_id = $1 AND id = $2 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4ca0c0ea1556e13fa3c0b09cf59fc1f1be4a768a7bc7d1aed328f32d68f93d53"
+}

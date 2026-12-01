@@ -287,7 +287,7 @@ export function useJobGraph(run: Run, selected: string | undefined) {
       ...(points ? { type: 'routed', data: { points } } : {}),
       selectable: false,
       focusable: false,
-      className: waits ? 'kiln-edge-waits' : 'kiln-edge',
+      className: waits ? 'hod-edge-waits' : 'hod-edge',
     }
   })
   const toggle = (key: string) =>
@@ -324,7 +324,7 @@ function Graph({ org, run, selected }: { org: string; run: Run; selected?: strin
   }, [signature, height])
   return (
     <GraphCtx value={{ org, run, selected, now, toggle: g.toggle }}>
-      <div style={{ height, maxHeight: '34dvh' }} className="kiln-graph relative">
+      <div style={{ height, maxHeight: '34dvh' }} className="hod-graph relative">
         <button
           type="button"
           onClick={() => void flow.fitView({ padding: 0.08, maxZoom: 1, duration: 200 })}

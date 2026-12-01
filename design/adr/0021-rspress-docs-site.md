@@ -3,7 +3,7 @@
 **Status:** Accepted · **Date:** 2026-11-30
 
 ## Context
-Kiln's user docs are loose Markdown files in `docs/`, next to the internal design docs, and there is no site. The plan is [design/docs-site.md](../docs-site.md). The research found:
+Hod's user docs are loose Markdown files in `docs/`, next to the internal design docs, and there is no site. The plan is [design/docs-site.md](../docs-site.md). The research found:
 
 - **Practice in 2026:**
   - the docs live in the repository;
@@ -17,9 +17,9 @@ Kiln's user docs are loose Markdown files in `docs/`, next to the internal desig
   - **Blume:** the most agent features and generated OpenAPI pages, but one maintainer and a breaking 2.0 within months of launch.
   - **Hugo + Docsy:** the CNCF default, but weak on agent output.
 - **Where projects keep their docs:**
-  - CI and infrastructure projects shaped like Kiln keep the code in one repository: Woodpecker, Concourse, Nomad, Dagger.
+  - CI and infrastructure projects shaped like Hod keep the code in one repository: Woodpecker, Concourse, Nomad, Dagger.
   - About half keep the docs there too (Woodpecker, Dagger, Grafana).
-  - The others moved docs out for separate docs teams, docs-only contributors or translations. Kiln has none of these.
+  - The others moved docs out for separate docs teams, docs-only contributors or translations. Hod has none of these.
 
 ## Decision
 - **Rspress 2** builds the site.

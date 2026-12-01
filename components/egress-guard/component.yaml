@@ -1,9 +1,9 @@
 name: egress-guard
 description: The job's only way out, allowing only the hosts it lists; in audit mode, a record of every host each step reached
 runs: container
-# `kiln component publish` pins it by digest.
-image: ghcr.io/itayporezky/kiln/components/egress-guard-image:0.1.0
-entrypoint: /usr/local/bin/kiln-egress-guard
+# `hod component publish` pins it by digest.
+image: cr.hod.sh/c/egress-guard-image:0.1.0
+entrypoint: /usr/local/bin/hod-egress-guard
 lifetime: job
 inputs:
   mode: { type: string, default: audit, description: "audit (allow everything, record it) or block" }

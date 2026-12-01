@@ -1,8 +1,8 @@
-# kiln/slack-notify: a message to a Slack channel, sent from a container
+# hod/slack-notify: a message to a Slack channel, sent from a container
 # of its own, so nothing the job's earlier steps left running can read
 # SLACK_TOKEN. Publishing pins the image to its digest.
 #
-#   - uses: kiln/slack-notify@v1
+#   - uses: hod/slack-notify@v1
 #     with: {channel: "#builds", message: '${{ "Built " + event.sha }}'}
 #     secrets: [SLACK_TOKEN]
 name: slack-notify

@@ -8,7 +8,7 @@ import { BrowserOnly } from '@rspress/core/runtime'
 
 # REST API reference
 
-The `kiln` CLI, the web UI and scripts all use the same REST API, under `/api/v1` on the server. Requests carry a token, `Authorization: Bearer <token>` (see [Users and roles](../self-hosting/users.md)); public projects' runs, logs and files can be read without one.
+The `hod` CLI, the web UI and scripts all use the same REST API, under `/api/v1` on the server. Requests carry a token, `Authorization: Bearer <token>` (see [Users and roles](../self-hosting/users.md)); public projects' runs, logs and files can be read without one.
 
 The API is described by an OpenAPI 3.1 document, generated from the server's code: every server serves its own at `/api/v1/openapi.json`, and this page shows the one for this version of the docs, [openapi.json](/openapi.json).
 

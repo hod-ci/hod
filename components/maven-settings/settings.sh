@@ -1,10 +1,10 @@
-# kiln/maven-settings (component.yaml). The values are escaped for XML.
+# hod/maven-settings (component.yaml). The values are escaped for XML.
 set -eu
 xml() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
-id=$(printf '%s' "$KILN_INPUT_SERVER_ID" | xml)
-user=$(printf '%s' "$KILN_INPUT_USERNAME" | xml)
-pass=$(xml <"$KILN_SECRETS/MAVEN_PASSWORD")
-cat >"$KILN_EXPORT_FILES/settings" <<XML
+id=$(printf '%s' "$HOD_INPUT_SERVER_ID" | xml)
+user=$(printf '%s' "$HOD_INPUT_USERNAME" | xml)
+pass=$(xml <"$HOD_SECRETS/MAVEN_PASSWORD")
+cat >"$HOD_EXPORT_FILES/settings" <<XML
 <settings>
   <servers>
     <server>
@@ -15,4 +15,4 @@ cat >"$KILN_EXPORT_FILES/settings" <<XML
   </servers>
 </settings>
 XML
-printf '%s' "$KILN_INPUT_SERVER_ID" >"$KILN_OUTPUTS/server_id"
+printf '%s' "$HOD_INPUT_SERVER_ID" >"$HOD_OUTPUTS/server_id"

@@ -3,7 +3,7 @@
 #![no_main]
 
 use buffa::Message;
-use kiln_pipeline::ir;
+use hod_pipeline::ir;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

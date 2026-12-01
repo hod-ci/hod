@@ -1,14 +1,14 @@
-# Kiln Individual Contributor License Agreement
+# Hod Individual Contributor License Agreement
 
-**In short:** you keep the copyright in your contribution. You give the Kiln project a licence to use it, which includes the right to also offer it under other terms, commercial ones among them. Your contribution always stays available under the licences Kiln uses for it on the day you submit it (Apache-2.0 or AGPL-3.0-only, see [LICENSE](LICENSE)). This summary is not part of the agreement; the text below is.
+**In short:** you keep the copyright in your contribution. You give the Hod project a licence to use it, which includes the right to also offer it under other terms, commercial ones among them. Your contribution always stays available under the licences Hod uses for it on the day you submit it (Apache-2.0 or AGPL-3.0-only, see [LICENSE](LICENSE)). This summary is not part of the agreement; the text below is.
 
 You accept this agreement for your contributions from the first pull request you open, by the one-click signature the CLA Assistant bot asks for ([CONTRIBUTING.md](CONTRIBUTING.md#contributor-license-agreement)). If you contribute as part of your job, your employer signs the [entity version](CLA-entity.md) instead, or approves this one.
 
 ---
 
-Thank you for your interest in contributing to Kiln ("We" or "Us").
+Thank you for your interest in contributing to Hod ("We" or "Us").
 
-This contributor agreement ("Agreement") documents the rights granted by contributors to Us. To make this document effective, please sign it and send it to Us by mail, email, fax, or electronic submission, following the instructions at https://github.com/itayporezky/kiln/blob/main/CONTRIBUTING.md#contributor-license-agreement. This is a legally binding document, so please read it carefully before agreeing to it. The Agreement may cover more than one software project managed by Us.
+This contributor agreement ("Agreement") documents the rights granted by contributors to Us. To make this document effective, please sign it and send it to Us by mail, email, fax, or electronic submission, following the instructions at https://github.com/hod-ci/hod/blob/main/CONTRIBUTING.md#contributor-license-agreement. This is a legally binding document, so please read it carefully before agreeing to it. The Agreement may cover more than one software project managed by Us.
 
 ## 1. Definitions
 
@@ -92,7 +92,7 @@ If a Contribution includes work whose Copyright You do not own in full (code cop
 
 ## 8. Parties
 
-**Us:** Itay Porezky, the maintainer of Kiln (https://github.com/itayporezky/kiln).
+**Us:** Itay Porezky, the maintainer of Hod (https://github.com/hod-ci/hod).
 
 **You:** the individual whose GitHub account signs this Agreement through CLA Assistant. The signature records that account and the date.
 

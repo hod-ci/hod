@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Kiln API",
-    "description": "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Until Kiln 0.1, v1 may change in ways that break clients.",
+    "title": "Hod API",
+    "description": "The public API of a Hod server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Until Hod 0.1, v1 may change in ways that break clients.",
     "version": "v1"
   },
   "paths": {
@@ -361,7 +361,7 @@
         "tags": [
           "components"
         ],
-        "summary": "A component's files, a gzipped tar, from the server's cache: for\n`kiln local run` on a machine that can't reach the registry.",
+        "summary": "A component's files, a gzipped tar, from the server's cache: for\n`hod local run` on a machine that can't reach the registry.",
         "operationId": "get_component_files",
         "parameters": [
           {
@@ -391,7 +391,7 @@
             }
           },
           "404": {
-            "description": "Not in the org's cache: lock it with kiln component update",
+            "description": "Not in the org's cache: lock it with hod component update",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -482,7 +482,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/invites": {
@@ -1650,7 +1650,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log": {
@@ -1659,7 +1659,7 @@
           "runs"
         ],
         "summary": "Read a job's log from a byte offset.",
-        "description": "Poll with the offset from the `kiln-log-next-offset` header to follow a\nrunning job, until `kiln-log-complete` is `true`. Each attempt has its\nown log; `attempt` picks an earlier one.",
+        "description": "Poll with the offset from the `hod-log-next-offset` header to follow a\nrunning job, until `hod-log-complete` is `true`. Each attempt has its\nown log; `attempt` picks an earlier one.",
         "operationId": "get_log",
         "parameters": [
           {
@@ -1725,13 +1725,13 @@
           "200": {
             "description": "Log bytes from the offset, ANSI codes kept; may be empty",
             "headers": {
-              "kiln-log-complete": {
+              "hod-log-complete": {
                 "schema": {
                   "type": "boolean"
                 },
                 "description": "True when the attempt has ended and this response reaches the end of its log"
               },
-              "kiln-log-next-offset": {
+              "hod-log-next-offset": {
                 "schema": {
                   "type": "integer",
                   "format": "int64",
@@ -2025,7 +2025,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/overview": {
@@ -2137,7 +2137,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/search": {
@@ -2286,7 +2286,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/stream": {
@@ -2421,7 +2421,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/groups": {
@@ -2521,7 +2521,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log": {
@@ -2530,7 +2530,7 @@
           "runs"
         ],
         "summary": "Read a job's service's log from a byte offset.",
-        "description": "Like the job's log (`…/jobs/{job}/log`): poll with the offset from the\n`kiln-log-next-offset` header until `kiln-log-complete` is `true`. A\nservice's log is what it wrote while its job ran.",
+        "description": "Like the job's log (`…/jobs/{job}/log`): poll with the offset from the\n`hod-log-next-offset` header until `hod-log-complete` is `true`. A\nservice's log is what it wrote while its job ran.",
         "operationId": "get_service_log",
         "parameters": [
           {
@@ -2605,13 +2605,13 @@
           "200": {
             "description": "Log bytes from the offset, ANSI codes kept; may be empty",
             "headers": {
-              "kiln-log-complete": {
+              "hod-log-complete": {
                 "schema": {
                   "type": "boolean"
                 },
                 "description": "True when the attempt has ended and this response reaches the end of the log"
               },
-              "kiln-log-next-offset": {
+              "hod-log-next-offset": {
                 "schema": {
                   "type": "integer",
                   "format": "int64",
@@ -2923,7 +2923,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/overview": {
@@ -3044,7 +3044,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/search": {
@@ -3202,7 +3202,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/stream": {
@@ -3346,7 +3346,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/rerun": {
@@ -4403,7 +4403,7 @@
           "runners"
         ],
         "summary": "Create a registration token for a runner pool.",
-        "description": "The response is the only place the secret (`token`, starting with\n`kiln_reg_`) appears; the server keeps only its hash. Runners register with\nit (`KILN_RUNNER_TOKEN=<token> kiln runner start`).",
+        "description": "The response is the only place the secret (`token`, starting with\n`hod_reg_`) appears; the server keeps only its hash. Runners register with\nit (`HOD_RUNNER_TOKEN=<token> hod runner start`).",
         "operationId": "create_runner_token",
         "parameters": [
           {
@@ -4746,7 +4746,7 @@
           "runs"
         ],
         "summary": "Start a manual run of a repository at a commit.",
-        "description": "The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role, also when another trigger created the project meanwhile.",
+        "description": "The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role, also when another trigger created the project meanwhile.",
         "operationId": "trigger_run",
         "parameters": [
           {
@@ -4968,7 +4968,7 @@
             "session_cookie": []
           }
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/orgs/{org}/secrets": {
@@ -5426,8 +5426,8 @@
         "tags": [
           "tokens"
         ],
-        "summary": "Approve a token `kiln login` asked for.",
-        "description": "Needs a browser session signed in under 10 minutes ago. Answers where\nto send the browser: `kiln login`'s address on 127.0.0.1, with a code\nthe CLI trades for the token within a minute.",
+        "summary": "Approve a token `hod login` asked for.",
+        "description": "Needs a browser session signed in under 10 minutes ago. Answers where\nto send the browser: `hod login`'s address on 127.0.0.1, with a code\nthe CLI trades for the token within a minute.",
         "operationId": "create_cli_code",
         "parameters": [
           {
@@ -5605,7 +5605,7 @@
           "webhooks"
         ],
         "summary": "Receive a Forgejo (or Gitea) webhook.",
-        "description": "Configure it on the repository (or org) in Forgejo: this URL, content type\n`application/json`, the server's `KILN_FORGEJO_WEBHOOK_SECRET` as the\nsecret, and the push and pull request events. The body is signed with\nHMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln\nstores the delivery and answers at once; pushes and pull requests are\nprocessed in the background (`GET …/webhooks/deliveries` shows what\nhappened). A delivery ID already stored returns that delivery and starts\nnothing. Forgejo's \"Redeliver\" sends a new ID, so it starts a new run.",
+        "description": "Configure it on the repository (or org) in Forgejo: this URL, content type\n`application/json`, the server's `HOD_FORGEJO_WEBHOOK_SECRET` as the\nsecret, and the push and pull request events. The body is signed with\nHMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Hod\nstores the delivery and answers at once; pushes and pull requests are\nprocessed in the background (`GET …/webhooks/deliveries` shows what\nhappened). A delivery ID already stored returns that delivery and starts\nnothing. Forgejo's \"Redeliver\" sends a new ID, so it starts a new run.",
         "operationId": "forgejo_webhook",
         "parameters": [
           {
@@ -5719,7 +5719,7 @@
           "webhooks"
         ],
         "summary": "Receive a GitHub App's webhook (design/forges.md, section 8).",
-        "description": "Signed with the App's webhook secret. Answered at once: pushes and pull\nrequests are stored and become runs in the background; \"Re-run\" on a\ncheck run or suite reruns jobs. A repeat of a delivery that failed (GitHub's\n\"Redeliver\" keeps the ID) is processed again. The check run and suite\nevents that Kiln's own check runs cause are answered without being\nstored.",
+        "description": "Signed with the App's webhook secret. Answered at once: pushes and pull\nrequests are stored and become runs in the background; \"Re-run\" on a\ncheck run or suite reruns jobs. A repeat of a delivery that failed (GitHub's\n\"Redeliver\" keeps the ID) is processed again. The check run and suite\nevents that Hod's own check runs cause are answered without being\nstored.",
         "operationId": "github_webhook",
         "parameters": [
           {
@@ -5792,7 +5792,7 @@
             }
           },
           "204": {
-            "description": "Nothing to do, and not stored: a check run or suite event that Kiln's own check runs caused"
+            "description": "Nothing to do, and not stored: a check run or suite event that Hod's own check runs caused"
           },
           "400": {
             "description": "Not a webhook GitHub sends, or a repository elsewhere",
@@ -5836,7 +5836,7 @@
           "webhooks"
         ],
         "summary": "Receive a GitLab webhook (design/forges.md, section 9).",
-        "description": "Configure it on the project (or group) in GitLab: this URL, the push,\ntag push and merge request events, and the server's\n`KILN_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and\nlater: `webhook-signature`, checked with `webhook-id` and a\n`webhook-timestamp` at most 5 minutes off) or `KILN_GITLAB_WEBHOOK_SECRET`\nas its secret token (`X-Gitlab-Token`), or both. Answered at once; pushes\nand merge requests are processed in the background. GitLab's \"Resend\nRequest\" keeps the delivery's ID (`webhook-id`), so it starts nothing\nnew.",
+        "description": "Configure it on the project (or group) in GitLab: this URL, the push,\ntag push and merge request events, and the server's\n`HOD_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and\nlater: `webhook-signature`, checked with `webhook-id` and a\n`webhook-timestamp` at most 5 minutes off) or `HOD_GITLAB_WEBHOOK_SECRET`\nas its secret token (`X-Gitlab-Token`), or both. Answered at once; pushes\nand merge requests are processed in the background. GitLab's \"Resend\nRequest\" keeps the delivery's ID (`webhook-id`), so it starts nothing\nnew.",
         "operationId": "gitlab_webhook",
         "parameters": [
           {
@@ -5976,7 +5976,7 @@
         "tags": [
           "runners"
         ],
-        "summary": "The kiln-runner builds this server hands out: its version, and each\nbuild's target, SHA-256 and size. Needs no token.",
+        "summary": "The hod-runner builds this server hands out: its version, and each\nbuild's target, SHA-256 and size. Needs no token.",
         "operationId": "list_runner_downloads",
         "responses": {
           "200": {
@@ -5999,7 +5999,7 @@
         "tags": [
           "runners"
         ],
-        "summary": "One kiln-runner build, for a target from the list. Needs no token.",
+        "summary": "One hod-runner build, for a target from the list. Needs no token.",
         "operationId": "get_runner_download",
         "parameters": [
           {
@@ -6014,7 +6014,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The kiln-runner binary",
+            "description": "The hod-runner binary",
             "content": {
               "application/octet-stream": {}
             }
@@ -6074,7 +6074,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Sign a browser in with a login code or the admin token: sets the\nsession cookie. Needs no token, but must come from Kiln's own pages.\nExperimental.",
+        "summary": "Sign a browser in with a login code or the admin token: sets the\nsession cookie. Needs no token, but must come from Hod's own pages.\nExperimental.",
         "operationId": "sign_in",
         "requestBody": {
           "content": {
@@ -6114,7 +6114,7 @@
         "security": [
           {}
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/sessions/codes": {
@@ -6122,7 +6122,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "A one-time code that signs a browser in: `kiln ui` opens\n`/login?code=…` with it. It works once, for a minute. Experimental.",
+        "summary": "A one-time code that signs a browser in: `hod ui` opens\n`/login?code=…` with it. It works once, for a minute. Experimental.",
         "operationId": "create_login_code",
         "responses": {
           "201": {
@@ -6135,7 +6135,7 @@
             }
           }
         },
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/sessions/current": {
@@ -6166,13 +6166,13 @@
             }
           }
         },
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       },
       "delete": {
         "tags": [
           "sessions"
         ],
-        "summary": "Sign out: ends the session and clears its cookie. Must come from Kiln's\nown pages. Experimental.",
+        "summary": "Sign out: ends the session and clears its cookie. Must come from Hod's\nown pages. Experimental.",
         "operationId": "sign_out",
         "responses": {
           "204": {
@@ -6192,7 +6192,7 @@
         "security": [
           {}
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/sessions/providers": {
@@ -6216,7 +6216,7 @@
         "security": [
           {}
         ],
-        "x-kiln-stability": "experimental"
+        "x-hod-stability": "experimental"
       }
     },
     "/api/v1/tokens": {
@@ -6284,7 +6284,7 @@
         "tags": [
           "tokens"
         ],
-        "summary": "Trade a `kiln login` code and its PKCE verifier for the token.",
+        "summary": "Trade a `hod login` code and its PKCE verifier for the token.",
         "description": "Needs no credentials: the code works once, within a minute, and only\nwith the verifier whose SHA-256 the CLI sent when it asked.",
         "operationId": "exchange_cli_code",
         "requestBody": {
@@ -6487,7 +6487,7 @@
         "properties": {
           "token": {
             "type": "string",
-            "description": "The secret after `/invite#`, starting with `kiln_inv_`."
+            "description": "The secret after `/invite#`, starting with `hod_inv_`."
           }
         },
         "additionalProperties": false
@@ -6581,7 +6581,7 @@
       },
       "CliCodeRedirect": {
         "type": "object",
-        "description": "Where the browser goes next: `kiln login`'s loopback address, with a\none-time code.",
+        "description": "Where the browser goes next: `hod login`'s loopback address, with a\none-time code.",
         "required": [
           "redirect"
         ],
@@ -6594,7 +6594,7 @@
       },
       "CreateCliCode": {
         "type": "object",
-        "description": "`POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `kiln login`\nasked for. Needs a browser session signed in under 10 minutes ago.",
+        "description": "`POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `hod login`\nasked for. Needs a browser session signed in under 10 minutes ago.",
         "required": [
           "port",
           "state",
@@ -6617,12 +6617,12 @@
           },
           "name": {
             "type": "string",
-            "description": "What the token is for, such as `kiln on laptop`."
+            "description": "What the token is for, such as `hod on laptop`."
           },
           "port": {
             "type": "integer",
             "format": "int32",
-            "description": "The port `kiln login` listens on, on 127.0.0.1 (1024 to 65535).",
+            "description": "The port `hod login` listens on, on 127.0.0.1 (1024 to 65535).",
             "minimum": 0
           },
           "role": {
@@ -6831,7 +6831,7 @@
           },
           "token": {
             "type": "string",
-            "description": "The token, starting with `kiln_pat_`. Send it as `Authorization: Bearer`."
+            "description": "The token, starting with `hod_pat_`. Send it as `Authorization: Bearer`."
           }
         }
       },
@@ -6876,7 +6876,7 @@
       },
       "Delivery": {
         "type": "object",
-        "description": "A webhook delivery: what a forge sent, and what Kiln did with it.",
+        "description": "A webhook delivery: what a forge sent, and what Hod did with it.",
         "required": [
           "id",
           "forge",
@@ -6917,7 +6917,7 @@
           },
           "id": {
             "type": "string",
-            "description": "Kiln's ID for it (a UUID)."
+            "description": "Hod's ID for it (a UUID)."
           },
           "reason": {
             "type": "string",
@@ -6977,7 +6977,7 @@
       },
       "ExchangeCliCode": {
         "type": "object",
-        "description": "`POST /api/v1/tokens/exchange`: trade a `kiln login` code and its PKCE\nverifier for the token.",
+        "description": "`POST /api/v1/tokens/exchange`: trade a `hod login` code and its PKCE\nverifier for the token.",
         "required": [
           "code",
           "code_verifier"
@@ -7106,7 +7106,7 @@
           },
           "origin": {
             "type": "string",
-            "description": "The guard's component (`kiln/egress-guard@v1`)."
+            "description": "The guard's component (`hod/egress-guard@v1`)."
           }
         }
       },
@@ -7655,7 +7655,7 @@
       },
       "LockedComponent": {
         "type": "object",
-        "description": "A locked component, as `kiln.lock` holds it (design/components.md,\nsection 8).",
+        "description": "A locked component, as `hod.lock` holds it (design/components.md,\nsection 8).",
         "required": [
           "version",
           "repository",
@@ -8025,9 +8025,9 @@
             "description": "The innermost group it belongs to (`groups`), if any.",
             "minimum": 0
           },
-          "kiln": {
+          "hod": {
             "type": "boolean",
-            "description": "A message from Kiln itself, not from the job's programs."
+            "description": "A message from Hod itself, not from the job's programs."
           },
           "mark": {
             "oneOf": [
@@ -8258,7 +8258,7 @@
       },
       "LoginCode": {
         "type": "object",
-        "description": "`POST /api/v1/sessions/codes`: a one-time code that signs a browser in\n(`kiln ui`). Experimental.",
+        "description": "`POST /api/v1/sessions/codes`: a one-time code that signs a browser in\n(`hod ui`). Experimental.",
         "required": [
           "code",
           "expires_at"
@@ -8266,7 +8266,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "The code, starting with `kiln_login_`. Works once."
+            "description": "The code, starting with `hod_login_`. Works once."
           },
           "expires_at": {
             "type": "string",
@@ -8737,14 +8737,14 @@
       },
       "ResolveComponents": {
         "type": "object",
-        "description": "`POST /api/v1/orgs/{org}/components/resolve`: resolve published\ncomponents under the org's policy, for `kiln component update`.",
+        "description": "`POST /api/v1/orgs/{org}/components/resolve`: resolve published\ncomponents under the org's policy, for `hod component update`.",
         "required": [
           "refs"
         ],
         "properties": {
           "lock": {
             "type": "object",
-            "description": "What `kiln.lock` holds now, by reference: for the tag-move alarm and\nthe change report.",
+            "description": "What `hod.lock` holds now, by reference: for the tag-move alarm and\nthe change report.",
             "additionalProperties": {
               "$ref": "#/components/schemas/LockedComponent"
             },
@@ -8887,7 +8887,7 @@
         "properties": {
           "actor": {
             "type": "string",
-            "description": "Who started the run: the forge login for a webhook's run, the Kiln\nuser's name (or `admin`) for a manual one; empty if unknown."
+            "description": "Who started the run: the forge login for a webhook's run, the Hod\nuser's name (or `admin`) for a manual one; empty if unknown."
           },
           "attempt": {
             "type": "integer",
@@ -9105,7 +9105,7 @@
       },
       "RunnerDownload": {
         "type": "object",
-        "description": "One kiln-runner build: `GET /api/v1/runner-downloads/{target}`.",
+        "description": "One hod-runner build: `GET /api/v1/runner-downloads/{target}`.",
         "required": [
           "target",
           "sha256",
@@ -9130,7 +9130,7 @@
       },
       "RunnerDownloads": {
         "type": "object",
-        "description": "`GET /api/v1/runner-downloads`: the kiln-runner builds this server\nhands out, for `kiln runner start` to install the server's own version.\nNeeds no token.",
+        "description": "`GET /api/v1/runner-downloads`: the hod-runner builds this server\nhands out, for `hod runner start` to install the server's own version.\nNeeds no token.",
         "required": [
           "version",
           "downloads"
@@ -9145,7 +9145,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Kiln version of the server, and so of these builds."
+            "description": "Hod version of the server, and so of these builds."
           }
         }
       },
@@ -9238,7 +9238,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Kiln version."
+            "description": "Hod version."
           }
         }
       },
@@ -9255,7 +9255,7 @@
         "properties": {
           "configured": {
             "type": "boolean",
-            "description": "It is the server's configured token (`KILN_RUNNER_TOKEN`), which the\nAPI can't delete."
+            "description": "It is the server's configured token (`HOD_RUNNER_TOKEN`), which the\nAPI can't delete."
           },
           "created_at": {
             "type": "string",
@@ -9287,7 +9287,7 @@
               "string",
               "null"
             ],
-            "description": "The secret, starting with `kiln_reg_`. Only in the response that\ncreates the token."
+            "description": "The secret, starting with `hod_reg_`. Only in the response that\ncreates the token."
           },
           "used_at": {
             "type": [
@@ -9368,7 +9368,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Its name, unique in the project: `event.name` and `KILN_SCHEDULE` in\nits runs."
+            "description": "Its name, unique in the project: `event.name` and `HOD_SCHEDULE` in\nits runs."
           },
           "next": {
             "type": "array",
@@ -9610,7 +9610,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Kiln version of the server."
+            "description": "Hod version of the server."
           }
         }
       },
@@ -9713,7 +9713,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The published components whose steps alone get it, by name without\na version (`kiln/deploy`): the seal (design/components.md,\nsection 8). Empty for none. Absent: the current ones stay (none, for\na new secret)."
+            "description": "The published components whose steps alone get it, by name without\na version (`hod/deploy`): the seal (design/components.md,\nsection 8). Empty for none. Absent: the current ones stay (none, for\na new secret)."
           },
           "rule": {
             "type": [
@@ -9760,7 +9760,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`github` (Kiln's GitHub App) or `oidc`."
+            "description": "`github` (Hod's GitHub App) or `oidc`."
           },
           "name": {
             "type": "string",
@@ -10135,13 +10135,13 @@
       "bearer_token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kiln_pat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md)."
+        "description": "The admin token (`HOD_ADMIN_TOKEN`), or a personal token (`hod_pat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md)."
       },
       "session_cookie": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "__Host-kiln_session",
-        "description": "The web UI's session cookie: `__Host-kiln_session` over https, `kiln_session_<port>` over plain http. Changes must come from Kiln's own pages."
+        "name": "__Host-hod_session",
+        "description": "The web UI's session cookie: `__Host-hod_session` over https, `hod_session_<port>` over plain http. Changes must come from Hod's own pages."
       }
     }
   },

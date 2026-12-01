@@ -6,9 +6,9 @@ default_install_hook_types = ["pre-commit", "pre-push"]
 default_stages = ["pre-commit"]
 # Generated files must stay byte-for-byte what their generator writes
 # (just gen, just openapi, just cli-docs, just sqlx-prepare). Fuzz seeds and
-# kiln-log's corpus of terminal output are raw inputs, byte for byte; the
+# hod-log's corpus of terminal output are raw inputs, byte for byte; the
 # corpus snapshots are what insta writes.
-exclude = '^(crates/kiln-proto/src/(gen|connect)/|crates/kiln-proto/descriptors\.binpb|\.sqlx/|api/openapi\.json|docs/content/reference/(cli|runner)\.md|fuzz/seeds/|crates/kiln-log/tests/(corpus|it/snapshots)/)'
+exclude = '^(crates/hod-proto/src/(gen|connect)/|crates/hod-proto/descriptors\.binpb|\.sqlx/|api/openapi\.json|docs/content/reference/(cli|runner)\.md|fuzz/seeds/|crates/hod-log/tests/(corpus|it/snapshots)/)'
 
 [[repos]]
 repo = "builtin"
@@ -24,7 +24,7 @@ hooks = [
   { id = "check-json" },
   # The GitHub App test key is a throwaway made for the tests; the two test
   # files hold only PEM headers.
-  { id = "detect-private-key", exclude = '^(crates/kiln-forge/tests/fixtures/|crates/kiln-server/src/config/tests\.rs$|crates/kiln/src/github/tests\.rs$)' },
+  { id = "detect-private-key", exclude = '^(crates/hod-forge/tests/fixtures/|crates/hod-server/src/config/tests\.rs$|crates/hod/src/github/tests\.rs$)' },
   { id = "check-executables-have-shebangs" },
   { id = "check-shebang-scripts-are-executable" },
 ]

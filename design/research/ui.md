@@ -6,21 +6,21 @@ The aim was a UI that feels instant and low-friction, and that still works when 
 
 ## Prior art: Buildkite's stack
 
-Buildkite's UI is the closest to what Kiln wants (the step list beside the job, a dense log viewer). Its stack is ordinary:
+Buildkite's UI is the closest to what Hod wants (the step list beside the job, a dense log viewer). Its stack is ordinary:
 
 - A Ruby on Rails monolith on Postgres (Amazon RDS); a current job listing also names React, GraphQL, Redis, Go, Kafka, Terraform and ECS.
 - The frontend was React with Relay and GraphQL (`buildkite/frontend`, archived in 2019, so this is a snapshot). Nothing public confirms its current tooling.
 - Test Engine's UI lives in the Rails app, but almost all its analytics queries moved to ClickHouse, because Postgres couldn't keep up.
 - The agent is Go, and the public API has REST and GraphQL.
 
-What Kiln takes: Buildkite's UI feels fast because of product choices (density, links to log lines, the step list), not its stack. Analytics (test history, DORA metrics) will outgrow Postgres at agent volume too, so those queries should sit behind an interface that can move to another store later.
+What Hod takes: Buildkite's UI feels fast because of product choices (density, links to log lines, the step list), not its stack. Analytics (test history, DORA metrics) will outgrow Postgres at agent volume too, so those queries should sit behind an interface that can move to another store later.
 
 ## Rendering: in the browser, not on the server
 
 Three options were looked at:
 
-- **A JavaScript server rendering React** (Next.js, TanStack Start). It needs Node in production, which breaks the single Rust binary, and it fixes problems Kiln doesn't have: SEO (every page is behind a login) and first paint (only the first, cold visit; after that the app is cached). Linear and Figma render in the browser.
-- **Rust rendering HTML**, hypermedia style (Maud or Askama templates with htmx or Datastar, which sends DOM patches over SSE). A single binary and almost no JavaScript, but the screens Kiln wants (live lists, actions that show their result at once, ⌘K, keyboard navigation) are client-side by nature, and HTML is useless to the CLI and agents, so a JSON API would exist anyway: two surfaces instead of one.
+- **A JavaScript server rendering React** (Next.js, TanStack Start). It needs Node in production, which breaks the single Rust binary, and it fixes problems Hod doesn't have: SEO (every page is behind a login) and first paint (only the first, cold visit; after that the app is cached). Linear and Figma render in the browser.
+- **Rust rendering HTML**, hypermedia style (Maud or Askama templates with htmx or Datastar, which sends DOM patches over SSE). A single binary and almost no JavaScript, but the screens Hod wants (live lists, actions that show their result at once, ⌘K, keyboard navigation) are client-side by nature, and HTML is useless to the CLI and agents, so a JSON API would exist anyway: two surfaces instead of one.
 - **Rendering in the browser**, with two additions that cover what server rendering would have given: the server puts the first screen's data into `index.html`, so the first load needs no second request, and it adds Open Graph tags for link previews, because Slack's crawler doesn't run JavaScript.
 
 **TanStack Start 1.0** is stable, and was looked at separately. What it adds over TanStack Router is server rendering, server functions (RPC into a JavaScript server, which would be a private API) and a prerendered SPA shell. None of them fits an app embedded in a Rust binary behind a login. Start is built on Router, so moving later is cheap. It may suit a public docs or marketing site.
@@ -31,11 +31,11 @@ Kept, with one refinement. GitHub is the warning: its UI used private endpoints,
 
 ## Framework
 
-| Framework | For Kiln |
+| Framework | For Hod |
 |---|---|
-| **React 19** with the React Compiler | Every library Kiln wants exists for it, and coding agents write it best. The Compiler removes most hand-written memoisation. **Chosen.** |
+| **React 19** with the React Compiler | Every library Hod wants exists for it, and coding agents write it best. The Compiler removes most hand-written memoisation. **Chosen.** |
 | Solid 2.0 (stable 2026-11-16) | Faster in principle: it updates only what changed instead of re-rendering components, and async is now part of its reactive core. But it was weeks old, TanStack's Solid adapters were catching up to 2.0, React Flow and Base UI don't exist for it, agents know Solid 1 better than 2, and SolidStart entered maintenance mode days after its 2.0 |
-| Svelte 5, Vue 3 (Vapor mode) | Fine, with nothing that suits Kiln better than React |
+| Svelte 5, Vue 3 (Vapor mode) | Fine, with nothing that suits Hod better than React |
 
 The framework matters less than it seems here: the heavy parts (the log body, long lists) are virtualised, and the data lives in TanStack Query and DB.
 
@@ -45,7 +45,7 @@ The framework matters less than it seems here: the heavy parts (the log body, lo
 
 - **Zero 1.0** (Rocicorp, June 2026) replicates Postgres into SQLite in its own `zero-cache` service and syncs query results to clients. That's an extra service, a second permissions model and a private data path: against "no extra infrastructure" and "the public API only".
 - **ElectricSQL** streams Postgres "shapes" over HTTP. One unconfirmed report says its team joined Databricks and its cloud is winding down.
-- **TanStack DB** (1.0 RC1, 2026-10-29) sits on top of TanStack Query: data kept in the browser as collections, live queries (filters, joins, sorting) that update incrementally as events arrive, and optimistic changes as transactions that roll back. That gives the feel of a sync engine with Kiln's existing design underneath, and it's what makes "all agent runs in project X failing with this fingerprint" a live query instead of a request per filter. It's a release candidate; it can be dropped back to Query alone if needed.
+- **TanStack DB** (1.0 RC1, 2026-10-29) sits on top of TanStack Query: data kept in the browser as collections, live queries (filters, joins, sorting) that update incrementally as events arrive, and optimistic changes as transactions that roll back. That gives the feel of a sync engine with Hod's existing design underneath, and it's what makes "all agent runs in project X failing with this fingerprint" a live query instead of a request per filter. It's a release candidate; it can be dropped back to Query alone if needed.
 
 ## Styling: Tailwind v4
 
@@ -58,11 +58,11 @@ The generic "AI-made" look comes from the defaults people stack on Tailwind (sha
 | StyleX (Meta) | Typed tokens and themes, atomic CSS; Vite through `@stylexjs/unplugin`, which changed recently |
 | Panda CSS | Typed tokens and recipes, with a code-generation step |
 
-What keeps Kiln from looking generic: tokens from the FigCraft file, no shadcn styles, no Inter, a distinctive monospace for logs, Buildkite-level density, colour only for state, and motion only for state changes.
+What keeps Hod from looking generic: tokens from the FigCraft file, no shadcn styles, no Inter, a distinctive monospace for logs, Buildkite-level density, colour only for state, and motion only for state changes.
 
 ## Components: Base UI and TanStack Table
 
-Kiln needs behaviour, not looks: menus, dialogs, popovers, tooltips, tabs, selects, a combobox for ⌘K, and, hardest, keyboard-first tables and trees (runs, jobs, steps, log groups, agents).
+Hod needs behaviour, not looks: menus, dialogs, popovers, tooltips, tabs, selects, a combobox for ⌘K, and, hardest, keyboard-first tables and trees (runs, jobs, steps, log groups, agents).
 
 | Library | Notes |
 |---|---|
@@ -73,7 +73,7 @@ Kiln needs behaviour, not looks: menus, dialogs, popovers, tooltips, tabs, selec
 | Headless UI | Too few components |
 | shadcn/ui, MUI, Mantine, Chakra | Styled: the generic look |
 
-**TanStack Table v9** handles table logic (columns, sorting, filtering, selection state) and **TanStack Virtual** draws only the visible rows. Neither has keyboard behaviour, so arrow keys, range selection, Home/End and keeping the focused row mounted while virtualised are Kiln's own code, following the W3C grid and tree patterns. v9 is the first TanStack Table that works with the React Compiler; the Compiler's `incompatible-library` lint still flags TanStack Virtual's `useVirtualizer`, so components using it aren't compiled, which is harmless.
+**TanStack Table v9** handles table logic (columns, sorting, filtering, selection state) and **TanStack Virtual** draws only the visible rows. Neither has keyboard behaviour, so arrow keys, range selection, Home/End and keeping the focused row mounted while virtualised are Hod's own code, following the W3C grid and tree patterns. v9 is the first TanStack Table that works with the React Compiler; the Compiler's `incompatible-library` lint still flags TanStack Virtual's `useVirtualizer`, so components using it aren't compiled, which is harmless.
 
 What goes wrong in hand-built tables and trees, and has to be tested: arrow keys that don't work (Tab through every row instead), focus jumping to the top after a refresh, focus lost when virtualisation removes the focused row, menus that trap focus, range selection picking the wrong rows, trees missing → / ← / Home / End / type-ahead, rows a screen reader reads as a pile of text, and status changes nobody announces.
 
@@ -81,16 +81,16 @@ What goes wrong in hand-built tables and trees, and has to be tested: arrow keys
 
 GPU rendering was looked at in depth for the dense views (a fleet view of thousands of agent runs, a run timeline, very large job graphs, the log minimap) and then dropped as more complexity than it's worth. What was found, in case it comes back:
 
-- WebGL2 reaches about 98% of browsers but only about 84% on Linux (web3dsurvey), which is where Kiln's users are, and about 8% of reports run WebGL in software. Chrome is removing its automatic software fallback (SwiftShader) for WebGL, so GPU-less VMs and remote desktops get no WebGL at all.
+- WebGL2 reaches about 98% of browsers but only about 84% on Linux (web3dsurvey), which is where Hod's users are, and about 8% of reports run WebGL in software. Chrome is removing its automatic software fallback (SwiftShader) for WebGL, so GPU-less VMs and remote desktops get no WebGL at all.
 - WebGPU: Chrome on Linux rolls out per GPU (Intel Gen12+ from Chrome 144, NVIDIA on Wayland from 147–148), and Firefox on Linux is still behind a flag. A WebGL2 path would have been mandatory.
 - Patterns: Figma redesigned its renderer around WebGPU's explicit model with WebGL kept underneath; work moves to compute shaders; drawing happens in a worker on an OffscreenCanvas; instancing matters more than the API (three.js's WebGPU renderer is often slower than its WebGL one). Libraries: PixiJS v8 (WebGPU renderer experimental), TypeGPU (typed shaders in TypeScript, 0.x), ChartGPU (new in 2026).
 - Why dropped: every GPU view needed a plain fallback anyway, the counts involved (thousands of items) are easy for the DOM with virtualisation, and the log text, where most of the reading happens, has to stay HTML for selection, find and screen readers.
 
-Without the GPU: the job graph is React Flow at every size (big matrices collapse; laid out by Kiln's own code since 2026-11-30, as elkjs's EPL-2.0 doesn't mix with the AGPL server), the timeline is HTML bars in a virtual list, the fleet view is a virtual grid, and the log minimap is a Canvas2D strip.
+Without the GPU: the job graph is React Flow at every size (big matrices collapse; laid out by Hod's own code since 2026-11-30, as elkjs's EPL-2.0 doesn't mix with the AGPL server), the timeline is HTML bars in a virtual list, the fleet view is a virtual grid, and the log minimap is a Canvas2D strip.
 
-## Kiln's own code in the browser
+## Hod's own code in the browser
 
-`kiln-pipeline` and `kiln-cel` compiled to WebAssembly would let the UI draw the job graph with the real compiler, explain "why was this job skipped?" by evaluating its `if:` with the run's values, and show "what would run for this diff?" before a push. Nobody else can do this, because nobody else's pipeline compiler is a library.
+`hod-pipeline` and `hod-cel` compiled to WebAssembly would let the UI draw the job graph with the real compiler, explain "why was this job skipped?" by evaluating its `if:` with the run's values, and show "what would run for this diff?" before a push. Nobody else can do this, because nobody else's pipeline compiler is a library.
 
 ## Product ideas
 
@@ -103,9 +103,9 @@ Not decided; ideas to pick from when planning phases. ★ marks the ones that ca
 **Low friction**
 - ★ A failed run opens on its cause: the failure summary on top, the log at the first error, and "what changed since the last green run" (the diff, dependency changes, image digest, runner, cache hits that became misses).
 - ★ ⌘K for navigation and actions; pasting a forge URL jumps to its run.
-- ★ `kiln run --share`: a laptop run streamed to the server, with a link.
-- `kiln debug` in the browser: a terminal in the failed step's image and workspace.
-- `kiln ui` opens the browser already signed in.
+- ★ `hod run --share`: a laptop run streamed to the server, with a link.
+- `hod debug` in the browser: a terminal in the failed step's image and workspace.
+- `hod ui` opens the browser already signed in.
 - Two runs side by side; a timeline of each run (queue, cache, steps, services).
 
 **For agents at scale**

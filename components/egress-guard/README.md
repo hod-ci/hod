@@ -1,4 +1,4 @@
-# kiln/egress-guard
+# hod/egress-guard
 
 A job's gateway guard (design/components.md, section 10). The job sits
 on a network of its own, and this guard is its only route out and its DNS:
@@ -7,14 +7,14 @@ on a network of its own, and this guard is its only route out and its DNS:
 jobs:
   build:
     guards:
-      - uses: kiln/egress-guard@v1
+      - uses: hod/egress-guard@v1
         with: { mode: block, allow: [preset:npm, api.example.com] }
     steps:
       - run: npm ci && npm test
 ```
 
-- **audit** (the default) allows everything and records it: `kiln local run` and
-  `kiln view` show the hosts each step reached, and an `allow:` list to
+- **audit** (the default) allows everything and records it: `hod local run` and
+  `hod view` show the hosts each step reached, and an `allow:` list to
   paste.
 - **block** allows the job's `allow:` and the `network:` its components
   declare:
@@ -42,4 +42,4 @@ Limits:
 - A DNS-over-HTTPS resolver in `allow:` (dns.google, cloudflare-dns.com)
   resolves names the guard never sees; the guard warns about it.
 
-The image is built from `crates/kiln-egress-guard`: `just egress-guard-image`.
+The image is built from `crates/hod-egress-guard`: `just egress-guard-image`.

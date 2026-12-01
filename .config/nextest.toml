@@ -8,25 +8,25 @@
 # Setup scripts (below) are experimental in nextest; the version is pinned.
 experimental = ["setup-scripts"]
 
-# The kiln crate's end-to-end tests start runners through `kiln runner
-# start`, which runs the kiln-runner next to the kiln binary (KILN_RUNNER_BIN,
-# crates/kiln/tests/it/main.rs). A test binary can only name its own crate's
-# binaries, so `nextest run -p kiln` alone would leave an old kiln-runner
-# there: build it first. On its own (-p kiln-runner) it is built as it
+# The hod crate's end-to-end tests start runners through `hod runner
+# start`, which runs the hod-runner next to the hod binary (HOD_RUNNER_BIN,
+# crates/hod/tests/it/main.rs). A test binary can only name its own crate's
+# binaries, so `nextest run -p hod` alone would leave an old hod-runner
+# there: build it first. On its own (-p hod-runner) it is built as it
 # ships, without the CEL checker.
-[scripts.setup.kiln-runner]
-command = 'cargo build --quiet -p kiln-runner'
+[scripts.setup.hod-runner]
+command = 'cargo build --quiet -p hod-runner'
 # A cold build takes minutes.
 slow-timeout = { period = "120s", terminate-after = 10 }
 capture-stdout = true
 capture-stderr = true
 
 [[profile.default.scripts]]
-filter = 'package(kiln)'
-setup = 'kiln-runner'
+filter = 'package(hod)'
+setup = 'hod-runner'
 
 [profile.default]
-# Docker tests (kiln local run, kiln runner) take minutes; anything past 60 s is
+# Docker tests (hod local run, hod runner) take minutes; anything past 60 s is
 # reported as slow, and a test still running after 10 minutes is killed, so
 # a deadlock in a long poll or a lease can't hang the suite.
 slow-timeout = { period = "60s", terminate-after = 10 }
@@ -43,7 +43,7 @@ path = "junit.xml"
 # A GitLab that has just started takes minutes to get ready: up to 20
 # minutes before the GitLab tests are killed.
 [[profile.default.overrides]]
-filter = 'package(kiln) & binary(it) & test(/^gitlab::/)'
+filter = 'package(hod) & binary(it) & test(/^gitlab::/)'
 slow-timeout = { period = "60s", terminate-after = 20 }
 
 [test-groups]
@@ -57,27 +57,27 @@ e2e = { max-threads = "num-cpus" }
 
 # The longest of them (from the JUnit times of --profile ci), first of all:
 # started late, one of them is the run's tail. Scoped to their packages:
-# kiln-forge's own `gitlab::tests` are unit tests, not e2e.
+# hod-forge's own `gitlab::tests` are unit tests, not e2e.
 [[profile.default.overrides]]
 filter = '''
-(package(kiln-engine) & test(=docker::docker_jobs_get_their_own_daemon))
-| (package(kiln) & binary(it) & (
+(package(hod-engine) & test(=docker::docker_jobs_get_their_own_daemon))
+| (package(hod) & binary(it) & (
     test(=runner::a_runner_cut_off_stops_its_job_before_it_runs_elsewhere)
     | test(/^forgejo::/)
     | test(/^gitlab::/)
     | test(=runner::a_docker_job_runs_on_a_runner_that_allows_docker)))
-| (package(kiln-runner) & binary(it) & test(=job::sigterm_cancels_a_docker_job_and_removes_its_daemon))
-| (package(kiln-executor) & test(=services_share_the_namespace_of_a_jobs_docker_daemon))
+| (package(hod-runner) & binary(it) & test(=job::sigterm_cancels_a_docker_job_and_removes_its_daemon))
+| (package(hod-executor) & test(=services_share_the_namespace_of_a_jobs_docker_daemon))
 '''
 test-group = "e2e"
 priority = 20
 
 [[profile.default.overrides]]
 filter = '''
-(package(kiln) & binary(it) & test(/^(runner|forgejo|gitlab|cli)::/))
-| (package(kiln-runner) & binary(it) & test(/^job::/))
-| (package(kiln-engine) & test(/^docker::/))
-| (package(kiln-executor) & binary(services))
+(package(hod) & binary(it) & test(/^(runner|forgejo|gitlab|cli)::/))
+| (package(hod-runner) & binary(it) & test(/^job::/))
+| (package(hod-engine) & test(/^docker::/))
+| (package(hod-executor) & binary(services))
 '''
 test-group = "e2e"
 priority = 10

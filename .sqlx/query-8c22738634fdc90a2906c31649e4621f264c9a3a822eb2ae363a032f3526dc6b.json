@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM hod_pushes WHERE created_at < hod_now() - interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "8c22738634fdc90a2906c31649e4621f264c9a3a822eb2ae363a032f3526dc6b"
+}

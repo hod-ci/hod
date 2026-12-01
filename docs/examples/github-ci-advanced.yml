@@ -1,4 +1,4 @@
-# GitHub Actions equivalent of kiln-pipeline-advanced.yaml.
+# GitHub Actions equivalent of hod-pipeline-advanced.yaml.
 # Same project: Go CLI (cross-platform) + TypeScript web UI (npm) + Java SDK (Maven Central)
 # + a multi-arch container image.
 name: ci

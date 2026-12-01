@@ -1,0 +1,37 @@
+# Typed outputs (pipeline-format.md, section 15): `plan` works out what this
+# run should do, once, and the jobs after it read the answer with types that
+# are checked when the pipeline compiles.
+version: 0
+on: [push, pull_request]
+jobs:
+  plan:
+    image: alpine:3.22
+    steps:
+      - name: plan the release
+        run: |
+          echo 1.2.0 > "$HOD_OUTPUTS/version"
+          # A real pipeline would compare with the last tag.
+          echo true > "$HOD_OUTPUTS/publish"
+          echo '["linux-amd64", "linux-arm64"]' > "$HOD_OUTPUTS/targets"
+        outputs: {version: string, publish: bool, targets: list(string)}
+        cache:
+          inputs: [docs/examples/hod-pipeline-outputs.yaml]
+
+  release:
+    needs: [plan]
+    # A bool, not the string "true": `if: jobs.plan.outputs.version` would
+    # not compile.
+    if: jobs.plan.outputs.publish && event.type == "push"
+    image: alpine:3.22
+    env:
+      VERSION: '${{ jobs.plan.outputs.version }}'
+      TARGETS: '${{ jobs.plan.outputs.targets.join(" ") }}'
+    steps:
+      - run: echo "releasing $VERSION for $TARGETS"
+
+  check:
+    needs: [plan]
+    if: '!jobs.plan.outputs.publish'
+    image: alpine:3.22
+    steps:
+      - run: echo "nothing to release"

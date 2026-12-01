@@ -4,7 +4,7 @@
 //! output masks exactly as it does whole.
 #![no_main]
 
-use kiln_engine::Masker;
+use hod_engine::Masker;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

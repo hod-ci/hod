@@ -1,12 +1,12 @@
 ---
-title: kiln.lock
+title: hod.lock
 description: "The lock file that pins the published components and templates a pipeline uses."
 ---
 
-# kiln.lock
+# hod.lock
 
-`kiln.lock`, at the repository root, pins the published components a
-pipeline uses. `kiln component
+`hod.lock`, at the repository root, pins the published components a
+pipeline uses. `hod component
 update` writes it; the compiler refuses a published `uses:` that isn't in
 it. Local components (`uses: ./…`) need no entry: the commit pins them.
 Templates (a job's `uses:`) are locked the same way, and so are the
@@ -14,14 +14,14 @@ published components a template's steps use: one flat list for the whole
 pipeline, found by reading each template's `component.yaml`.
 
 ```yaml
-# kiln.lock: written by `kiln component update`; don't edit by hand
+# hod.lock: written by `hod component update`; don't edit by hand
 version: 1
 components:
-  "kiln/setup-go@v1":
+  "hod/setup-go@v1":
     version: "1.4.2"
-    repository: "ghcr.io/itayporezky/kiln/components/setup-go"
+    repository: "cr.hod.sh/c/setup-go"
     digest: "sha256:3f29…"
-    signer: "key:kiln"
+    signer: "key:hod"
     signed_at: "2026-11-28T10:00:00Z"
   "ghcr.io/acme/deploy@v3":
     version: "3.1.0"
@@ -31,11 +31,11 @@ components:
     reason: "CVE-2026-1234 fix"
 ```
 
-- **`version: 1`**: the format. Kiln refuses versions it doesn't know.
+- **`version: 1`**: the format. Hod refuses versions it doesn't know.
 - **`components`**: one entry per reference, keyed exactly as `uses:`
   writes it, sorted. Every value is a double-quoted string.
   - `version`: the exact semver version the range resolved to.
-  - `repository`: registry host and path, after the `kiln/` prefix or the
+  - `repository`: registry host and path, after the `hod/` prefix or the
     org's prefixes were applied.
   - `digest`: the component's OCI manifest digest. Runs fetch this digest,
     never a tag.
@@ -48,6 +48,6 @@ components:
 For a dependency bot (a Renovate manager): the reference's `@v1` is the
 range; a new version is the highest exact semver tag in that range in the
 repository, and updating an entry means a new `version` and `digest` (and
-the signer and time, which only `kiln component update` can verify).
-A locked version whose tag points at another digest is a moved tag: `kiln
+the signer and time, which only `hod component update` can verify).
+A locked version whose tag points at another digest is a moved tag: `hod
 component update` refuses it as a probable compromise.

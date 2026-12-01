@@ -1,0 +1,39 @@
+[package]
+name = "hod-engine"
+description = "Runs pipelines: the job DAG, workspaces, outputs, the step cache and run events"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[dependencies]
+buffa.workspace = true
+cap-fs-ext.workspace = true
+cap-std.workspace = true
+hod-api.workspace = true
+# Evaluation only: the engine runs compiled pipelines (no CEL checker).
+hod-cel = { workspace = true, default-features = false }
+hod-executor.workspace = true
+hod-git.workspace = true
+hod-pipeline = { workspace = true, default-features = false }
+secrecy.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# O_NONBLOCK, to open files a step made without hanging on a FIFO.
+libc.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+# Tests compile their pipelines.
+hod-cel.workspace = true
+hod-pipeline.workspace = true
+proptest.workspace = true
+hod-proto.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

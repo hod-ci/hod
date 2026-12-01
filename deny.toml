@@ -12,7 +12,7 @@ exclude-dev = true
 # Permissive licences only, for the CLI (Apache-2.0) and the server
 # (AGPL-3.0-only) alike. A copyleft dependency of the server alone (MPL-2.0,
 # say) gets an entry in `exceptions` for that crate, never a place in
-# `allow`: the CLI and kiln-runner must stay free of copyleft code. GPL-2.0-only can't be
+# `allow`: the CLI and hod-runner must stay free of copyleft code. GPL-2.0-only can't be
 # combined with Apache-2.0 code at all. about.toml accepts the same list.
 allow = [
     "0BSD",
@@ -33,7 +33,7 @@ allow = [
 confidence-threshold = 0.93
 exceptions = []
 
-# Kiln's own crates are checked by the bans below and state their licence
+# Hod's own crates are checked by the bans below and state their licence
 # in Cargo.toml (LICENSE).
 [licenses.private]
 ignore = true
@@ -41,17 +41,17 @@ ignore = true
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
-# The CLI and kiln-runner are Apache-2.0 and must never link the AGPL server
-# crates (LICENSE): only kiln-server may depend on kiln-store and kiln-forge
-# (and kiln-store on kiln-auth),
-# and nothing depends on kiln-server. Its own name as its only wrapper means no
+# The CLI and hod-runner are Apache-2.0 and must never link the AGPL server
+# crates (LICENSE): only hod-server may depend on hod-store and hod-forge
+# (and hod-store on hod-auth),
+# and nothing depends on hod-server. Its own name as its only wrapper means no
 # crate may depend on it, while the workspace root itself passes; cargo-deny
 # warns that the wrapper never matches, which is the point.
 deny = [
-    { crate = "kiln-server", wrappers = ["kiln-server"] },
-    { crate = "kiln-store", wrappers = ["kiln-server"] },
-    { crate = "kiln-forge", wrappers = ["kiln-server"] },
-    { crate = "kiln-auth", wrappers = ["kiln-server", "kiln-store"] },
+    { crate = "hod-server", wrappers = ["hod-server"] },
+    { crate = "hod-store", wrappers = ["hod-server"] },
+    { crate = "hod-forge", wrappers = ["hod-server"] },
+    { crate = "hod-auth", wrappers = ["hod-server", "hod-store"] },
     # One crypto library, aws-lc-rs (KIL-140): object_store, sigstore and
     # OIDC key generation need it, so ring would only be a second one.
     { crate = "ring" },

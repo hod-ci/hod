@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'waiting', queued_at = NULL,\n                   group_joined_at = CASE WHEN $3 THEN coalesce(group_joined_at, hod_now())\n                                          ELSE group_joined_at END,\n                   version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'queued', 'waiting')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b4d928285a9514f7e66ab86c1869782bf558ec53a2bbdf66f3226ade2fd66769"
+}

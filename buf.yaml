@@ -1,21 +1,21 @@
 version: v2
-# Two modules on one root, so imports stay `kiln/v1/...` (ADR-0001):
+# Two modules on one root, so imports stay `hod/v1/...` (ADR-0001):
 # - the IR (pipeline, event, step events): stored with every run, so its
 #   files never break;
-# - the runner protocol and the runner's job pipe (kiln.runner.*): only
+# - the runner protocol and the runner's job pipe (hod.runner.*): only
 #   added to once released. Until the first release it changes in place
 #   (design/runner-protocol.md, section 2), so `buf breaking` failing
 #   on it is expected until then.
 modules:
   - path: proto
     excludes:
-      - proto/kiln/runner
+      - proto/hod/runner
     breaking:
       use:
         - FILE
   - path: proto
     includes:
-      - proto/kiln/runner
+      - proto/hod/runner
     breaking:
       use:
         - WIRE_JSON

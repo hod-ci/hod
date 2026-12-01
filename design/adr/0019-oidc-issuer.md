@@ -1,4 +1,4 @@
-# 0019. Kiln is an OIDC issuer, one per org, and steps get refreshed token files
+# 0019. Hod is an OIDC issuer, one per org, and steps get refreshed token files
 
 **Status:** Accepted · **Date:** 2026-11-27
 
@@ -24,10 +24,10 @@ Phase S6 of [design/secrets.md](../secrets.md) gives steps short-lived identity 
 - **One issuer per org:** `<oidc.issuer_url>/oidc/<org ID>`, with `oidc.issuer_url` defaulting to the public URL.
   - A policy that forgets `sub` then trusts one org, not every org on the server (CircleCI's design).
   - The discovery document and JWKS are served without authentication, cached for 15 minutes, and built from configuration, never from the `Host` header.
-  - `kiln-server oidc export` writes both files for hosting where clouds can reach them (Jenkins's "alternate issuer").
+  - `hod-server oidc export` writes both files for hosting where clouds can reach them (Jenkins's "alternate issuer").
 - **RS256 keys, server-wide, in Postgres.** The private half is sealed by the secrets keyring under its own label (ADR-0018), so no secrets key means no issuer.
   - `kid` is the RFC 7638 thumbprint.
-  - `kiln-server oidc rotate-key` publishes the next key at once and signs with it 24 hours later; the old key retires an hour after that.
+  - `hod-server oidc rotate-key` publishes the next key at once and signs with it 24 hours later; the old key retires an hour after that.
   - `--now` is for a leaked key.
 - **`sub` is `org:NAME@ID:project:NAME@ID:ref:REF`,** like GitHub's immutable subjects.
   - IDs keep a renamed or recreated project from matching an old policy; names keep policies readable.
@@ -35,15 +35,15 @@ Phase S6 of [design/secrets.md](../secrets.md) gives steps short-lived identity 
   - There are no subject templates.
   - The other claims are separate: `org`, `org_id`, `project`, `project_id`, `ref`, `ref_type`, `sha`, `event`, `is_default_branch`, `run_id`, `run_number`, `run_attempt`, `job`, `job_attempt`, `step`.
   - `aud` is always set; there is no `azp`.
-- **Tokens live 5 minutes and arrive as files.** `/run/kiln/identity/<name>` is a tmpfs in containers; `$KILN_IDENTITY_TOKEN_FILE` names the first token.
+- **Tokens live 5 minutes and arrive as files.** `/run/hod/identity/<name>` is a tmpfs in containers; `$HOD_IDENTITY_TOKEN_FILE` names the first token.
   - The job process fetches each token before its step starts and again at 80% of its lifetime, from the supervisor over the job pipe. The supervisor calls `MintIdentity` with the job token.
   - Nothing in the job holds a credential that can mint, and a stolen file is one audience's token for minutes.
   - The AWS, GCP and Vault tools read a token file natively and re-read it when it changes.
   - Each token is masked before it is written, and recorded in `identity_releases`.
 - **`identity:` takes `{ audience }` or a list of `{ name, audience }`,** on a step or a job, like `secrets:`.
 - **Forks get no identity.** The server checks this at assignment and again at every mint.
-- **Kiln adds no release rule of its own:** the trust policy is the rule.
-- **`kiln local run` signs nothing.** Each grant needs `--identity NAME=cmd:…` or `file:…`.
+- **Hod adds no release rule of its own:** the trust policy is the rule.
+- **`hod local run` signs nothing.** Each grant needs `--identity NAME=cmd:…` or `file:…`.
 
 ## Consequences
 - Deploys to AWS, GCP, Azure and Vault need no stored cloud keys, and docs show a trust policy for each that checks `sub` and `aud`.

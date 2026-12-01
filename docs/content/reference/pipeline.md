@@ -1,17 +1,17 @@
 ---
 title: Pipeline reference
-description: "Every key of .kiln/pipeline.yaml: its type, its default and an example."
+description: "Every key of .hod/pipeline.yaml: its type, its default and an example."
 ---
 
 # Pipeline reference
 
-A pipeline is the YAML file `.kiln/pipeline.yaml` at the root of a repository. This page lists every key the format has. [A first pipeline](../start/first-pipeline.md) introduces them in order, with the event fields and variables Kiln gives you.
+A pipeline is the YAML file `.hod/pipeline.yaml` at the root of a repository. This page lists every key the format has. [A first pipeline](../start/first-pipeline.md) introduces them in order, with the event fields and variables Hod gives you.
 
-The format is version 0. Every example on this page is a complete pipeline, compiled by Kiln's tests. Editors can complete and check pipelines with the format's JSON Schema: see [Editor support](../start/editor.md).
+The format is version 0. Every example on this page is a complete pipeline, compiled by Hod's tests. Editors can complete and check pipelines with the format's JSON Schema: see [Editor support](../start/editor.md).
 
 ## Rules for every key
 
-- **Unknown keys are errors.** `kiln validate` reports each with its `file:line:col`, and suggests the key you probably meant.
+- **Unknown keys are errors.** `hod validate` reports each with its `file:line:col`, and suggests the key you probably meant.
 - **Keys planned but not built yet** (`environment`, `checkout`, `reports` and the others listed in [Not in v0 yet](#not-in-v0-yet)) fail with `not supported in v0 yet`.
 - **Expressions are [CEL](https://cel.dev).** `if:` and `vars:` are expressions as written; every other string field takes a template, `${{ … }}`, whose value is put into the string. Expressions are type-checked when the pipeline compiles.
 - **No `${{ }}` in `run:`.** Values reach scripts only through `env:`, as variables, so an event field such as a branch name can't inject shell code.
@@ -37,7 +37,7 @@ Which events a forge starts runs for: a list of event names, or a map from names
 | `push` | `branches`, `tags` | Pushes of branches and tags. Without filters, every push. With filters, a branch push needs `branches` to match and a tag needs `tags` to |
 | `pull_request` | `branches` | Pull requests, filtered by their base branch. Without filters, every pull request. Pull requests from forks don't run yet |
 
-Filters are globs on the name, where `*` doesn't cross `/`. Manual runs (`kiln run trigger`) and runs of the project's schedules start whatever `on:` says. `kiln local run` runs any event you give it, and `kiln plan` says whether the forge would have started it.
+Filters are globs on the name, where `*` doesn't cross `/`. Manual runs (`hod run trigger`) and runs of the project's schedules start whatever `on:` says. `hod local run` runs any event you give it, and `hod plan` says whether the forge would have started it.
 
 ```yaml
 version: 0
@@ -51,7 +51,7 @@ jobs:
   test:
     image: alpine:3.22
     steps:
-      - run: echo "$KILN_EVENT on $KILN_REF"
+      - run: echo "$HOD_EVENT on $HOD_REF"
 ```
 
 ## vars
@@ -76,9 +76,9 @@ jobs:
 
 ### Expressions
 
-- **`event`** is the event that started the run. Its fields, and which variable each one is also in, are listed in [Values Kiln gives you](../start/first-pipeline.md#values-kiln-gives-you).
+- **`event`** is the event that started the run. Its fields, and which variable each one is also in, are listed in [Values Hod gives you](../start/first-pipeline.md#values-hod-gives-you).
 - **`has(event.pull_request)`** tests whether a field is set. Reading a field that isn't set is an error when the expression runs.
-- **`changed("src/**", "go.mod")`** is true when a changed file matches one of up to ten patterns (the rules of [`cache.inputs`](#steps)), and when Kiln doesn't know what changed: tags, manual and scheduled runs, and `kiln local run` without `--changed`. Its arguments must be string literals.
+- **`changed("src/**", "go.mod")`** is true when a changed file matches one of up to ten patterns (the rules of [`cache.inputs`](#steps)), and when Hod doesn't know what changed: tags, manual and scheduled runs, and `hod local run` without `--changed`. Its arguments must be string literals.
 - **`event.semver`** is set for tags that are versions: an optional prefix ending in `/` or `@`, an optional `v`, then a semantic version. It has `prefix`, `major`, `minor`, `patch`, `prerelease`, `build` and `version`.
 - The CEL `strings` and `bindings` extensions are on: `s.startsWith("x")`, `s.split("/")`, `list.join(",")`, `cel.bind(…)`.
 - An expression too costly to run (over 1,000,000 cost units, by its estimate) is rejected when the pipeline compiles, and evaluation is bounded at run time.
@@ -102,7 +102,7 @@ jobs:
 | `fail_fast` | bool | `false` | With `matrix`: a failed instance cancels the others |
 | `max_parallel` | int | | With `matrix`: at most this many instances at once |
 | `concurrency` | map | | One member of the group at a time ([Concurrency](#concurrency)) |
-| `timeout` | duration | `6h` (the server's `KILN_JOB_TIMEOUT`) | How long the job may run |
+| `timeout` | duration | `6h` (the server's `HOD_JOB_TIMEOUT`) | How long the job may run |
 | `retry` | int or list of rules | | Run a failed job again ([`retry`](#retry)) |
 | `allow_failure` | `true` or `{exit_codes}` | `false` | A failure doesn't fail the run ([`allow_failure`](#allow_failure)) |
 | `secrets` | list of grants | | Secrets for every step ([`secrets`](#secrets)) |
@@ -149,7 +149,7 @@ Each entry is a preset name or a map:
 | `paths` | list | Directories to keep. Expanded in the job's environment, so `$HOME` and the image's variables work, and `~/` is `$HOME/`. A relative path is inside the workspace |
 | `key_files` | list of globs | Files whose contents make the key, such as lock files |
 
-The presets are `npm`, `pip`, `go` and `rust` (cargo's registry and git checkouts). `kiln plan --expand` shows what a preset becomes. Without an entry for the key, the newest entry of the same paths, job and image is restored, and a new one is saved when the job succeeds. Tag runs don't use the dependency cache.
+The presets are `npm`, `pip`, `go` and `rust` (cargo's registry and git checkouts). `hod plan --expand` shows what a preset becomes. Without an entry for the key, the newest entry of the same paths, job and image is restored, and a new one is saved when the job succeeds. Tag runs don't use the dependency cache.
 
 ```yaml
 version: 0
@@ -247,7 +247,7 @@ A concurrency group runs its members one at a time. `concurrency:` at the top ma
 | `cancel_other` | Supersede every other member, running or waiting, then run |
 | `allow` | No group: run in parallel. Top level only |
 
-Without a top-level `concurrency:`, a pull request's runs share a group with `cancel_other`, so a new push supersedes the older runs; `concurrency: {policy: allow}` turns that off. Superseded members end `cancelled`. `kiln local run` runs one run, so only jobs whose groups have the same name wait for each other.
+Without a top-level `concurrency:`, a pull request's runs share a group with `cancel_other`, so a new push supersedes the older runs; `concurrency: {policy: allow}` turns that off. Superseded members end `cancelled`. `hod local run` runs one run, so only jobs whose groups have the same name wait for each other.
 
 ```yaml
 version: 0
@@ -265,7 +265,7 @@ jobs:
 
 ### timeout
 
-How long a job (or a step) may run. When it runs out, the running step gets SIGTERM, then SIGKILL 10 seconds later, with every process it started. The step and its job end `timed_out`, which reads as `failure` in CEL. A job without `timeout:` gets 6 hours, or the server's `KILN_JOB_TIMEOUT`; `KILN_MAX_JOB_TIMEOUT` caps every job.
+How long a job (or a step) may run. When it runs out, the running step gets SIGTERM, then SIGKILL 10 seconds later, with every process it started. The step and its job end `timed_out`, which reads as `failure` in CEL. A job without `timeout:` gets 6 hours, or the server's `HOD_JOB_TIMEOUT`; `HOD_MAX_JOB_TIMEOUT` caps every job.
 
 ### retry
 
@@ -315,12 +315,12 @@ jobs:
 
 Grants secrets by name, on a job (for every step) or on a step. Each grant is a name, or `{name, env}` to also put the value in a variable.
 
-- Each granted secret is a file in `$KILN_SECRETS`, readable only during the step, and with `env` also a variable, for that step only.
+- Each granted secret is a file in `$HOD_SECRETS`, readable only during the step, and with `env` also a variable, for that step only.
 - Values are replaced by `***` in the logs, also when they are base64-, URL- or JSON-encoded. Values must be 8 bytes or more.
 - There is no `secrets` in CEL: a value can't reach `env:`, `if:` or outputs.
 - A step with secrets is never served from the step cache, and `cache:` on it is an error.
 - On a server, a granted secret that isn't set, whose rule doesn't allow the run, or any secret on a fork's run, fails the job with reason `secret` before it starts.
-- `kiln local run` asks where each comes from: `--secret NAME=env:VAR`, `=file:PATH` or `=cmd:COMMAND`, or a prompt on a terminal.
+- `hod local run` asks where each comes from: `--secret NAME=env:VAR`, `=file:PATH` or `=cmd:COMMAND`, or a prompt on a terminal.
 
 Steps of a job share a container, so the job, not the step, is the boundary: put a step that uses a valuable secret in a job of its own.
 
@@ -346,11 +346,11 @@ jobs:
 
 ### identity
 
-Gives a job's steps, or one step, short-lived OIDC tokens signed by the Kiln server, which AWS, GCP, Azure and Vault can trust instead of a stored key. `identity: {audience: sts.amazonaws.com}` makes one token, named `token`; a list of `{name, audience}` makes several.
+Gives a job's steps, or one step, short-lived OIDC tokens signed by the Hod server, which AWS, GCP, Azure and Vault can trust instead of a stored key. `identity: {audience: sts.amazonaws.com}` makes one token, named `token`; a list of `{name, audience}` makes several.
 
-- Each token is a file in `/run/kiln/identity/<name>`, refreshed while the step runs and masked in the logs. `$KILN_IDENTITY_TOKEN_FILE` is the first one's path.
+- Each token is a file in `/run/hod/identity/<name>`, refreshed while the step runs and masked in the logs. `$HOD_IDENTITY_TOKEN_FILE` is the first one's path.
 - A step with a token is never cached. Runs from forks get none.
-- `kiln local run` signs no tokens: say where each comes from with `--identity NAME=cmd:COMMAND` or `=file:PATH`.
+- `hod local run` signs no tokens: say where each comes from with `--identity NAME=cmd:COMMAND` or `=file:PATH`.
 - What the token's claims are, and how to trust them, is in [OIDC identity](../self-hosting/oidc.md).
 
 ```yaml
@@ -364,7 +364,7 @@ jobs:
       AWS_ROLE_ARN: arn:aws:iam::123456789012:role/deploy
     steps:
       - run: |
-          export AWS_WEB_IDENTITY_TOKEN_FILE="$KILN_IDENTITY_TOKEN_FILE"
+          export AWS_WEB_IDENTITY_TOKEN_FILE="$HOD_IDENTITY_TOKEN_FILE"
           aws s3 sync dist/ s3://example-site/
 ```
 
@@ -393,7 +393,7 @@ jobs:
 
 **`files`** are copied, when the job succeeds, into every job that directly `needs` it, at the same paths. A failed job keeps the ones that exist, to look at. Nothing else passes between jobs but `outputs`: each job starts from a fresh copy of the repository.
 
-**`outputs`** declares typed values the step writes, one file each, in `$KILN_OUTPUTS/<name>`:
+**`outputs`** declares typed values the step writes, one file each, in `$HOD_OUTPUTS/<name>`:
 
 | Type | The file holds |
 |---|---|
@@ -404,7 +404,7 @@ jobs:
 
 The jobs that directly need this one read them as `jobs.<job>.outputs.<name>`, type-checked, in `if:`, `image:`, `env:`, services and steps; later steps of the same job read `steps.<id>.outputs.<name>`. Each value is at most 16 KiB, and a job's outputs at most 64 KiB: anything bigger belongs in `files`. A declared output the step didn't write fails the job with `missing_output`, and a value that isn't of its type with `bad_output`. Only a job that succeeded has outputs.
 
-**`push`** lets the step push to refs that match its globs (full ref names, starting with `refs/`). Other steps can't push, pull request runs never can, and pushes made by Kiln don't start runs. `.git` is read-only, so push a commit to a new ref rather than making it locally: `git push origin "HEAD:refs/tags/v$VERSION"`.
+**`push`** lets the step push to refs that match its globs (full ref names, starting with `refs/`). Other steps can't push, pull request runs never can, and pushes made by Hod don't start runs. `.git` is read-only, so push a commit to a new ref rather than making it locally: `git push origin "HEAD:refs/tags/v$VERSION"`.
 
 ```yaml
 version: 0
@@ -417,8 +417,8 @@ jobs:
     steps:
       - id: version
         run: |
-          ./scripts/version.sh > "$KILN_OUTPUTS/version"
-          echo true > "$KILN_OUTPUTS/publish"
+          ./scripts/version.sh > "$HOD_OUTPUTS/version"
+          echo true > "$HOD_OUTPUTS/publish"
         outputs: {version: string, publish: bool}
       - run: echo "next version $VERSION"
         env:
@@ -442,11 +442,11 @@ jobs:
 
 ## Components
 
-`uses:` runs a component: on a step, a step component; on a job, a template that expands into jobs when the pipeline compiles. A reference is a path in the repository (`./.kiln/components/<name>`) or a published component (`kiln/setup-go@v1`, `registry.example.com/ci/tool@2`), pinned in [`kiln.lock`](./lock.md) by `kiln component update`.
+`uses:` runs a component: on a step, a step component; on a job, a template that expands into jobs when the pipeline compiles. A reference is a path in the repository (`./.hod/components/<name>`) or a published component (`hod/setup-go@v1`, `registry.example.com/ci/tool@2`), pinned in [`hod.lock`](./lock.md) by `hod component update`.
 
 - **Step components** take their inputs in `with:` and declare their outputs, which a step with an `id:` reads as `steps.<id>.outputs.<name>`. A component runs in a container of its own (`runs: container`, the default) or inside the job (`runs: job`), and declares the secrets and hosts it needs; the step must grant them.
-- **Templates** are a `component.yaml` with `jobs:` and typed inputs. The job that uses one takes `uses`, `with`, `needs`, `if`, `matrix` and `secrets` (mapping the template's secret names to yours), and becomes the template's jobs, named `<job>/<template job>`. `kiln plan --expand` shows every job they make.
-- `kiln component init <dir>` writes a skeleton, and `kiln component test <dir>` runs the examples in its `component.yaml`.
+- **Templates** are a `component.yaml` with `jobs:` and typed inputs. The job that uses one takes `uses`, `with`, `needs`, `if`, `matrix` and `secrets` (mapping the template's secret names to yours), and becomes the template's jobs, named `<job>/<template job>`. `hod plan --expand` shows every job they make.
+- `hod component init <dir>` writes a skeleton, and `hod component test <dir>` runs the examples in its `component.yaml`.
 
 A step component's `component.yaml`, which posts to a chat webhook:
 
@@ -471,7 +471,7 @@ Which published components a server allows, and how they are verified, is in [Co
 | One output's value | 16 KiB |
 | A job's outputs | 64 KiB |
 | A secret's value | at least 8 bytes |
-| A job's `timeout:` without one | 6 hours (the server's `KILN_JOB_TIMEOUT`) |
+| A job's `timeout:` without one | 6 hours (the server's `HOD_JOB_TIMEOUT`) |
 | A service's readiness | 60 seconds, unless `ready: {timeout}` |
 
 ## Not in v0 yet

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM runner_assertions WHERE expires_at < hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2981265ecf873799e8b41e1585a117a5f120323ce6698b3c8933e95087c0697d"
+}

@@ -1,12 +1,12 @@
 name: Pipeline format
-description: Something you tried to express in .kiln/pipeline.yaml that was hard, impossible or confusing
+description: Something you tried to express in .hod/pipeline.yaml that was hard, impossible or confusing
 title: "Pipeline format: "
 labels: [pipeline-format]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying Kiln. The pipeline format is the hardest thing to change later, so this is the feedback we want most. Changes it leads to are recorded in design/pipeline-format.md.
+        Thanks for trying Hod. The pipeline format is the hardest thing to change later, so this is the feedback we want most. Changes it leads to are recorded in design/pipeline-format.md.
   - type: textarea
     id: goal
     attributes:
@@ -18,17 +18,17 @@ body:
     id: pipeline
     attributes:
       label: What did you write?
-      description: Your .kiln/pipeline.yaml, or the part that matters.
+      description: Your .hod/pipeline.yaml, or the part that matters.
       render: yaml
   - type: textarea
     id: confusing
     attributes:
       label: What was confusing or missing?
-      description: An error message, a key's name, how CEL expressions work, a feature that isn't in v0 yet, what kiln local run did.
+      description: An error message, a key's name, how CEL expressions work, a feature that isn't in v0 yet, what hod local run did.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: kiln version
-      description: The output of `kiln version`.
+      label: hod version
+      description: The output of `hod version`.

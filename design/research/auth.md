@@ -1,14 +1,14 @@
-# Users, groups and roles: prior art for Kiln
+# Users, groups and roles: prior art for Hod
 
-Research for KIL-46 (users, org memberships and org-scoped tokens), started 2026-11-30. How to build it in Rust (crates, crate split, patterns) is in [auth-implementation.md](auth-implementation.md). It covers how twelve CI systems and self-hosted tools model people, groups, roles and tokens, the authorization engines a Rust server could use, and the identity incidents that should shape Kiln's design. **Decided 2026-11-30:** see "Decisions" at the end; the open choices are kept above them for the record. Kiln's current design is in [ADR-0011](../adr/0011-multi-org.md) (multi-org), [rest-api.md](../rest-api.md) (section 7, browser sessions), [cli.md](../cli.md) (`kiln login`) and ARCHITECTURE.md (Security model, Identity).
+Research for KIL-46 (users, org memberships and org-scoped tokens), started 2026-11-30. How to build it in Rust (crates, crate split, patterns) is in [auth-implementation.md](auth-implementation.md). It covers how twelve CI systems and self-hosted tools model people, groups, roles and tokens, the authorization engines a Rust server could use, and the identity incidents that should shape Hod's design. **Decided 2026-11-30:** see "Decisions" at the end; the open choices are kept above them for the record. Hod's current design is in [ADR-0011](../adr/0011-multi-org.md) (multi-org), [rest-api.md](../rest-api.md) (section 7, browser sessions), [cli.md](../cli.md) (`hod login`) and ARCHITECTURE.md (Security model, Identity).
 
 Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A claim marked *(not checked)* comes from general knowledge and needs a source before a design relies on it.
 
-## Kiln today
+## Hod today
 
-- **One admin token** (`KILN_ADMIN_TOKEN`, at least 32 characters) authorizes every API route in every org. The server keeps only its SHA-256 hash and compares in constant time (`crates/kiln-server/src/auth.rs`).
-- **Browser sessions** (UI phase 3) are `HttpOnly` cookies. `kiln ui` creates them with a one-time code, or you paste the admin token on `/login`. A session lasts 7 days idle or 30 days at most. Each session records which admin token signed it in, so rotating the token ends them all. Cross-site writes are refused through `Sec-Fetch-Site`/`Origin` checks (`ui_sessions` and `ui_login_codes`, migration `20261129000005`).
-- **The CLI** saves the server URL and a pasted token in `~/.config/kiln/hosts.yaml` (mode 0600). `KILN_TOKEN` takes precedence. Browser login "waits for the server to support OAuth" (cli.md).
+- **One admin token** (`HOD_ADMIN_TOKEN`, at least 32 characters) authorizes every API route in every org. The server keeps only its SHA-256 hash and compares in constant time (`crates/hod-server/src/auth.rs`).
+- **Browser sessions** (UI phase 3) are `HttpOnly` cookies. `hod ui` creates them with a one-time code, or you paste the admin token on `/login`. A session lasts 7 days idle or 30 days at most. Each session records which admin token signed it in, so rotating the token ends them all. Cross-site writes are refused through `Sec-Fetch-Site`/`Origin` checks (`ui_sessions` and `ui_login_codes`, migration `20261129000005`).
+- **The CLI** saves the server URL and a pasted token in `~/.config/hod/hosts.yaml` (mode 0600). `HOD_TOKEN` takes precedence. Browser login "waits for the server to support OAuth" (cli.md).
 - **Machine credentials are already scoped to one org:**
   - runner registration and access tokens (`kreg_`, `kacc_`);
   - job tokens (`kjob_`);
@@ -20,12 +20,12 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
   - Manual triggers record `"admin"` and schedules record `"schedule"`.
   - No forge user ID is kept, and nothing links a login to a person.
 - **No approvals, protected refs or fork runs yet.** Fork pull requests are dropped "until they can be approved" (forges.md). Secret release rules are CEL over the event (`event.is_default_branch`), not over who triggered the run.
-- **ADR-0011:** users are admin-created by default. Signup, billing and quotas go behind traits that a private `kiln-cloud` crate implements later.
+- **ADR-0011:** users are admin-created by default. Signup, billing and quotas go behind traits that a private `hod-cloud` crate implements later.
 
 ## The questions
 
 1. Who are users, and how do they sign in: passwords, forge OAuth, generic OIDC/SAML?
-2. Where do permissions come from: Kiln's own roles, the forge's repository permissions, or the IdP's groups?
+2. Where do permissions come from: Hod's own roles, the forge's repository permissions, or the IdP's groups?
 3. What are the roles, and at what scopes: server, org, project?
 4. Are groups (teams) needed now, and can they nest?
 5. What tokens do people and automation get, and how are they scoped and expired?
@@ -269,8 +269,8 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
   - OpenFGA conditions are CEL;
   - Kubernetes admission policies are CEL.
 
-  Kiln already evaluates CEL for secret release rules ([ADR-0002](../adr/0002-cel-expressions.md)).
-- **A Zanzibar server is a second stateful service.** Kiln's rule is Postgres and nothing else for self-hosting (ADR-0011), and the CI-migration research found no project whose permissions need relationship graphs.
+  Hod already evaluates CEL for secret release rules ([ADR-0002](../adr/0002-cel-expressions.md)).
+- **A Zanzibar server is a second stateful service.** Hod's rule is Postgres and nothing else for self-hosting (ADR-0011), and the CI-migration research found no project whose permissions need relationship graphs.
 
 ## Incidents and pitfalls
 
@@ -279,10 +279,10 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
   - "more ephemeral" permissions;
   - moving "from OAuth to GitHub apps";
   - OIDC instead of stored long-lived credentials.
-- **GitHub OAuth tokens stolen from Heroku and Travis CI, April 2022.** The integrators stored users' OAuth tokens, and an attacker used them to list and clone private repositories, including npm's. The lesson: don't keep forge user tokens. Kiln already uses a GitHub App for repository access; at sign-in it should read the identity and drop the token.
+- **GitHub OAuth tokens stolen from Heroku and Travis CI, April 2022.** The integrators stored users' OAuth tokens, and an attacker used them to list and clone private repositories, including npm's. The lesson: don't keep forge user tokens. Hod already uses a GitHub App for repository access; at sign-in it should read the identity and drop the token.
 - **nOAuth, Descope, June 2023.** Apps that merged "Log in with Microsoft" accounts by the `email` claim could be taken over: in Entra the claim was "both mutable and unverified". The fix is to identify users by (issuer, `sub`). OIDC Core defines `sub` as "never reassigned … within the Issuer". Link accounts by email only after verifying the email.
-- **GitLab CVE-2023-7028, January 2024** (CVSS 10). Password-reset emails could go to an unverified secondary address: "Account Takeover via Password Reset without user interactions". Kiln avoids this class of bug by having no passwords.
-- **Renamed forge logins.** On GitHub, "your old username becomes available for anyone else to claim". Kiln's `Actor.login` and anything matched by login string can then point to a different person: Woodpecker's admin list, an approval allowlist, or a future "admins: [alice]" in Kiln's config. Key on the forge's numeric user ID. *(That GitHub user IDs never change is widely relied on but wasn't confirmed on the page read.)*
+- **GitLab CVE-2023-7028, January 2024** (CVSS 10). Password-reset emails could go to an unverified secondary address: "Account Takeover via Password Reset without user interactions". Hod avoids this class of bug by having no passwords.
+- **Renamed forge logins.** On GitHub, "your old username becomes available for anyone else to claim". Hod's `Actor.login` and anything matched by login string can then point to a different person: Woodpecker's admin list, an approval allowlist, or a future "admins: [alice]" in Hod's config. Key on the forge's numeric user ID. *(That GitHub user IDs never change is widely relied on but wasn't confirmed on the page read.)*
 - **Jenkins CVE-2024-23897, January 2024.** The CLI's `@file` argument expansion let Overall/Read users "read entire files". "Read" on a CI server reaches logs, configs and sometimes the host, so anonymous read should be opt-in.
 - **Device-code phishing (Storm-2372, Microsoft, 2025).** Attackers start a real device flow and get the victim to type the code. Microsoft's advice: "Only allow device code flow where necessary." RFC 8628 itself says it "is not intended to replace browser-based OAuth in native apps on capable devices", and points to RFC 8252: an external browser, a loopback redirect to `127.0.0.1` on a random port, and PKCE (mandatory for public clients).
 - **OWASP session guidance.** Idle and absolute timeouts are mandatory. Regenerate the session ID "after any privilege level change". Ask for authentication again before sensitive changes.
@@ -300,20 +300,20 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
 7. **Tokens are scoped to one org and expire.** Buildkite defaults to 7 days, Concourse to 1 day and GitLab caps at 365. Tools that let tokens never expire (Grafana, Argo CD, GitHub PATs) tell you not to. Machine identities are separate from people: GitLab bot users, Grafana service accounts, Argo CD project roles.
 8. **Approval is a permission on the gate, scoped by team.** Examples: Buildkite's `allowed_teams`, GitHub's required reviewers with prevent-self-review, and GitLab's protected environments. CircleCI enforces it on what the gate unlocks.
 
-## What Kiln could take (recommendations, not decisions)
+## What Hod could take (recommendations, not decisions)
 
 - **Identity.**
   - A `users` table, server-wide.
   - `identities (user_id, issuer, subject)`, unique on (issuer, subject), with one row per linked provider.
   - Email is for display and invitations, never a key.
-  - `Actor` grows the forge's numeric user ID, so a run's actor can be linked to a Kiln user when that forge identity is linked.
+  - `Actor` grows the forge's numeric user ID, so a run's actor can be linked to a Hod user when that forge identity is linked.
 - **Sign-in.**
-  - The forges Kiln already talks to: the GitHub App's user authorization (the same app, no extra OAuth app), and GitLab and Forgejo OAuth2 applications.
+  - The forges Hod already talks to: the GitHub App's user authorization (the same app, no extra OAuth app), and GitLab and Forgejo OAuth2 applications.
   - Generic OIDC, which covers Okta, Entra, Google, Keycloak, Authentik and Dex.
   - No passwords. SAML later, if a customer needs it.
   - The forge token is used once at sign-in to read the user and their orgs and teams, then dropped (the 2022 Heroku/Travis lesson).
 - **Bootstrap.**
-  - Keep `KILN_ADMIN_TOKEN` as the break-glass server admin it already is, as Argo CD keeps `admin`.
+  - Keep `HOD_ADMIN_TOKEN` as the break-glass server admin it already is, as Argo CD keeps `admin`.
   - Signing in with it on `/login` lets you invite people or assign roles.
   - Optionally, config can name initial server admins by provider and numeric ID, never by login (Woodpecker's pitfall).
 - **Roles,** cumulative, highest wins:
@@ -322,21 +322,21 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
   - An org-wide default project role for members, as GitHub's base permissions.
   - A server-wide `admin` above orgs (Grafana's server admin, Concourse's main-team owner).
 - **Groups: not in the first phase.**
-  - Map IdP or forge groups to roles at sign-in instead, with a rule per org. It could be in CEL over the claims, as Grafana's `role_attribute_path` (`"kiln-admins" in claims.groups ? "owner" : "member"`), since Kiln already ships CEL.
-  - Flat Kiln-native teams (Buildkite-style, no nesting) come when someone needs a group that isn't in their IdP.
+  - Map IdP or forge groups to roles at sign-in instead, with a rule per org. It could be in CEL over the claims, as Grafana's `role_attribute_path` (`"hod-admins" in claims.groups ? "owner" : "member"`), since Hod already ships CEL.
+  - Flat Hod-native teams (Buildkite-style, no nesting) come when someone needs a group that isn't in their IdP.
 - **Forge-derived permissions as an option, not the model.**
-  - Reading repository permissions from the forge (Woodpecker, CircleCI) is attractive for "anyone who can push can rerun". It ties Kiln to one forge's model, needs a cache (Woodpecker: up to an hour stale), and breaks with several forges per org.
+  - Reading repository permissions from the forge (Woodpecker, CircleCI) is attractive for "anyone who can push can rerun". It ties Hod to one forge's model, needs a cache (Woodpecker: up to an hour stale), and breaks with several forges per org.
   - A middle path: a project-role rule may use `forge.permission` at sign-in or on demand.
 - **Tokens.**
   - **Personal tokens:** one org; a role no higher than the user's; required expiry (default 30 days, maximum set by the org); a `kpat_` prefix; listed and revocable by org owners.
   - **Org-owned service accounts** for automation, later.
-  - CLI login: loopback with PKCE (RFC 8252) to Kiln's own `/login`, which issues a personal token. Pasting a token stays for headless use. No device flow unless asked for.
+  - CLI login: loopback with PKCE (RFC 8252) to Hod's own `/login`, which issues a personal token. Pasting a token stays for headless use. No device flow unless asked for.
 - **Sessions.**
   - Keep 7 days idle and 30 days absolute. Bind sessions to the user, not to the admin token.
   - Regenerate the session on role change.
   - Ask for a fresh sign-in (or a re-auth through the IdP with `max_age`) before revealing or rotating secrets, creating runner registration tokens, or minting long tokens. This is CircleCI's step-up lesson.
 - **Checks in code.**
-  - One `authorize(principal, action, resource) -> Result` in `kiln-server`, with actions as an enum and fixed roles as a `match`.
+  - One `authorize(principal, action, resource) -> Result` in `hod-server`, with actions as an enum and fixed roles as a `match`.
   - List endpoints filter in SQL through a `visible_projects(principal)` subquery.
   - No engine now. If custom roles or conditions arrive, Cedar slots in behind the same function: embedded, Apache-2.0, schema-checked. Casbin lacks query planning, and Zanzibar servers break the Postgres-only rule.
 - **Later phases this unblocks:**
@@ -347,36 +347,36 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
 
 ## Open choices
 
-1. **Sign-in providers in the first phase.** The forges Kiln already integrates (GitHub App, GitLab, Forgejo) plus generic OIDC, or OIDC only (forges through Dex)? Recommended: both, with no passwords.
-2. **Where permissions come from.** Kiln-native roles, forge-derived (Woodpecker), or native with mapping rules from IdP and forge claims? Recommended: native roles plus a per-org mapping rule.
+1. **Sign-in providers in the first phase.** The forges Hod already integrates (GitHub App, GitLab, Forgejo) plus generic OIDC, or OIDC only (forges through Dex)? Recommended: both, with no passwords.
+2. **Where permissions come from.** Hod-native roles, forge-derived (Woodpecker), or native with mapping rules from IdP and forge claims? Recommended: native roles plus a per-org mapping rule.
 3. **The role set.** Org `owner/member/viewer` with project `read/run/manage`? Is there a separate "CI/CD admin" for runners and secrets (GitHub), or does that stay with owner?
-4. **Groups now or later.** Later and flat, with IdP mapping first? Or Kiln teams in phase 1?
-5. **Mapping rule language.** CEL (already in Kiln) or JMESPath (Grafana)? Recommended: CEL.
+4. **Groups now or later.** Later and flat, with IdP mapping first? Or Hod teams in phase 1?
+5. **Mapping rule language.** CEL (already in Hod) or JMESPath (Grafana)? Recommended: CEL.
 6. **Token shapes.** Personal tokens only at first, or service accounts too? A required expiry, and its default?
 7. **The first admin.** The admin token only, or also admins named in config by provider and numeric ID?
 8. **Public and anonymous read.** Can a project be visible without signing in (GitHub public repositories, Concourse `expose-pipeline`, Woodpecker public visibility)? Recommended: off by default, per project.
 9. **Step-up re-authentication** for secrets and runner tokens: in the first phase, or later?
-10. **The run's actor.** Link forge actors to Kiln users (by forge user ID) in this phase, so "my runs" and approvals work?
+10. **The run's actor.** Link forge actors to Hod users (by forge user ID) in this phase, so "my runs" and approvals work?
 
 ## Decisions (2026-11-30)
 
-1. **Sign-in:** generic OIDC plus sign-in through Kiln's GitHub App. GitLab and Forgejo come in as OIDC providers. No passwords. Concourse-style local users from config may come in a later phase.
-2. **Permissions:** Kiln's own roles, plus a per-org CEL rule that maps sign-in claims to an org role at every sign-in. Manual grants still apply, and the highest role wins.
+1. **Sign-in:** generic OIDC plus sign-in through Hod's GitHub App. GitLab and Forgejo come in as OIDC providers. No passwords. Concourse-style local users from config may come in a later phase.
+2. **Permissions:** Hod's own roles, plus a per-org CEL rule that maps sign-in claims to an org role at every sign-in. Manual grants still apply, and the highest role wins.
 3. **Roles:**
    - server `admin`;
    - org `owner > member > viewer`;
    - project `manage > run > read`;
    - members get an org-wide default project role, and a project can raise it.
-4. **Groups:** none of Kiln's own in these phases. Identity-provider groups reach roles through the mapping rule. Flat, Buildkite-style teams come later.
+4. **Groups:** none of Hod's own in these phases. Identity-provider groups reach roles through the mapping rule. Flat, Buildkite-style teams come later.
 5. **Tokens:**
    - personal `kpat_` tokens, one org each;
    - a role capped at the user's own;
    - expiry required (30 days by default, with an org-set maximum);
    - org owners can list and revoke them;
-   - `kiln login` mints one through the browser;
+   - `hod login` mints one through the browser;
    - service accounts later.
-6. **The run's actor:** record the forge's numeric user ID. A run is linked to the Kiln user who linked that identity. Manual runs record the real user.
-7. **The first admin:** `KILN_ADMIN_TOKEN` stays as break-glass. Config can also name server admins by provider and stable ID, never by login, and taking one out of the list revokes it.
+6. **The run's actor:** record the forge's numeric user ID. A run is linked to the Hod user who linked that identity. Manual runs record the real user.
+7. **The first admin:** `HOD_ADMIN_TOKEN` stays as break-glass. Config can also name server admins by provider and stable ID, never by login, and taking one out of the list revokes it.
 8. **Anonymous read:** in these phases, opt-in per project and off by default. A public project shows runs, job graphs, logs and job files, never secrets, settings or members. Actions still need a role.
 9. **Step-up re-authentication:** in phase A3, with tokens. A sign-in under 10 minutes old is required to write secrets, create runner registration tokens, mint personal tokens or change members.
 10. **A sign-in with no role:** the account is created with no access ("not a member of any org yet"), and granting a role is the invitation.

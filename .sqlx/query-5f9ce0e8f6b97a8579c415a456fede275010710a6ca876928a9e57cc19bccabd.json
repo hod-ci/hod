@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedule_fires\n               SET status = 'done', run_id = $3, reason = '', finished_at = hod_now()\n               WHERE org_id = $1 AND id = $2 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f9ce0e8f6b97a8579c415a456fede275010710a6ca876928a9e57cc19bccabd"
+}

@@ -1,7 +1,7 @@
-# kiln/install-release: a prebuilt release binary, checked against its
+# hod/install-release: a prebuilt release binary, checked against its
 # SHA-256 before anything runs it, on PATH for the steps after it.
 #
-#   - uses: kiln/install-release@v1
+#   - uses: hod/install-release@v1
 #     with:
 #       name: squawk
 #       version: "2.74.0"

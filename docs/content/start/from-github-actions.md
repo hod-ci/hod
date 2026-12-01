@@ -1,13 +1,13 @@
 ---
 title: Coming from GitHub Actions
-description: "How GitHub Actions workflows map to Kiln pipelines, key by key."
+description: "How GitHub Actions workflows map to Hod pipelines, key by key."
 ---
 
 # Coming from GitHub Actions
 
-Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and there's no converter. The main differences: each job names an image instead of a runner VM, the checkout is automatic, expressions are CEL, and caching and artifacts are keys of a step or job instead of actions.
+Hod looks like GitHub Actions on purpose, but it isn't compatible with it, and there's no converter. The main differences: each job names an image instead of a runner VM, the checkout is automatic, expressions are CEL, and caching and artifacts are keys of a step or job instead of actions.
 
-| GitHub Actions | Kiln |
+| GitHub Actions | Hod |
 |---|---|
 | `on: push: branches: [main]` | the same |
 | `on: pull_request:` | `pull_request: {}` |
@@ -23,24 +23,24 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `if: github.event_name == 'push'` | `if: event.type == "push"` |
 | `startsWith(github.ref, 'refs/heads/release/')` | `event.branch.startsWith("release/")` |
 | `contains(github.event.pull_request.labels.*.name, 'ci')` | `"ci" in event.pull_request.labels` |
-| `${{ github.sha }}` in `run:` | `"$KILN_SHA"` in the script; other values through `env: {TITLE: "${{ event.pull_request.title }}"}`, then `"$TITLE"` |
-| `GITHUB_SHA`, `GITHUB_REF`, `GITHUB_REF_NAME` | `KILN_SHA`, `KILN_REF`, `KILN_BRANCH` or `KILN_TAG` |
-| `github.base_ref`, `GITHUB_BASE_REF` | `event.pull_request.base_branch`, `KILN_BASE_BRANCH` |
+| `${{ github.sha }}` in `run:` | `"$HOD_SHA"` in the script; other values through `env: {TITLE: "${{ event.pull_request.title }}"}`, then `"$TITLE"` |
+| `GITHUB_SHA`, `GITHUB_REF`, `GITHUB_REF_NAME` | `HOD_SHA`, `HOD_REF`, `HOD_BRANCH` or `HOD_TAG` |
+| `github.base_ref`, `GITHUB_BASE_REF` | `event.pull_request.base_branch`, `HOD_BASE_BRANCH` |
 | `dorny/paths-filter` | `changed("src/**", "go.mod")` |
 | `needs.build.result == 'failure'` | `jobs.build.result == "failure"` |
 | `strategy: {matrix: {os: [a, b]}, fail-fast: false}` | `matrix: {os: [a, b]}` (`fail_fast` is off unless set); several entries are a list: `matrix: [{os: [a]}, {os: [b], go: ['1.23']}]` |
 | `strategy.matrix.include` / `exclude` | another entry of the `matrix:` list |
 | `${{ matrix.os }}` | the same, as a string |
-| a gate job such as `alls-green` for branch protection | require the `kiln (pull_request)` status |
+| a gate job such as `alls-green` for branch protection | require the `hod (pull_request)` status |
 | `services: {postgres: {image: postgres:16, ports: [...]}}` | `services: {postgres: {image: postgres:16}}`; steps reach it at `localhost` or `postgres` |
 | `${{ secrets.SLACK_TOKEN }}` | `secrets: [{name: SLACK_TOKEN, env: SLACK_TOKEN}]` on the step |
-| `permissions: id-token: write` and a cloud's login action | `identity: {audience: sts.amazonaws.com}`, then the cloud's CLI with `$KILN_IDENTITY_TOKEN_FILE` |
+| `permissions: id-token: write` and a cloud's login action | `identity: {audience: sts.amazonaws.com}`, then the cloud's CLI with `$HOD_IDENTITY_TOKEN_FILE` |
 | `timeout-minutes: 30` | `timeout: 30m` |
 | `continue-on-error: true` | `allow_failure: true` |
 | `concurrency: {group: ..., cancel-in-progress: true}` | `concurrency: {group: ..., policy: cancel_other}` |
-| `on: schedule: - cron: ...` | `kiln schedule create nightly --cron '...'` on the server |
-| job `outputs:` from `$GITHUB_OUTPUT` | `outputs: {version: string}` on a step, written to `$KILN_OUTPUTS/version` |
-| a step's `uses:` of a third-party action | a component: `uses: ./.kiln/components/<name>` or a published one such as `kiln/setup-go@v1` |
+| `on: schedule: - cron: ...` | `hod schedule create nightly --cron '...'` on the server |
+| job `outputs:` from `$GITHUB_OUTPUT` | `outputs: {version: string}` on a step, written to `$HOD_OUTPUTS/version` |
+| a step's `uses:` of a third-party action | a component: `uses: ./.hod/components/<name>` or a published one such as `hod/setup-go@v1` |
 | a reusable workflow (`uses: org/repo/.github/workflows/x.yml@v1` on a job) | a template: `uses:` on the job, `with:` for its inputs, `secrets: {its_name: YOUR_SECRET}` |
 | `environment:` | not in v0 yet |
 
@@ -100,7 +100,7 @@ jobs:
       AWS_REGION: us-east-1
     steps:
       - run: |
-          export AWS_WEB_IDENTITY_TOKEN_FILE="$KILN_IDENTITY_TOKEN_FILE"
+          export AWS_WEB_IDENTITY_TOKEN_FILE="$HOD_IDENTITY_TOKEN_FILE"
           ./scripts/deploy.sh "$SHA"
         secrets: [{name: SLACK_TOKEN, env: SLACK_TOKEN}]
         env:

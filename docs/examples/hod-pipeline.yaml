@@ -1,0 +1,58 @@
+# Where the format is going. Everything here is built except `environment:`, which v0
+# rejects. The `hod/*` components it uses are published from components/ in the Hod repo.
+version: 0
+on:
+  push:
+    branches: [main, "release/*"]
+  pull_request: {}
+
+vars:                                   # named CEL values, reusable everywhere
+  is_release: event.branch.startsWith("release/")
+  is_deploy:  event.type == "push" && (event.is_default_branch || vars.is_release)
+
+jobs:
+  test:
+    image: golang:${{ matrix.go }}      # explicit environment: same locally and in CI
+    matrix:
+      go: ["1.22", "1.23"]
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test }
+    steps:
+      - run: go test ./...
+        env:
+          DATABASE_URL: postgres://postgres:test@postgres:5432/postgres
+        cache:
+          inputs: [go.sum, "**/*.go"]   # content-addressed: unchanged code skips the step
+
+  lint:
+    image: golangci/golangci-lint:v1.61
+    if: changed("**/*.go", ".golangci.yml")
+    steps:
+      - run: golangci-lint run
+        cache:
+          inputs: [go.sum, "**/*.go", .golangci.yml]
+
+  build:
+    needs: [test, lint]
+    image: golang:1.23
+    steps:
+      - run: go build -o dist/app ./cmd/app
+        cache:
+          inputs: [go.sum, "**/*.go"]
+        files: [dist/]                # passed to downstream jobs automatically
+
+  deploy:
+    needs: [build]
+    if: vars.is_deploy                  # plain CEL, type-checked when the pipeline is compiled
+    image: amazon/aws-cli:2.17
+    environment: '${{ vars.is_release ? "production" : "staging" }}'  # quoted: ' : ' is YAML syntax
+    secrets: [SLACK_TOKEN]              # declared; injected only into this job
+    steps:
+      - uses: hod/aws-credentials@v1   # exchanges Hod's OIDC token for AWS credentials
+        with: { role: arn:aws:iam::123456789012:role/deploy, region: us-east-1 }
+        identity: {audience: sts.amazonaws.com}  # only this step gets an OIDC token
+      - run: ./scripts/deploy.sh "$SHA"
+        env:
+          SHA: ${{ event.sha }}         # passed as an env var, never pasted into the script

@@ -1,0 +1,63 @@
+{
+  "after": "65e5ffe843285a8a9ef4edf76285769bfdad7175",
+  "before": "0000000000000000000000000000000000000000",
+  "checkout_sha": "65e5ffe843285a8a9ef4edf76285769bfdad7175",
+  "commits": [
+    {
+      "added": [
+        ".hod/pipeline.yaml"
+      ],
+      "author": {
+        "email": "t@t",
+        "name": "t"
+      },
+      "id": "65e5ffe843285a8a9ef4edf76285769bfdad7175",
+      "message": "commit\n",
+      "modified": [],
+      "removed": [],
+      "timestamp": "2026-11-25T23:06:04+02:00",
+      "title": "commit",
+      "url": "http://127.0.0.1:54332/hod-498f1d8c/app/-/commit/65e5ffe843285a8a9ef4edf76285769bfdad7175"
+    }
+  ],
+  "event_name": "push",
+  "message": null,
+  "object_kind": "push",
+  "project": {
+    "avatar_url": null,
+    "ci_config_path": null,
+    "default_branch": "trunk",
+    "description": null,
+    "git_http_url": "http://127.0.0.1:54332/hod-498f1d8c/app.git",
+    "git_ssh_url": "git@127.0.0.1:hod-498f1d8c/app.git",
+    "homepage": "http://127.0.0.1:54332/hod-498f1d8c/app",
+    "http_url": "http://127.0.0.1:54332/hod-498f1d8c/app.git",
+    "id": 27,
+    "name": "app",
+    "namespace": "hod-498f1d8c",
+    "path_with_namespace": "hod-498f1d8c/app",
+    "ssh_url": "git@127.0.0.1:hod-498f1d8c/app.git",
+    "url": "git@127.0.0.1:hod-498f1d8c/app.git",
+    "visibility_level": 20,
+    "web_url": "http://127.0.0.1:54332/hod-498f1d8c/app"
+  },
+  "project_id": 27,
+  "push_options": {},
+  "ref": "refs/heads/trunk",
+  "ref_protected": true,
+  "repository": {
+    "description": null,
+    "git_http_url": "http://127.0.0.1:54332/hod-498f1d8c/app.git",
+    "git_ssh_url": "git@127.0.0.1:hod-498f1d8c/app.git",
+    "homepage": "http://127.0.0.1:54332/hod-498f1d8c/app",
+    "name": "app",
+    "url": "git@127.0.0.1:hod-498f1d8c/app.git",
+    "visibility_level": 20
+  },
+  "total_commits_count": 1,
+  "user_avatar": "https://www.gravatar.com/avatar/a3f041ad34c127f230a8ef4885982a13c2bae431f4fe74ef46c09f004413bcbc?s=80&d=identicon",
+  "user_email": "[REDACTED]",
+  "user_id": 28,
+  "user_name": "hod-498f1d8c",
+  "user_username": "hod-498f1d8c"
+}

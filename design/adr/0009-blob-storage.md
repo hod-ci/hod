@@ -7,19 +7,19 @@ Logs, job files (`files:`) and step-cache entries are blobs; typed job `outputs:
 
 ## Decision
 - **Runners only do HTTP `GET` and `PUT` on short-lived URLs the server hands out** (design/runner-protocol.md). They never hold storage credentials and can't tell which backend is behind a URL.
-- **The server reaches storage through the `object_store` crate**, configured by URL: `file:///var/lib/kiln`, `s3://bucket/prefix` (also R2, Ceph, SeaweedFS), `gs://…`, `az://…`, and in-memory for tests. Each backend uses its native API.
+- **The server reaches storage through the `object_store` crate**, configured by URL: `file:///var/lib/hod`, `s3://bucket/prefix` (also R2, Ceph, SeaweedFS), `gs://…`, `az://…`, and in-memory for tests. Each backend uses its native API.
 - **Cloud backends** hand out their own presigned URLs (`object_store`'s `Signer`). **The local backend** gets URLs signed by the server itself (HMAC with an expiry) for a `/blobs/…` endpoint that streams to and from disk.
 - **An upload URL accepts exactly one content,** the size and SHA-256 the runner declared: the local backend signs both and checks them as the bytes arrive, and S3 URLs sign `x-amz-checksum-sha256`, which the store checks. A runner (or anyone a URL leaks to) can't fill the storage with one URL ([server-hardening.md](../research/server-hardening.md), finding 3).
 - **Switching backends has no side effects:**
   - the database stores object keys, never URLs or file paths;
   - every backend uses the same key layout;
-  - blobs are content-addressed and immutable, so a copy tool (planned: `kiln-server storage copy --to <url>`) can copy them while Kiln runs, followed by a config change;
-  - retention and garbage collection are Kiln's own loops, not backend lifecycle rules.
+  - blobs are content-addressed and immutable, so a copy tool (planned: `hod-server storage copy --to <url>`) can copy them while Hod runs, followed by a config change;
+  - retention and garbage collection are Hod's own loops, not backend lifecycle rules.
 - **Key layout:** `<org_id>/<kind>/<name>`, for example `<org_id>/outputs/<job_id>/<uuid>.tar.gz` or `<org_id>/cache/<job_id>/<uuid>.tar.gz`. A blob sits under the job that uploaded it, so the server can check that a job only ever commits its own uploads; cache scopes and keys live in the database. Segments use only `[A-Za-z0-9._-]`, so a key can't leave its org or the storage directory.
-- Kiln doesn't bundle an object storage server.
+- Hod doesn't bundle an object storage server.
 
 ## Consequences
 - Runners and the protocol are identical for every backend, and the backend can be swapped without touching runners.
 - A local directory belongs to one machine, so `file://` storage means one server (or a shared filesystem mounted on every server). That matches the single-node setup of ADR-0008. Several servers need real object storage.
 - In local mode, blob traffic goes through the server. That's fine at single-node scale.
-- Later, the step cache could also speak Bazel's remote cache API, so build tools inside steps share Kiln's cache.
+- Later, the step cache could also speak Bazel's remote cache API, so build tools inside steps share Hod's cache.

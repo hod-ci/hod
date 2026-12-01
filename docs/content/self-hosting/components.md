@@ -5,22 +5,22 @@ description: "Policy for published components: sources, signatures, cooldowns an
 
 # Components
 
-Pipelines use published components (`uses: kiln/setup-go@v1`) pinned in
-`kiln.lock` ([`kiln.lock` reference](../reference/lock.md)). Before a run
+Pipelines use published components (`uses: hod/setup-go@v1`) pinned in
+`hod.lock` ([`hod.lock` reference](../reference/lock.md)). Before a run
 compiles, the server fetches each locked digest with its own registry
 credentials, caches the files, and checks the org's policy: the source is
 allowed, the version isn't blocked, and the signature is the source's.
-Runners get the files from the server, never from the registry. `kiln
+Runners get the files from the server, never from the registry. `hod
 component update` on a machine logged in to the server resolves through
 it, under the same policy.
 
 ```toml
 [components]
 cooldown_days = 3                                  # third-party versions wait this long
-prefixes = { "acme/" = "registry.acme.com/ci/" }   # short names; kiln/ is built in
+prefixes = { "acme/" = "registry.acme.com/ci/" }   # short names; hod/ is built in
 own = ["registry.acme.com/ci/**"]                  # the org's own: no cooldown, runs: job allowed
 runs_job = ["ghcr.io/vendor/setup-*"]              # third-party runs: job components allowed
-gateway = ["ghcr.io/vendor/guard"]                # guards that may be a job's gateway, besides kiln/*
+gateway = ["ghcr.io/vendor/guard"]                # guards that may be a job's gateway, besides hod/*
 blocked = ["ghcr.io/vendor/tool@1.2.3", "sha256:…", "ghcr.io/evil/**"]
 
 [[components.sources]]                             # the first match decides
@@ -30,24 +30,24 @@ keyless = { issuer = "https://token.actions.githubusercontent.com", identity = "
 [[components.sources]]
 repository = "registry.acme.com/ci/**"
 name = "acme"
-key_file = "/etc/kiln/acme-components.pub"         # a P-256 public key, PEM
+key_file = "/etc/hod/acme-components.pub"         # a P-256 public key, PEM
 
 [[components.registries]]                          # the server's credentials
 host = "registry.acme.com"
-username = "kiln"
+username = "hod"
 password_file = "/run/secrets/registry-token"
 ```
 
 - **Globs** are anchored: `*` stays within a `/`-separated segment, `**`
   crosses segments. Identities are matched the same way, never as regexes.
-- **`kiln/`** components are signed with the Kiln project key, built into
-  Kiln. `kiln_prefix` and `kiln_key_file` point `kiln/` at a mirror signed
+- **`hod/`** components are signed with the Hod project key, built into
+  Hod. `hod_prefix` and `hod_key_file` point `hod/` at a mirror signed
   with a key of your own.
 - **The cooldown** counts from the signature's proved time, or from when
   the server first saw the version; never from a date the publisher wrote.
 - **The policy** is stored per org in Postgres and replaced from this file on
   every start. Blocking a version stops the next run that uses it, even if
   it is already locked.
-- **A secret sealed to components** (`kiln secret set DEPLOY_KEY
-  --component kiln/deploy`) is released only to steps running one of them,
+- **A secret sealed to components** (`hod secret set DEPLOY_KEY
+  --component hod/deploy`) is released only to steps running one of them,
   and those steps can't set `env:` or `dir:`.

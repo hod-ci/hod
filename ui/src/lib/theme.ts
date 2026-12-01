@@ -2,7 +2,7 @@
 // pick before the first paint.
 export type Theme = 'system' | 'light' | 'dark'
 
-const KEY = 'kiln.theme'
+const KEY = 'hod.theme'
 
 export function getTheme(): Theme {
   try {

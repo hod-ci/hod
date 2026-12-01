@@ -2,7 +2,7 @@
 
 One file per decision, numbered. Longer reasoning lives in [`design/`](../).
 
-**While Kiln is in MVP, ADRs are mutable.** When a decision changes, rewrite the ADR in place, or delete it, and update this index. Git history is the record. Once Kiln is past MVP, ADRs become immutable and changes are made by writing a new ADR that supersedes the old one.
+**While Hod is in MVP, ADRs are mutable.** When a decision changes, rewrite the ADR in place, or delete it, and update this index. Git history is the record. Once Hod is past MVP, ADRs become immutable and changes are made by writing a new ADR that supersedes the old one.
 
 | # | Decision | Status | Last changed |
 |---|---|---|---|
@@ -13,7 +13,7 @@ One file per decision, numbered. Longer reasoning lives in [`design/`](../).
 | [0005](0005-core-primitives.md) | Core primitives, first-party components, data-only shorthands | Accepted | 2026-11-18 |
 | [0006](0006-components.md) | Components are the reuse mechanism | Accepted | 2026-11-18 |
 | [0007](0007-rust.md) | Rust is the implementation language | Accepted | 2026-11-26 |
-| [0008](0008-postgres.md) | Postgres is the only database, and it runs outside Kiln | Accepted | 2026-11-24 |
+| [0008](0008-postgres.md) | Postgres is the only database, and it runs outside Hod | Accepted | 2026-11-24 |
 | [0009](0009-blob-storage.md) | Blob storage: HTTP for runners, native backends on the server | Accepted | 2026-11-19 |
 | [0010](0010-sync-engine-async-edges.md) | The engine stays on threads; async lives at the network edges | Accepted | 2026-11-19 |
 | [0011](0011-multi-org.md) | Every server is multi-org from the start | Accepted | 2026-11-24 |
@@ -24,8 +24,8 @@ One file per decision, numbered. Longer reasoning lives in [`design/`](../).
 | [0016](0016-services-share-the-jobs-network.md) | Services share the job's network namespace | Accepted | 2026-11-24 |
 | [0017](0017-schedules-live-on-the-server.md) | Schedules live on the server, not in the pipeline | Accepted | 2026-11-25 |
 | [0018](0018-secrets-storage.md) | Secrets are encrypted in the server, with a key per value | Accepted | 2026-11-26 |
-| [0019](0019-oidc-issuer.md) | Kiln is an OIDC issuer, one per org, and steps get refreshed token files | Accepted | 2026-11-27 |
-| [0020](0020-users-and-roles.md) | Users sign in through their provider, and Kiln's own roles decide access | Accepted | 2026-11-30 |
+| [0019](0019-oidc-issuer.md) | Hod is an OIDC issuer, one per org, and steps get refreshed token files | Accepted | 2026-11-27 |
+| [0020](0020-users-and-roles.md) | Users sign in through their provider, and Hod's own roles decide access | Accepted | 2026-11-30 |
 | [0021](0021-rspress-docs-site.md) | The docs site is built with Rspress, from this repository | Accepted | 2026-11-30 |
 
 ## Template

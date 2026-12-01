@@ -61,7 +61,7 @@ test('a failed run opens on its failed job, at its first error', async ({ page, 
   await expect(page.getByRole('heading', { name: 'it', exact: true })).toBeVisible()
   const error = page.locator('.log-error').filter({ hasText: 'assertion `left == right` failed' })
   await expect(error).toBeInViewport()
-  await expect(error).toContainText('crates/kiln-forge/tests/it/github.rs:412:5')
+  await expect(error).toContainText('crates/hod-forge/tests/it/github.rs:412:5')
   // e goes from error to error.
   await log(page).focus()
   await page.keyboard.press('e')
@@ -174,7 +174,7 @@ test('a run page carries its data, so it shows even when the API fails', async (
   await waitJob(request, i, 'it', ended)
   await signIn(page, request, i)
   const html = await (await page.request.get(jobPath(i, 'it'))).text()
-  expect(html).toContain('id="kiln-first"')
+  expect(html).toContain('id="hod-first"')
   // The run and job endpoints refuse: the page still has them.
   await page.route(/\/api\/v1\/orgs\/acme\/projects\/[^/]+\/runs\/\d+(\/jobs\/it)?$/, (r) =>
     r.fulfill({ status: 500 }),
@@ -188,10 +188,10 @@ test('signed out, a run link previews only what its URL says', async ({ playwrig
   const i = info()
   const anon = await playwright.request.newContext({ baseURL: i.url })
   const html = await (await anon.get(jobPath(i, 'test (3)'))).text()
-  const title = `test (3) · acme/${i.project} #${i.run} · Kiln`
+  const title = `test (3) · acme/${i.project} #${i.run} · Hod`
   expect(html).toContain(`<title>${title}</title>`)
   expect(html).toContain(`<meta property="og:title" content="${title}" />`)
-  expect(html).not.toContain('kiln-first')
+  expect(html).not.toContain('hod-first')
   expect(html).not.toMatch(/running|passed|failed/i)
   await anon.dispose()
 })

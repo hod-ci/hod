@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM personal_tokens WHERE expires_at < hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2a13f65d484cf816ebdb7678a4e65a025160ba208cb771b6d992de5146061f99"
+}

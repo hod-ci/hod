@@ -1,41 +1,41 @@
 ---
-title: kiln command reference
-description: "Every kiln command and its options, as kiln <command> --help prints them."
+title: hod command reference
+description: "Every hod command and its options, as hod <command> --help prints them."
 ---
 
-# kiln command reference
+# hod command reference
 
-The same text as `kiln <command> --help`. `just cli-docs` generates this page from the command tree: don't edit it by hand.
+The same text as `hod <command> --help`. `just cli-docs` generates this page from the command tree: don't edit it by hand.
 
-## kiln
+## hod
 
 ```text
-Kiln CI: validate, plan and run pipelines
+Hod CI: validate, plan and run pipelines
 
-Usage: kiln <COMMAND>
+Usage: hod <COMMAND>
 
 Pipelines, on this machine:
-  validate    Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
+  validate    Compile a pipeline and report problems; -o json prints the compiled pipeline (hod.v1.Pipeline)
   plan        Show what a pipeline would do for an event, without running it
   schema      Print a file's JSON Schema, for editors to complete and check it
-  local       Run a pipeline on this machine, in Docker containers: `kiln local run`
-  component   Write, test and publish step components, and lock the published ones a pipeline uses (kiln.lock)
+  local       Run a pipeline on this machine, in Docker containers: `hod local run`
+  component   Write, test and publish step components, and lock the published ones a pipeline uses (hod.lock)
 
 Runs on a server:
-  login       Log in to a server through the browser and save a personal token, so other commands need neither --server nor KILN_TOKEN
+  login       Log in to a server through the browser and save a personal token, so other commands need neither --server nor HOD_TOKEN
   logout      Forget a saved server and revoke its personal tokens
   token       Personal tokens: create one through the browser, list and revoke them
   ui          Open the server's web UI in a browser, already signed in
   run         List, follow, trigger, rerun and cancel a server's runs
-  view        Show a run's jobs and, for failed ones, the failing step (kiln run view)
-  watch       Follow a run until it ends, then exit with its result (kiln run watch)
-  logs        Print a run's job logs; -f follows them until the run ends (kiln run logs)
+  view        Show a run's jobs and, for failed ones, the failing step (hod run view)
+  watch       Follow a run until it ends, then exit with its result (hod run watch)
+  logs        Print a run's job logs; -f follows them until the run ends (hod run logs)
   schedule    Run a project's pipeline on a cron: create, list, pause and run schedules
   secret      Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
 Server admin:
   runner      Run jobs for a server, and manage runner registration tokens
-  github      Connect a Kiln server to GitHub: `kiln github setup` registers its GitHub App
+  github      Connect a Hod server to GitHub: `hod github setup` registers its GitHub App
   webhook     See the webhook deliveries a server received
 
 Other:
@@ -48,16 +48,16 @@ Options:
   -V, --version  Print version
 ```
 
-## kiln validate
+## hod validate
 
 ```text
-Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
+Compile a pipeline and report problems; -o json prints the compiled pipeline (hod.v1.Pipeline)
 
-Usage: kiln validate [OPTIONS]
+Usage: hod validate [OPTIONS]
 
 Options:
   -f, --file <FILE>
-          Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
+          Pipeline file [default: .hod/pipeline.yaml in the current directory or the repository root]
 
   -o, --output <OUTPUT>
           Output format
@@ -73,26 +73,26 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
-  kiln validate
-  kiln validate -o json | jq '.jobs[].name'
+  hod validate
+  hod validate -o json | jq '.jobs[].name'
 ```
 
-## kiln plan
+## hod plan
 
 ```text
 Show what a pipeline would do for an event, without running it
 
-Usage: kiln plan [OPTIONS]
+Usage: hod plan [OPTIONS]
 
 Options:
   -f, --file <FILE>
-          Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
+          Pipeline file [default: .hod/pipeline.yaml in the current directory or the repository root]
 
       --expand
           Also show what cache presets and templates expand to: a template's inputs, and which of its steps came from the pipeline
 
       --event-file <FILE>
-          JSON file with a kiln.v1.Event; overrides the event flags below
+          JSON file with a hod.v1.Event; overrides the event flags below
 
       --event <EVENT>
           Event type
@@ -121,41 +121,41 @@ Options:
           Print help
 
 Examples:
-  kiln plan                                     a push of this branch
-  kiln plan --event pull_request --base main    a pull request into main
-  kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded
+  hod plan                                     a push of this branch
+  hod plan --event pull_request --base main    a pull request into main
+  hod plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded
 ```
 
-## kiln schema
+## hod schema
 
 ```text
 Print a file's JSON Schema, for editors to complete and check it
 
-Usage: kiln schema <FILE>
+Usage: hod schema <FILE>
 
 Arguments:
   <FILE>
           Which file's schema
 
           Possible values:
-          - pipeline: .kiln/pipeline.yaml
+          - pipeline: .hod/pipeline.yaml
 
 Options:
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
-  kiln schema pipeline > .kiln/pipeline.schema.json
-      then start .kiln/pipeline.yaml with
+  hod schema pipeline > .hod/pipeline.schema.json
+      then start .hod/pipeline.yaml with
       # yaml-language-server: $schema=pipeline.schema.json
 ```
 
-## kiln local
+## hod local
 
 ```text
-Run a pipeline on this machine, in Docker containers: `kiln local run`
+Run a pipeline on this machine, in Docker containers: `hod local run`
 
-Usage: kiln local <COMMAND>
+Usage: hod local <COMMAND>
 
 Commands:
   run   Run a pipeline on this machine, in Docker containers
@@ -166,19 +166,19 @@ Options:
           Print help
 ```
 
-## kiln local run
+## hod local run
 
 ```text
 Run a pipeline on this machine, in Docker containers
 
-Usage: kiln local run [OPTIONS]
+Usage: hod local run [OPTIONS]
 
 Options:
   -f, --file <FILE>
-          Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
+          Pipeline file [default: .hod/pipeline.yaml in the current directory or the repository root]
 
       --event-file <FILE>
-          JSON file with a kiln.v1.Event; overrides the event flags below
+          JSON file with a hod.v1.Event; overrides the event flags below
 
       --event <EVENT>
           Event type
@@ -229,7 +229,7 @@ Options:
       --dind-image <IMAGE>
           Image of the Docker daemon that `docker: true` jobs get
 
-          [env: KILN_DIND_IMAGE]
+          [env: HOD_DIND_IMAGE]
           [default: docker:29.9.2-dind]
 
       --secret <NAME=SOURCE>
@@ -245,25 +245,25 @@ Options:
           Print help
 
 Examples:
-  kiln local run                   every job a push of this branch would run
-  kiln local run --job test        test and the jobs it needs
-  kiln local run --network host    when containers can't reach the internet
+  hod local run                   every job a push of this branch would run
+  hod local run --job test        test and the jobs it needs
+  hod local run --network host    when containers can't reach the internet
 ```
 
-## kiln login
+## hod login
 
 ```text
-Log in to a server through the browser and save a personal token, so other commands need neither --server nor KILN_TOKEN
+Log in to a server through the browser and save a personal token, so other commands need neither --server nor HOD_TOKEN
 
-Usage: kiln login [OPTIONS] [URL]
+Usage: hod login [OPTIONS] [URL]
 
 Arguments:
   [URL]
-          The server's URL [default: --server or KILN_SERVER]
+          The server's URL [default: --server or HOD_SERVER]
 
 Options:
       --with-token
-          Read a token from stdin instead of getting one through the browser: a personal token (kiln_pat_) or the admin token
+          Read a token from stdin instead of getting one through the browser: a personal token (hod_pat_) or the admin token
 
       --web
           Get a token through the browser even without a terminal
@@ -288,37 +288,37 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln login https://ci.example.com                     approve a token in the browser
-  kiln login https://ci.example.com --org beta --role read
-  echo "$TOKEN" | kiln login https://ci.example.com --with-token
+  hod login https://ci.example.com                     approve a token in the browser
+  hod login https://ci.example.com --org beta --role read
+  echo "$TOKEN" | hod login https://ci.example.com --with-token
 ```
 
-## kiln logout
+## hod logout
 
 ```text
 Forget a saved server and revoke its personal tokens
 
-Usage: kiln logout [URL]
+Usage: hod logout [URL]
 
 Arguments:
   [URL]
@@ -329,12 +329,12 @@ Options:
           Print help
 ```
 
-## kiln token
+## hod token
 
 ```text
 Personal tokens: create one through the browser, list and revoke them
 
-Usage: kiln token [OPTIONS] <COMMAND>
+Usage: hod token [OPTIONS] <COMMAND>
 
 Commands:
   create  Get a personal token through the browser and print it, once
@@ -348,36 +348,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln token create
+## hod token create
 
 ```text
 Get a personal token through the browser and print it, once
 
-Usage: kiln token create [OPTIONS]
+Usage: hod token create [OPTIONS]
 
 Options:
       --name <NAME>
-          What it is for [default: kiln token on <this machine>]
+          What it is for [default: hod token on <this machine>]
 
       --role <ROLE>
           The most the token may do [default: the most your org role allows]
@@ -399,36 +399,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln token create --role run --days 7 > token.txt
-  kiln token create --name deploy-bot --role read
+  hod token create --role run --days 7 > token.txt
+  hod token create --name deploy-bot --role read
 ```
 
-## kiln token list
+## hod token list
 
 ```text
 List your personal tokens in the org, without their secrets
 
-Usage: kiln token list [OPTIONS]
+Usage: hod token list [OPTIONS]
 
 Options:
       --all
@@ -449,36 +449,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln token revoke
+## hod token revoke
 
 ```text
 Revoke a personal token: it stops working at once
 
-Usage: kiln token revoke [OPTIONS] <ID>
+Usage: hod token revoke [OPTIONS] <ID>
 
 Arguments:
   <ID>
-          The token's ID, from `kiln token list`
+          The token's ID, from `hod token list`
 
 Options:
   -h, --help
@@ -486,32 +486,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln ui
+## hod ui
 
 ```text
 Open the server's web UI in a browser, already signed in
 
-Usage: kiln ui [OPTIONS]
+Usage: hod ui [OPTIONS]
 
 Options:
       --no-open
@@ -522,32 +522,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln run
+## hod run
 
 ```text
 List, follow, trigger, rerun and cancel a server's runs
 
-Usage: kiln run [OPTIONS] <COMMAND>
+Usage: hod run [OPTIONS] <COMMAND>
 
 Commands:
   list     List recent runs: this checkout's project, or with --all the org's
@@ -565,34 +565,34 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
-To run the pipeline on this machine instead: kiln local run
+To run the pipeline on this machine instead: hod local run
 ```
 
-## kiln run list
+## hod run list
 
 ```text
 List recent runs: this checkout's project, or with --all the org's
 
-Usage: kiln run list [OPTIONS]
+Usage: hod run list [OPTIONS]
 
 Options:
       --project <PROJECT>
@@ -624,41 +624,41 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln run list                         this project's runs
-  kiln run list --all --branch main     the org's runs on main
-  kiln run list -o json | jq '.runs[0]'
+  hod run list                         this project's runs
+  hod run list --all --branch main     the org's runs on main
+  hod run list -o json | jq '.runs[0]'
 ```
 
-## kiln run view
+## hod run view
 
 ```text
 Show a run's jobs and, for failed ones, the failing step
 
-Usage: kiln run view [OPTIONS] [PROJECT#NUMBER]
+Usage: hod run view [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+          The run, as <project>#<number>, for example hod#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
 
 Options:
   -o, --output <OUTPUT>
@@ -676,40 +676,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln view                 the newest run on this branch
-  kiln view kiln#12 -o json
+  hod view                 the newest run on this branch
+  hod view hod#12 -o json
 ```
 
-## kiln run watch
+## hod run watch
 
 ```text
 Follow a run until it ends, then exit with its result
 
-Usage: kiln run watch [OPTIONS] [PROJECT#NUMBER]
+Usage: hod run watch [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
+          The run, as <project>#<number>, for example hod#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
 
 Options:
   -h, --help
@@ -717,40 +717,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12                   follow run 12 of project kiln
+  git push && hod watch && ./deploy   follow the push's run; deploy if it passed
+  hod watch hod#12                   follow run 12 of project hod
 ```
 
-## kiln run logs
+## hod run logs
 
 ```text
 Print a run's job logs; -f follows them until the run ends
 
-Usage: kiln run logs [OPTIONS] [PROJECT#NUMBER]
+Usage: hod run logs [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+          The run, as <project>#<number>, for example hod#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
 
 Options:
       --job <JOB>
@@ -767,36 +767,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln logs --job test      the newest run on this branch, one job
-  kiln logs kiln#12 -f      follow a run until it ends
+  hod logs --job test      the newest run on this branch, one job
+  hod logs hod#12 -f      follow a run until it ends
 ```
 
-## kiln run trigger
+## hod run trigger
 
 ```text
 Start a run: in a checkout, of HEAD on this branch
 
-Usage: kiln run trigger [OPTIONS]
+Usage: hod run trigger [OPTIONS]
 
 Options:
       --repo <REPO>
@@ -823,40 +823,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln run trigger && kiln watch
-  kiln run trigger --repo https://github.com/acme/app --sha <full SHA> --ref main
+  hod run trigger && hod watch
+  hod run trigger --repo https://github.com/acme/app --sha <full SHA> --ref main
 ```
 
-## kiln run rerun
+## hod run rerun
 
 ```text
 Rerun an ended run's failed jobs, or all of them, as its next attempt
 
-Usage: kiln run rerun [OPTIONS] [PROJECT#NUMBER]
+Usage: hod run rerun [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+          The run, as <project>#<number>, for example hod#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
 
 Options:
       --all
@@ -867,36 +867,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln run cancel
+## hod run cancel
 
 ```text
 Cancel a run
 
-Usage: kiln run cancel [OPTIONS] [PROJECT#NUMBER]
+Usage: hod run cancel [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+          The run, as <project>#<number>, for example hod#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
 
 Options:
   -h, --help
@@ -904,36 +904,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln logs
+## hod logs
 
 ```text
-Print a run's job logs; -f follows them until the run ends (kiln run logs)
+Print a run's job logs; -f follows them until the run ends (hod run logs)
 
-Usage: kiln logs [OPTIONS] [PROJECT#NUMBER]
+Usage: hod logs [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+          The run, as <project>#<number>, for example hod#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
 
 Options:
       --job <JOB>
@@ -950,40 +950,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln logs --job test      the newest run on this branch, one job
-  kiln logs kiln#12 -f      follow a run until it ends
+  hod logs --job test      the newest run on this branch, one job
+  hod logs hod#12 -f      follow a run until it ends
 ```
 
-## kiln watch
+## hod watch
 
 ```text
-Follow a run until it ends, then exit with its result (kiln run watch)
+Follow a run until it ends, then exit with its result (hod run watch)
 
-Usage: kiln watch [OPTIONS] [PROJECT#NUMBER]
+Usage: hod watch [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
+          The run, as <project>#<number>, for example hod#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
 
 Options:
   -h, --help
@@ -991,40 +991,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12                   follow run 12 of project kiln
+  git push && hod watch && ./deploy   follow the push's run; deploy if it passed
+  hod watch hod#12                   follow run 12 of project hod
 ```
 
-## kiln view
+## hod view
 
 ```text
-Show a run's jobs and, for failed ones, the failing step (kiln run view)
+Show a run's jobs and, for failed ones, the failing step (hod run view)
 
-Usage: kiln view [OPTIONS] [PROJECT#NUMBER]
+Usage: hod view [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+          The run, as <project>#<number>, for example hod#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
 
 Options:
   -o, --output <OUTPUT>
@@ -1042,40 +1042,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln view                 the newest run on this branch
-  kiln view kiln#12 -o json
+  hod view                 the newest run on this branch
+  hod view hod#12 -o json
 ```
 
-## kiln runner
+## hod runner
 
 ```text
 Run jobs for a server, and manage runner registration tokens
 
-Usage: kiln runner [OPTIONS] <COMMAND>
+Usage: hod runner [OPTIONS] <COMMAND>
 
 Commands:
-  start    Run jobs for a Kiln server with kiln-runner (needs KILN_RUNNER_TOKEN to register)
-  install  Install the server's own kiln-runner for this machine, for `kiln runner start`
+  start    Run jobs for a Hod server with hod-runner (needs HOD_RUNNER_TOKEN to register)
+  install  Install the server's own hod-runner for this machine, for `hod runner start`
   tokens   Create, list and revoke runner registration tokens
   help     Print this message or the help of the given subcommand(s)
 
@@ -1085,72 +1085,72 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln runner start
+## hod runner start
 
 ```text
-Run jobs for a Kiln server with kiln-runner (needs KILN_RUNNER_TOKEN to register)
+Run jobs for a Hod server with hod-runner (needs HOD_RUNNER_TOKEN to register)
 
-Usage: kiln runner start [OPTIONS] [ARGS]...
+Usage: hod runner start [OPTIONS] [ARGS]...
 
 Arguments:
   [ARGS]...
-          Arguments for `kiln-runner start`, such as --labels, --slots and --ephemeral
+          Arguments for `hod-runner start`, such as --labels, --slots and --ephemeral
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
-Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them. Without kiln-runner on PATH, this installs the server's own build first: it asks on a terminal, and elsewhere needs `kiln runner install` first.
+Arguments after `start` go to `hod-runner start`; `hod runner start --help` lists them. Without hod-runner on PATH, this installs the server's own build first: it asks on a terminal, and elsewhere needs `hod runner install` first.
 
 Examples:
-  KILN_RUNNER_TOKEN=kiln_reg_… kiln runner start --server https://ci.example.com
-  kiln runner start --labels linux,amd64,gpu --slots 2
-  kiln runner start --ephemeral          take one job, then exit
+  HOD_RUNNER_TOKEN=hod_reg_… hod runner start --server https://ci.example.com
+  hod runner start --labels linux,amd64,gpu --slots 2
+  hod runner start --ephemeral          take one job, then exit
 ```
 
-## kiln runner install
+## hod runner install
 
 ```text
-Install the server's own kiln-runner for this machine, for `kiln runner start`
+Install the server's own hod-runner for this machine, for `hod runner start`
 
-Usage: kiln runner install [OPTIONS]
+Usage: hod runner install [OPTIONS]
 
 Options:
   -h, --help
@@ -1158,32 +1158,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln runner tokens
+## hod runner tokens
 
 ```text
 Create, list and revoke runner registration tokens
 
-Usage: kiln runner tokens [OPTIONS] <COMMAND>
+Usage: hod runner tokens [OPTIONS] <COMMAND>
 
 Commands:
   create  Create a registration token and print its secret, once
@@ -1197,32 +1197,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln runner tokens create
+## hod runner tokens create
 
 ```text
 Create a registration token and print its secret, once
 
-Usage: kiln runner tokens create [OPTIONS]
+Usage: hod runner tokens create [OPTIONS]
 
 Options:
       --pool <POOL>
@@ -1241,32 +1241,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln runner tokens list
+## hod runner tokens list
 
 ```text
 List registration tokens, without their secrets
 
-Usage: kiln runner tokens list [OPTIONS]
+Usage: hod runner tokens list [OPTIONS]
 
 Options:
   -o, --output <OUTPUT>
@@ -1284,36 +1284,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln runner tokens revoke
+## hod runner tokens revoke
 
 ```text
 Delete a registration token; runners that used it keep running
 
-Usage: kiln runner tokens revoke [OPTIONS] <ID>
+Usage: hod runner tokens revoke [OPTIONS] <ID>
 
 Arguments:
   <ID>
-          The token's ID, from `kiln runner tokens list`
+          The token's ID, from `hod runner tokens list`
 
 Options:
   -h, --help
@@ -1321,35 +1321,35 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln github
+## hod github
 
 ```text
-Connect a Kiln server to GitHub: `kiln github setup` registers its GitHub App
+Connect a Hod server to GitHub: `hod github setup` registers its GitHub App
 
-Usage: kiln github [OPTIONS] <COMMAND>
+Usage: hod github [OPTIONS] <COMMAND>
 
 Commands:
-  setup  Register a GitHub App for a Kiln server (GitHub's manifest flow) and write its credentials for the server's config. --server is the server's public URL, which GitHub sends webhooks to
+  setup  Register a GitHub App for a Hod server (GitHub's manifest flow) and write its credentials for the server's config. --server is the server's public URL, which GitHub sends webhooks to
   help   Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1358,39 +1358,39 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln github setup
+## hod github setup
 
 ```text
-Register a GitHub App for a Kiln server (GitHub's manifest flow) and write its credentials for the server's config. --server is the server's public URL, which GitHub sends webhooks to
+Register a GitHub App for a Hod server (GitHub's manifest flow) and write its credentials for the server's config. --server is the server's public URL, which GitHub sends webhooks to
 
-Usage: kiln github setup [OPTIONS]
+Usage: hod github setup [OPTIONS]
 
 Options:
       --github-org <ORG>
           Register the App under this GitHub organization [default: your personal account]
 
       --name <NAME>
-          The App's name, unique on GitHub (you can change it before creating the App) [default: Kiln and the server's host]
+          The App's name, unique on GitHub (you can change it before creating the App) [default: Hod and the server's host]
 
       --webhook-url <URL>
           Send webhooks here instead of to the server, such as a relay that forwards them to a server GitHub can't reach
@@ -1413,32 +1413,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln webhook
+## hod webhook
 
 ```text
 See the webhook deliveries a server received
 
-Usage: kiln webhook [OPTIONS] <COMMAND>
+Usage: hod webhook [OPTIONS] <COMMAND>
 
 Commands:
   deliveries  List the webhook deliveries the server received, and what each did
@@ -1450,32 +1450,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln webhook deliveries
+## hod webhook deliveries
 
 ```text
 List the webhook deliveries the server received, and what each did
 
-Usage: kiln webhook deliveries [OPTIONS]
+Usage: hod webhook deliveries [OPTIONS]
 
 Options:
       --limit <LIMIT>
@@ -1498,32 +1498,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule
+## hod schedule
 
 ```text
 Run a project's pipeline on a cron: create, list, pause and run schedules
 
-Usage: kiln schedule [OPTIONS] <COMMAND>
+Usage: hod schedule [OPTIONS] <COMMAND>
 
 Commands:
   list     List schedules: when each fires next and what its last fire did
@@ -1543,32 +1543,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule list
+## hod schedule list
 
 ```text
 List schedules: when each fires next and what its last fire did
 
-Usage: kiln schedule list [OPTIONS]
+Usage: hod schedule list [OPTIONS]
 
 Options:
       --project <PROJECT>
@@ -1592,32 +1592,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule view
+## hod schedule view
 
 ```text
 Show one schedule
 
-Usage: kiln schedule view [OPTIONS] <NAME>
+Usage: hod schedule view [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1642,36 +1642,36 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule create
+## hod schedule create
 
 ```text
 Create a schedule; every pipeline runs on its project's schedules
 
-Usage: kiln schedule create [OPTIONS] --cron <CRON> <NAME>
+Usage: hod schedule create [OPTIONS] --cron <CRON> <NAME>
 
 Arguments:
   <NAME>
-          Its name: event.name and KILN_SCHEDULE in its runs
+          Its name: event.name and HOD_SCHEDULE in its runs
 
 Options:
       --cron <CRON>
@@ -1716,40 +1716,40 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln schedule create nightly --cron '0 3 * * *'
-  kiln schedule create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
-  kiln schedule create release-check --cron @daily --branch release/1.x --only-if-changed
+  hod schedule create nightly --cron '0 3 * * *'
+  hod schedule create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
+  hod schedule create release-check --cron @daily --branch release/1.x --only-if-changed
 
 H in a field is one value hashed from the schedule, the same every time:
 'H 3 * * *' fires at one fixed minute past 3, so schedules spread out.
 ```
 
-## kiln schedule edit
+## hod schedule edit
 
 ```text
 Change a schedule; flags not given stay as they are
 
-Usage: kiln schedule edit [OPTIONS] <NAME>
+Usage: hod schedule edit [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1794,32 +1794,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule delete
+## hod schedule delete
 
 ```text
 Delete a schedule; its runs stay
 
-Usage: kiln schedule delete [OPTIONS] <NAME>
+Usage: hod schedule delete [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1844,32 +1844,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule pause
+## hod schedule pause
 
 ```text
 Stop a schedule firing until it is resumed
 
-Usage: kiln schedule pause [OPTIONS] <NAME>
+Usage: hod schedule pause [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1894,32 +1894,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule resume
+## hod schedule resume
 
 ```text
 Resume a paused schedule from its next slot; missed slots don't run
 
-Usage: kiln schedule resume [OPTIONS] <NAME>
+Usage: hod schedule resume [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1944,32 +1944,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule run
+## hod schedule run
 
 ```text
 Run a schedule now, paused or not
 
-Usage: kiln schedule run [OPTIONS] <NAME>
+Usage: hod schedule run [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1994,32 +1994,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln schedule history
+## hod schedule history
 
 ```text
 A schedule's fires, newest first: skipped and failed slots too
 
-Usage: kiln schedule history [OPTIONS] <NAME>
+Usage: hod schedule history [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -2049,32 +2049,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln secret
+## hod secret
 
 ```text
 Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
-Usage: kiln secret [OPTIONS] <COMMAND>
+Usage: hod secret [OPTIONS] <COMMAND>
 
 Commands:
   list    List secrets, without values: what this checkout's project sees, or the whole org's
@@ -2089,32 +2089,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln secret list
+## hod secret list
 
 ```text
 List secrets, without values: what this checkout's project sees, or the whole org's
 
-Usage: kiln secret list [OPTIONS]
+Usage: hod secret list [OPTIONS]
 
 Options:
       --project <PROJECT>
@@ -2138,32 +2138,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln secret set
+## hod secret set
 
 ```text
 Store a secret, or replace its value
 
-Usage: kiln secret set [OPTIONS] <NAME>
+Usage: hod secret set [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -2177,7 +2177,7 @@ Options:
           Release it only to runs this CEL rule holds for, such as 'event.is_default_branch'; "" for none [default: the current rule]
 
       --component <NAME>
-          Release it only to steps running this published component (such as kiln/deploy), with no env: or dir: of their own; repeat for several [default: the current ones]
+          Release it only to steps running this published component (such as hod/deploy), with no env: or dir: of their own; repeat for several [default: the current ones]
 
       --no-components
           Release it to any step granted it again
@@ -2203,41 +2203,41 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 The value is read from --file, else from stdin, else asked for:
-  kiln secret set NPM_TOKEN < token.txt
-  gh auth token | kiln secret set GH_TOKEN --org-wide
-  kiln secret set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
+  hod secret set NPM_TOKEN < token.txt
+  gh auth token | hod secret set GH_TOKEN --org-wide
+  hod secret set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
 
 From stdin, one trailing newline is dropped; a --file is taken as it is.
 A rule is CEL over the run's event; the secret is released only to runs it
 holds for.
 ```
 
-## kiln secret edit
+## hod secret edit
 
 ```text
 Change a secret's rule, keeping its value
 
-Usage: kiln secret edit [OPTIONS] <--rule <CEL>|--no-rule> <NAME>
+Usage: hod secret edit [OPTIONS] <--rule <CEL>|--no-rule> <NAME>
 
 Arguments:
   <NAME>
@@ -2271,32 +2271,32 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln secret delete
+## hod secret delete
 
 ```text
 Delete a secret
 
-Usage: kiln secret delete [OPTIONS] <NAME>
+Usage: hod secret delete [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -2314,38 +2314,38 @@ Options:
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 ```
 
-## kiln component
+## hod component
 
 ```text
-Write, test and publish step components, and lock the published ones a pipeline uses (kiln.lock)
+Write, test and publish step components, and lock the published ones a pipeline uses (hod.lock)
 
-Usage: kiln component <COMMAND>
+Usage: hod component <COMMAND>
 
 Commands:
   init     Write a new component: a component.yaml with an example, and an entrypoint script
   test     Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
   publish  Publish a component to an OCI registry, signed with a P-256 key (design/components.md, section 8)
-  update   Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
+  update   Resolve the published components the pipeline uses and write hod.lock: the highest version in each range that is signed and, for third-party components, 3 days old
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2353,12 +2353,12 @@ Options:
           Print help
 ```
 
-## kiln component init
+## hod component init
 
 ```text
 Write a new component: a component.yaml with an example, and an entrypoint script
 
-Usage: kiln component init [OPTIONS] <DIR>
+Usage: hod component init [OPTIONS] <DIR>
 
 Arguments:
   <DIR>
@@ -2378,16 +2378,16 @@ Options:
           Print help (see a summary with '-h')
 
 Examples:
-  kiln component init .kiln/components/setup-tool
-  kiln component init .kiln/components/notify --runs container
+  hod component init .hod/components/setup-tool
+  hod component init .hod/components/notify --runs container
 ```
 
-## kiln component test
+## hod component test
 
 ```text
 Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
 
-Usage: kiln component test [OPTIONS] [DIR]
+Usage: hod component test [OPTIONS] [DIR]
 
 Arguments:
   [DIR]
@@ -2411,16 +2411,16 @@ Options:
           Print help
 
 Examples:
-  kiln component test .kiln/components/setup-tool
-  kiln component test .kiln/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN
+  hod component test .hod/components/setup-tool
+  hod component test .hod/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN
 ```
 
-## kiln component publish
+## hod component publish
 
 ```text
 Publish a component to an OCI registry, signed with a P-256 key (design/components.md, section 8)
 
-Usage: kiln component publish [OPTIONS] --to <REPOSITORY:VERSION> [DIR]
+Usage: hod component publish [OPTIONS] --to <REPOSITORY:VERSION> [DIR]
 
 Arguments:
   [DIR]
@@ -2442,21 +2442,21 @@ Options:
           Print help
 
 Examples:
-  kiln component publish components/setup-go --to ghcr.io/acme/components/setup-go:1.2.0 --key signing.pem
-  kiln component publish . --to localhost:5000/tools/notify:0.1.0 --no-sign
+  hod component publish components/setup-go --to ghcr.io/acme/components/setup-go:1.2.0 --key signing.pem
+  hod component publish . --to localhost:5000/tools/notify:0.1.0 --no-sign
 
 The key is a P-256 key in PEM (openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256).
 For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
 `cosign sign` (v3) on the printed digest. Credentials come from ~/.docker/config.json
-(without credential helpers), or KILN_REGISTRY_AUTH=user:token for the --to registry.
+(without credential helpers), or HOD_REGISTRY_AUTH=user:token for the --to registry.
 ```
 
-## kiln component update
+## hod component update
 
 ```text
-Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
+Resolve the published components the pipeline uses and write hod.lock: the highest version in each range that is signed and, for third-party components, 3 days old
 
-Usage: kiln component update [OPTIONS] [REFS]...
+Usage: hod component update [OPTIONS] [REFS]...
 
 Arguments:
   [REFS]...
@@ -2464,7 +2464,7 @@ Arguments:
 
 Options:
   -f, --file <FILE>
-          Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
+          Pipeline file [default: .hod/pipeline.yaml in the current directory or the repository root]
 
       --signer <SIGNER>
           Who may sign the third-party components: key:<PEM file>, keyless:<issuer>=<identity glob>, or unsigned; repeat for several
@@ -2473,52 +2473,52 @@ Options:
           Take versions younger than the cooldown, for an urgent fix
 
       --reason <TEXT>
-          Why the cooldown was skipped; recorded in kiln.lock
+          Why the cooldown was skipped; recorded in hod.lock
 
       --verify
-          Change nothing; fail if kiln.lock isn't what update would write
+          Change nothing; fail if hod.lock isn't what update would write
 
   -h, --help
           Print help
 
 Server options:
       --server <URL>
-          Kiln server URL
+          Hod server URL
 
-          [env: KILN_SERVER]
+          [env: HOD_SERVER]
 
       --org <ORG>
           Org [default: the server's org]
 
-          [env: KILN_ORG]
+          [env: HOD_ORG]
 
       --ca-cert <FILE>
           A CA certificate (PEM) to trust for the server, besides the system's
 
-          [env: KILN_CA_CERT]
+          [env: HOD_CA_CERT]
 
       --insecure-http
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
-          [env: KILN_INSECURE_HTTP]
+          [env: HOD_INSECURE_HTTP]
 
 Examples:
-  kiln component update
-  kiln component update kiln/setup-go@v1
-  kiln component update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
-  kiln component update --now --reason "CVE-2026-1234 fix"
-  kiln component update --verify      in CI: fail if kiln.lock isn't current
+  hod component update
+  hod component update hod/setup-go@v1
+  hod component update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
+  hod component update --now --reason "CVE-2026-1234 fix"
+  hod component update --verify      in CI: fail if hod.lock isn't current
 
 A locked version whose tag now points at another digest is refused: a moved
 tag is a probable compromise, not an update.
 ```
 
-## kiln completion
+## hod completion
 
 ```text
 Print the line that turns on shell completion, with run numbers and job names from the server
 
-Usage: kiln completion <SHELL>
+Usage: hod completion <SHELL>
 
 Arguments:
   <SHELL>
@@ -2531,16 +2531,16 @@ Options:
           Print help
 
 Examples:
-  source <(kiln completion bash)    try it in this shell
-  kiln completion zsh >> ~/.zshrc   for every new shell
+  source <(hod completion bash)    try it in this shell
+  hod completion zsh >> ~/.zshrc   for every new shell
 ```
 
-## kiln version
+## hod version
 
 ```text
 Print the version
 
-Usage: kiln version
+Usage: hod version
 
 Options:
   -h, --help

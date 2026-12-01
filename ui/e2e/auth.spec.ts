@@ -63,7 +63,7 @@ test('an owner invites someone, who joins through the link', async ({ page, brow
   await page.getByLabel('Role', { exact: true }).selectOption('member')
   await page.getByRole('button', { name: 'Make an invite link' }).click()
   const link = (await page.getByTestId('secret').textContent()) ?? ''
-  expect(link).toMatch(/\/invite#kiln_inv_/)
+  expect(link).toMatch(/\/invite#hod_inv_/)
 
   // Someone new, in another browser: signed out, the link sends them to
   // sign in and back, then they join.
@@ -103,7 +103,7 @@ test('a personal token is made on /account and shown once', async ({ page }) => 
   await page.getByRole('button', { name: 'New token' }).click()
   await page.getByLabel('Name').fill('laptop')
   await page.getByRole('button', { name: 'Make the token' }).click()
-  await expect(page.getByTestId('secret')).toHaveText(/^kiln_pat_/)
+  await expect(page.getByTestId('secret')).toHaveText(/^hod_pat_/)
   await expect(page.getByTestId('token-laptop')).toBeVisible()
   await page.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByTestId('secret')).toHaveCount(0)

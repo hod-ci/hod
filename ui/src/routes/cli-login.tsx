@@ -1,4 +1,4 @@
-// `kiln login`'s consent page (design/auth.md, section 6): the CLI opens
+// `hod login`'s consent page (design/auth.md, section 6): the CLI opens
 // it with the port it listens on, a state and a PKCE challenge, and the
 // token it asks for. Approving makes a one-time code and sends the browser
 // back to the CLI on 127.0.0.1, which trades the code for the token. The
@@ -10,7 +10,7 @@ import { api, call, isUnauthorized, type Schemas } from '~/api/client'
 import { currentSessionQuery } from '~/api/queries'
 import { isReauth } from '~/api/reauth'
 import { Button } from '~/components/Button'
-import { KilnMark } from '~/components/KilnMark'
+import { Mark } from '~/components/Mark'
 import { ErrorPanel } from '~/components/Panels'
 import { Centered } from './__root'
 
@@ -35,7 +35,7 @@ export const Route = createFileRoute('/cli-login')({
       port: Number(str(s.port)),
       state: str(s.state),
       code_challenge: str(s.code_challenge),
-      name: str(s.name) || 'kiln',
+      name: str(s.name) || 'hod',
     }
     if (str(s.org)) out.org = str(s.org)
     const role = str(s.role) as TokenRole
@@ -101,8 +101,8 @@ function CliLogin() {
     return (
       <Centered>
         <ErrorPanel
-          title="This link isn't from kiln login"
-          error="Run kiln login again, and open the address it prints."
+          title="This link isn't from hod login"
+          error="Run hod login again, and open the address it prints."
         />
       </Centered>
     )
@@ -121,12 +121,12 @@ function CliLogin() {
   return (
     <Centered>
       <div className="mb-4 flex items-center gap-2">
-        <KilnMark className="size-6" />
-        <h1 className="font-semibold text-[17px]">Log in to the Kiln CLI?</h1>
+        <Mark className="size-6" />
+        <h1 className="font-semibold text-[17px]">Log in to the Hod CLI?</h1>
       </div>
       <p className="text-secondary">
         <span className="font-medium text-primary">{search.name}</span> asks for a personal token.
-        Approve only if you just ran <code className="font-mono text-primary">kiln login</code>{' '}
+        Approve only if you just ran <code className="font-mono text-primary">hod login</code>{' '}
         yourself.
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 py-2 text-[13px]">

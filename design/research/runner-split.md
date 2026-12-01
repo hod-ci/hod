@@ -1,37 +1,37 @@
-# Splitting the runner out of `kiln`
+# Splitting the runner out of `hod`
 
-Research for one phase with three parts: move the runner into its own binary behind `kiln runner`, split the generated proto code along the same line, and keep CEL type checking out of the runner. Researched 2026-11-26.
+Research for one phase with three parts: move the runner into its own binary behind `hod runner`, split the generated proto code along the same line, and keep CEL type checking out of the runner. Researched 2026-11-26.
 
-**Decided and built 2026-11-26** (section 4; [ADR-0007](../adr/0007-rust.md), `crates/kiln-runner`, `crates/kiln-runner-proto`): an auto-installed runner comes from the Kiln server, over public download routes; the CLI prompts on a terminal and otherwise fails with the fix; the runner protocol gets its own crate and buf module; an installed runner doesn't update itself in this phase.
+**Decided and built 2026-11-26** (section 4; [ADR-0007](../adr/0007-rust.md), `crates/hod-runner`, `crates/hod-runner-proto`): an auto-installed runner comes from the Hod server, over public download routes; the CLI prompts on a terminal and otherwise fails with the fix; the runner protocol gets its own crate and buf module; an installed runner doesn't update itself in this phase.
 
 ## 1. Where the code stands
 
-- **One binary, two roles.** [ADR-0007](../adr/0007-rust.md) decided that `kiln` is both the CLI and the runner, "so one binary keeps laptops and CI on the same engine version and gives runner machines one thing to install". The split changes that ADR in place.
-- **The runner is about 3,100 lines** in `crates/kiln/src/runner/`: the supervisor, the job process (`kiln runner job`, hidden, started with `current_exe()`), identity, sources, archives and the pipe. It shares only `signals.rs` (38 lines) and `tls.rs` (125 lines) with the rest of the CLI.
-- **`kiln runner start` reuses `kiln login`.** `runner.rs` resolves the saved server URL and its TLS settings (`--ca-cert`, `--insecure-http`) before starting the supervisor. A separate binary has to receive those somehow.
-- **`kiln runner tokens` is an API client** (REST, `runner_tokens.rs`). It stays in the CLI.
-- **What the protos are.** The public API is REST (`api/openapi.json`, `kiln-api`), not protobuf. The protos describe:
+- **One binary, two roles.** [ADR-0007](../adr/0007-rust.md) decided that `hod` is both the CLI and the runner, "so one binary keeps laptops and CI on the same engine version and gives runner machines one thing to install". The split changes that ADR in place.
+- **The runner is about 3,100 lines** in `crates/hod/src/runner/`: the supervisor, the job process (`hod runner job`, hidden, started with `current_exe()`), identity, sources, archives and the pipe. It shares only `signals.rs` (38 lines) and `tls.rs` (125 lines) with the rest of the CLI.
+- **`hod runner start` reuses `hod login`.** `runner.rs` resolves the saved server URL and its TLS settings (`--ca-cert`, `--insecure-http`) before starting the supervisor. A separate binary has to receive those somehow.
+- **`hod runner tokens` is an API client** (REST, `runner_tokens.rs`). It stays in the CLI.
+- **What the protos are.** The public API is REST (`api/openapi.json`, `hod-api`), not protobuf. The protos describe:
 
   | File | Package | What it is | Who uses it | Compatibility |
   |---|---|---|---|---|
-  | `pipeline.proto` | `kiln.v1` | The pipeline IR | CLI, runner, server, CEL | Stored in `runs.pipeline_ir`: field numbers never change |
-  | `event.proto` | `kiln.v1` | The trigger event | CLI, server, CEL | Stored in `runs.event`: never change |
-  | `runner.proto` | `kiln.v1` | The runner protocol and `RunnerService` | Server and runner, plus five step-event types the engine uses | Additive from the first release |
-  | `job_process.proto` | `kiln.internal.v1` | Supervisor ↔ job process pipe | The runner only | Free: both ends are one binary |
+  | `pipeline.proto` | `hod.v1` | The pipeline IR | CLI, runner, server, CEL | Stored in `runs.pipeline_ir`: field numbers never change |
+  | `event.proto` | `hod.v1` | The trigger event | CLI, server, CEL | Stored in `runs.event`: never change |
+  | `runner.proto` | `hod.v1` | The runner protocol and `RunnerService` | Server and runner, plus five step-event types the engine uses | Additive from the first release |
+  | `job_process.proto` | `hod.internal.v1` | Supervisor ↔ job process pipe | The runner only | Free: both ends are one binary |
 
-- **The engine uses five types from `runner.proto`.** `StepStarted`, `StepFinished`, `StepOutcome`, `ServiceReady` and `ServiceExited` are used in `kiln-engine` and by `kiln run`'s console. They are job events, not protocol, and have to move before `runner.proto` can leave the CLI's build.
-- **No runner-protocol message is stored.** `kiln-store` has its own Rust `RunnerInfo` and `StepStarted` types. Renaming `runner.proto`'s package changes nothing on disk.
-- **CEL in the runner.** `kiln_cel::Checker` (cel-go in wasmtime) is used only by `kiln_pipeline::compile`, which runs in the CLI (`load` in `main.rs`) and in the server (`trigger.rs` and `api/secrets.rs`). The runner gets a compiled IR and only *evaluates* expressions, with `Evaluator` (cel-rust) and `Reflector` (prost-reflect). **The runner never type-checks.** wasmtime is linked in only because `kiln-cel` is one crate.
-- **Dependency counts** (`cargo tree -e normal`, unique crates, the current `kiln` binary):
+- **The engine uses five types from `runner.proto`.** `StepStarted`, `StepFinished`, `StepOutcome`, `ServiceReady` and `ServiceExited` are used in `hod-engine` and by `hod run`'s console. They are job events, not protocol, and have to move before `runner.proto` can leave the CLI's build.
+- **No runner-protocol message is stored.** `hod-store` has its own Rust `RunnerInfo` and `StepStarted` types. Renaming `runner.proto`'s package changes nothing on disk.
+- **CEL in the runner.** `hod_cel::Checker` (cel-go in wasmtime) is used only by `hod_pipeline::compile`, which runs in the CLI (`load` in `main.rs`) and in the server (`trigger.rs` and `api/secrets.rs`). The runner gets a compiled IR and only *evaluates* expressions, with `Evaluator` (cel-rust) and `Reflector` (prost-reflect). **The runner never type-checks.** wasmtime is linked in only because `hod-cel` is one crate.
+- **Dependency counts** (`cargo tree -e normal`, unique crates, the current `hod` binary):
 
   | Build | Crates |
   |---|---|
-  | `kiln` today | 305 |
+  | `hod` today | 305 |
   | without wasmtime and wasmtime-wasi | 237 (−68, including Cranelift) |
   | without connectrpc and ed25519-dalek (the runner-only parts) | 294 (−11) |
   | without both | 217 |
 
-  So **the split barely shrinks the CLI** (`kiln run` keeps the engine, executor and checker). What it shrinks is **the runner**, by dropping the checker. Binary sizes weren't measured. That needs a release build of each.
+  So **the split barely shrinks the CLI** (`hod run` keeps the engine, executor and checker). What it shrinks is **the runner**, by dropping the checker. Binary sizes weren't measured. That needs a release build of each.
 
 ### Corrections to what I said earlier
 
@@ -65,7 +65,7 @@ Research for one phase with three parts: move the runner into its own binary beh
 
 Two patterns stand out:
 1. **Self-hosted CI servers serve their own agent** (Jenkins, TeamCity, Azure DevOps Server, and Concourse for its CLI). The server always holds the matching build, it works air-gapped, and nothing needs credentials for a release host.
-2. **Version matching is enforced with protocol versions or capabilities, not exact versions** (Woodpecker's protocol check, GitLab's major.minor, Kiln's capabilities). Kiln already has the second pattern.
+2. **Version matching is enforced with protocol versions or capabilities, not exact versions** (Woodpecker's protocol check, GitLab's major.minor, Hod's capabilities). Hod already has the second pattern.
 
 ### Verifying a download
 
@@ -77,42 +77,42 @@ Two patterns stand out:
 
 ## 3. Findings per part
 
-### 3.1 The runner binary and the `kiln runner` forwarding command
+### 3.1 The runner binary and the `hod runner` forwarding command
 
-- **The CLI keeps `kiln runner start` as a real clap subcommand** that forwards its arguments (`trailing_var_arg` plus `allow_hyphen_values`). Then `--help`, completion and the install prompt work before the runner exists, which Docker's "unknown command" doesn't do.
-- **The CLI passes what it resolved**: the server URL and its TLS settings from `kiln login`, as flags or environment variables. Then `kiln-runner` doesn't need to read the CLI's config.
+- **The CLI keeps `hod runner start` as a real clap subcommand** that forwards its arguments (`trailing_var_arg` plus `allow_hyphen_values`). Then `--help`, completion and the install prompt work before the runner exists, which Docker's "unknown command" doesn't do.
+- **The CLI passes what it resolved**: the server URL and its TLS settings from `hod login`, as flags or environment variables. Then `hod-runner` doesn't need to read the CLI's config.
 - **Hand over with `exec`** (`std::os::unix::process::CommandExt::exec`), so the runner owns signals and graceful shutdown, and systemd or Docker see one process. Runners ship for Linux only today. Windows has no `exec` and would need a child process that forwards Ctrl-C.
-- **Lookup order**: `kiln-runner` on `PATH`, then the CLI's install directory (`$XDG_DATA_HOME/kiln/runner/<version>/kiln-runner`). Production images and packages ship `kiln-runner` directly and never download anything.
-- **The install prompt only appears on a TTY** (the CLI plan says no command prompts when piped). Otherwise the command fails with the fix: `kiln runner install`, or `--yes` / an environment variable, following Azure's `yes_without_prompt`.
+- **Lookup order**: `hod-runner` on `PATH`, then the CLI's install directory (`$XDG_DATA_HOME/hod/runner/<version>/hod-runner`). Production images and packages ship `hod-runner` directly and never download anything.
+- **The install prompt only appears on a TTY** (the CLI plan says no command prompts when piped). Otherwise the command fails with the fix: `hod runner install`, or `--yes` / an environment variable, following Azure's `yes_without_prompt`.
 - **Which version**: the server's (`ServerInfo.version`). If the server is unreachable, the CLI's own version, with a warning.
-- **The job process** becomes `kiln-runner job`, still started with `current_exe()`.
-- **Packaging changes**: `.kiln/dist.sh` builds and archives both binaries, `install.sh` stays CLI-only, the `Dockerfile` copies `kiln-runner`, the runner service in `compose.yaml` runs `kiln-runner start`, and the docs that say `kiln runner start` keep working as written.
+- **The job process** becomes `hod-runner job`, still started with `current_exe()`.
+- **Packaging changes**: `.hod/dist.sh` builds and archives both binaries, `install.sh` stays CLI-only, the `Dockerfile` copies `hod-runner`, the runner service in `compose.yaml` runs `hod-runner start`, and the docs that say `hod runner start` keep working as written.
 
 ### 3.2 Splitting the proto code
 
-- **Move the five step-event types** from `runner.proto` into a shared IR file in `kiln.v1` (built as `proto/kiln/v1/step.proto`). Their full names stay `kiln.v1.StepStarted` and so on, so the CEL declarations and the engine don't change.
-- **Give the runner protocol its own package**, `kiln.runner.v1`, and put the job-process protocol next to it (`kiln.runner.internal.v1` or in the same package). Neither is stored, and both are still pre-release and change freely (memory: no `reserved` before release).
-- **buffa can generate across crates**: `protoc-gen-buffa` takes `extern_path=.kiln.v1=::kiln_proto::kiln::v1`, and connect-rust's codegen requires every message type to resolve through buffa's extern paths. A `kiln-runner-proto` crate can therefore refer to `kiln_proto`'s IR types without generating them twice. One limit: lazy views of extern types stay eager.
+- **Move the five step-event types** from `runner.proto` into a shared IR file in `hod.v1` (built as `proto/hod/v1/step.proto`). Their full names stay `hod.v1.StepStarted` and so on, so the CEL declarations and the engine don't change.
+- **Give the runner protocol its own package**, `hod.runner.v1`, and put the job-process protocol next to it (`hod.runner.internal.v1` or in the same package). Neither is stored, and both are still pre-release and change freely (memory: no `reserved` before release).
+- **buffa can generate across crates**: `protoc-gen-buffa` takes `extern_path=.hod.v1=::hod_proto::hod::v1`, and connect-rust's codegen requires every message type to resolve through buffa's extern paths. A `hod-runner-proto` crate can therefore refer to `hod_proto`'s IR types without generating them twice. One limit: lazy views of extern types stay eager.
 - **buf v2 can hold one module per directory**, each with its own `breaking` rules. That would let buf enforce what is now only written in docs: the IR is never broken, the runner protocol is additive after the release, the job process is free.
 - **A lighter alternative** is one crate with the runner package behind a cargo feature. The compile savings are the same, but there's no separate buf module and no crate boundary. With the runner moving to its own crate, the separate crate is the cleaner fit.
 - **`descriptors.binpb`** (for CEL and reflection) only needs the IR packages, so it gets smaller too.
 
 ### 3.3 CEL in the runner
 
-- Split `kiln-cel`'s checker behind a cargo feature (for example `check`, on by default), and the same for `kiln_pipeline::compile`. `kiln-runner` depends on both without the feature, and the CLI and server keep it.
-- This takes wasmtime, wasmtime-wasi and Cranelift out of the runner: 68 of its 305 crates, including the slowest to build. `kiln-cel`'s `build.rs` also stops needing Go or `KILN_CELCHECK_WASM` for runner builds.
-- Cargo's feature unification is per build: `cargo build -p kiln-runner` alone gets the runner without the checker, but a workspace build with the CLI turns it on everywhere. Release builds use `-p`, and a CI check (`cargo tree -p kiln-runner -i wasmtime` must find nothing) keeps it that way.
+- Split `hod-cel`'s checker behind a cargo feature (for example `check`, on by default), and the same for `hod_pipeline::compile`. `hod-runner` depends on both without the feature, and the CLI and server keep it.
+- This takes wasmtime, wasmtime-wasi and Cranelift out of the runner: 68 of its 305 crates, including the slowest to build. `hod-cel`'s `build.rs` also stops needing Go or `HOD_CELCHECK_WASM` for runner builds.
+- Cargo's feature unification is per build: `cargo build -p hod-runner` alone gets the runner without the checker, but a workspace build with the CLI turns it on everywhere. Release builds use `-p`, and a CI check (`cargo tree -p hod-runner -i wasmtime` must find nothing) keeps it that way.
 - **Out of scope, worth an issue**: wasmtime can run precompiled `.cwasm` modules with only the `runtime` feature, without Cranelift. Compiling celcheck at build time would remove Cranelift from the CLI and server binaries too. Costs: `Module::deserialize` is `unsafe` (only for bytes we built), the artifact is tied to one wasmtime version and target, and the build gains a compile step per target.
 
 ## 4. Choices for the user
 
 1. **Where an auto-installed runner comes from.**
-   - *From the Kiln server* (Jenkins, TeamCity, Azure DevOps Server, Concourse): always the matching version, works air-gapped, needs no GitHub credentials (the repository is private, so `install.sh` needs `gh` or a token today). Cost: the server image carries the runner for each architecture, and the server gains a download endpoint.
+   - *From the Hod server* (Jenkins, TeamCity, Azure DevOps Server, Concourse): always the matching version, works air-gapped, needs no GitHub credentials (the repository is private, so `install.sh` needs `gh` or a token today). Cost: the server image carries the runner for each architecture, and the server gains a download endpoint.
    - *From GitHub releases* (gh extensions, Docker plugins by package): nothing new on the server, but it needs GitHub access, and air-gapped sites install by hand.
    - Recommendation: from the server, with GitHub releases and packages as the manual path.
 2. **The prompt default.** Azure prompts by default and offers a silent mode for scripts. Recommendation: the same, prompting on a TTY and failing with the fix elsewhere.
-3. **The proto shape.** A separate `kiln-runner-proto` crate and buf module (recommended), or one crate with a feature.
-4. **Updating an installed runner.** TeamCity and GitHub update themselves, GitLab and Buildkite leave it to the operator. Recommendation: not in this phase. `kiln runner start` installs the server's version next to an older one and uses it. A running runner never replaces itself, which goes in Linear as a follow-up.
+3. **The proto shape.** A separate `hod-runner-proto` crate and buf module (recommended), or one crate with a feature.
+4. **Updating an installed runner.** TeamCity and GitHub update themselves, GitLab and Buildkite leave it to the operator. Recommendation: not in this phase. `hod runner start` installs the server's version next to an older one and uses it. A running runner never replaces itself, which goes in Linear as a follow-up.
 
 ## Sources
 

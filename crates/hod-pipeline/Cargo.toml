@@ -1,0 +1,29 @@
+[package]
+name = "hod-pipeline"
+description = "Compiles .hod/pipeline.yaml into the pipeline IR, type-checks its CEL, evaluates it, and plans runs"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[features]
+default = ["compile"]
+# The YAML compiler and its CEL type checks (`compile`), with hod-cel's
+# checker. Evaluating a compiled pipeline needs no feature: the runner leaves
+# it off.
+compile = ["hod-cel/check"]
+
+[dependencies]
+buffa.workspace = true
+hod-cel = { workspace = true, default-features = false }
+hod-proto.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+yaml-rust2.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

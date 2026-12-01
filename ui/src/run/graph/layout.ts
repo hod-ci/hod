@@ -1,4 +1,4 @@
-// The job graph's shape and layout, Kiln's own (decided 2026-11-30, over
+// The job graph's shape and layout, Hod's own (decided 2026-11-30, over
 // elkjs, whose EPL-2.0 doesn't mix with the AGPL server): a column per
 // dependency depth, as GitHub's and GitLab's graphs have, and rows
 // ordered by a few barycenter sweeps so edges cross less. A matrix with

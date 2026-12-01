@@ -1,6 +1,6 @@
 // An org's members and invite links (design/auth.md, phase A4). Owners
 // change roles and remove people here; new people join through an invite
-// link, since Kiln keeps no directory of the server's users.
+// link, since Hod keeps no directory of the server's users.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { UserMinus } from 'lucide-react'

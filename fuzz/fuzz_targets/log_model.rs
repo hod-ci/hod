@@ -1,12 +1,12 @@
-//! The log hub's terminal model (kiln-log) on any bytes: it never panics,
+//! The log hub's terminal model (hod-log) on any bytes: it never panics,
 //! rows stay valid and within the caps, and cutting the input into pieces,
 //! with the model saved and restored between them, changes nothing.
 #![no_main]
 
-use kiln_log::{Kind, MAX_COLS, MAX_STYLES, Model, Part};
+use hod_log::{Kind, MAX_COLS, MAX_STYLES, Model, Part};
 use libfuzzer_sys::fuzz_target;
 
-fn build(data: &[u8], pieces: bool) -> (Vec<kiln_api::LogRow>, usize) {
+fn build(data: &[u8], pieces: bool) -> (Vec<hod_api::LogRow>, usize) {
     let mut m = Model::new(Kind::Job);
     let mut rows = Vec::new();
     let mut styles = 0;

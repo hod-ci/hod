@@ -1,0 +1,94 @@
+[package]
+name = "hod-server"
+description = "The Hod server: API, scheduling, blob storage (ARCHITECTURE.md, hod-server)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "AGPL-3.0-only"
+
+build = "build.rs"
+
+[[bin]]
+name = "hod-server"
+path = "src/main.rs"
+
+[dependencies]
+aws-lc-rs.workspace = true
+axum.workspace = true
+axum-server.workspace = true
+buffa.workspace = true
+base64.workspace = true
+bytes.workspace = true
+clap = { workspace = true, features = ["env"] }
+connectrpc = { workspace = true, features = ["axum"] }
+croner.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+globset.workspace = true
+hex.workspace = true
+hmac.workspace = true
+jiff.workspace = true
+jsonwebtoken.workspace = true
+hod-api = { workspace = true, features = ["openapi"] }
+hod-cel.workspace = true
+# unmaskable(): which values can be secrets.
+hod-executor.workspace = true
+hod-pipeline.workspace = true
+hod-proto.workspace = true
+hod-runner-proto = { workspace = true, features = ["connect", "identity"] }
+hod-forge.workspace = true
+hod-git.workspace = true
+hod-oci.workspace = true
+hod-log.workspace = true
+hod-store.workspace = true
+hod-auth.workspace = true
+hod-tls.workspace = true
+libc.workspace = true
+object_store.workspace = true
+# For the test helpers in testing.rs (deliver).
+reqwest = { workspace = true, features = ["json", "form"] }
+rustls.workspace = true
+rcgen = { workspace = true, optional = true }
+# Log search (rows/search).
+regex.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["process"] }
+tokio-util.workspace = true
+toml.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[features]
+# The test helpers in testing.rs, for this crate's and the hod CLI's tests.
+# Not in release builds.
+testing = ["dep:rcgen", "hod-store/testing"]
+# The web UI, embedded from ui/dist (build it with `just ui-build` first;
+# design/ui.md, section 3). Without it, the server serves a page
+# saying the UI isn't built, so Rust work never needs Node.
+ui = []
+
+[[example]]
+name = "ui_e2e"
+required-features = ["testing"]
+
+[dev-dependencies]
+proptest.workspace = true
+hod-server = { workspace = true, features = ["testing"] }
+connectrpc = { workspace = true, features = ["client"] }
+hod-runner-proto = { workspace = true, features = ["client"] }
+sqlx.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE secrets SET rule = $4, updated_by = $5, updated_at = hod_now()\n             WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "506e4474ac33c3f92eb47a725c21fc58713b5d4b77c9c6a38326b52b27148cdb"
+}

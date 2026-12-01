@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE commit_statuses\n               SET sent_version = greatest(sent_version, $4), attempts = 0, last_error = $5,\n                   next_attempt_at = hod_now(), claimed_until = '-infinity',\n                   external_id = coalesce($6, external_id),\n                   external_attempt = coalesce($7, external_attempt)\n               WHERE org_id = $1 AND id = $2 AND claimed_until = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Int8",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4635579f031da75319dff564bca94b6a3365b2455344d534d76ade8ea8ea1d96"
+}

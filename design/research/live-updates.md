@@ -1,6 +1,6 @@
 # Live updates: sync engines and push transports
 
-Research for the web UI, 2026-11-22. It covers how Linear's sync engine works, why most of it doesn't fit CI, which push transports exist in 2026 (mainstream and niche), and what Kiln takes from them. The decisions are in [ui.md](../ui.md), section 4.
+Research for the web UI, 2026-11-22. It covers how Linear's sync engine works, why most of it doesn't fit CI, which push transports exist in 2026 (mainstream and niche), and what Hod takes from them. The decisions are in [ui.md](../ui.md), section 4.
 
 ## Linear's sync engine
 
@@ -39,31 +39,31 @@ A gap-free log of every event earns its place only for features that need one, s
 | ElectricSQL ("Postgres Sync") | Read-path sync of Postgres "shapes" over HTTP; writes go through your own API. The 2023 design (SQLite, CRDTs) was dropped in 2024; 1.0 in March 2025 | Reportedly the team joined Databricks and Electric Cloud shut down on 2026-09-28; the open-source core can still be self-hosted |
 | PowerSync, LiveStore, Replicache, Convex | Various local-first and reactive backends | Each adds a service or a hosted backend |
 
-Each would add a service to Kiln's single-binary setup, for a problem Kiln doesn't have.
+Each would add a service to Hod's single-binary setup, for a problem Hod doesn't have.
 
 ## Push transports
 
 | Transport | What it is | Status 2026 | Fit |
 |---|---|---|---|
 | **Server-Sent Events** over HTTP/2 or HTTP/3 | One-way server push over plain HTTP; resumes with `Last-Event-ID` | Universal; proxies, load balancers and CDNs handle it | Best fit for hints from server to client |
-| WebSockets | Two-way messages | Universal | Not needed: Kiln's few actions are REST calls. Harder behind corporate proxies |
+| WebSockets | Two-way messages | Universal | Not needed: Hod's few actions are REST calls. Harder behind corporate proxies |
 | **WebTransport** | HTTP/3 over QUIC: many independent streams with no head-of-line blocking, plus datagrams | Supported by every major browser since Safari 26.4 (March 2026); MDN marks it Baseline 2026 | Needs UDP 443 (often blocked in companies, so a fallback is required), HTTP/3 on the server, and young tooling. Gains show mostly on pages with many log streams |
-| Connect server streaming | Protobuf over `fetch` | Mature; Kiln already uses connect-rust and protobuf-es | Typed events from one IDL, but ADR-0001 keeps the public API REST/JSON |
+| Connect server streaming | Protobuf over `fetch` | Mature; Hod already uses connect-rust and protobuf-es | Typed events from one IDL, but ADR-0001 keeps the public API REST/JSON |
 | Streaming `fetch` (NDJSON) | A response body read as it arrives | Universal | SSE with full control over headers |
 | gRPC-Web, MQTT, WebRTC data channels | — | Mature | gRPC-Web has no real streaming from the browser without a proxy; MQTT is for IoT and needs a WebSocket bridge; WebRTC is peer-to-peer |
 
 ### Less common approaches
 
-| Approach | What it is | Status | What Kiln takes |
+| Approach | What it is | Status | What Hod takes |
 |---|---|---|---|
-| **Durable Streams** (Electric, December 2025) | Plain HTTP streams that resume from an opaque offset: read from any offset, then follow live by long-poll or SSE; responses can be cached by CDNs | Young: TypeScript client 0.2.x, an Elixir server (Streamkeeper), a Cloudflare backend | Almost exactly Kiln's log read API (offset, next offset, complete). Studied before the log streaming API is finalized: see below |
+| **Durable Streams** (Electric, December 2025) | Plain HTTP streams that resume from an opaque offset: read from any offset, then follow live by long-poll or SSE; responses can be cached by CDNs | Young: TypeScript client 0.2.x, an Elixir server (Streamkeeper), a Cloudflare backend | Almost exactly Hod's log read API (offset, next offset, complete). Studied before the log streaming API is finalized: see below |
 | **Mercure** | SSE plus a hub: topics, JWT authorization per topic, reconnection, replay and presence; actions go over ordinary HTTP | Mature; an IETF draft that the HTTP working group didn't take up | A reference design for authorizing topics and replaying over SSE. Not its hub: another service |
 | **Braid-HTTP** | HTTP extensions for versions, patches, merge types and a `Subscribe:` header on GET, so a resource pushes its own updates | Individual IETF drafts (up to -04); older revisions expired | A clean idea, too unusual to rely on |
 | **Media over QUIC (MoQ)** | Pub/sub over QUIC or WebTransport through relays; "media agnostic" despite the name | IETF drafts, at -23 in November 2026 | The likely long-term successor for large fan-out. Years too early |
-| **Datastar** | SSE carries DOM patches and state from the server; a 14.5 KiB client, SDKs in Rust and ten other languages | Active | A server-driven UI, the opposite of Kiln's React + TanStack choice. A contrast only |
+| **Datastar** | SSE carries DOM patches and state from the server; a 14.5 KiB client, SDKs in Rust and ten other languages | Active | A server-driven UI, the opposite of Hod's React + TanStack choice. A contrast only |
 | HTTP "Incremental" header | An HTTP working-group draft asking intermediaries not to buffer a response | Not confirmed by this research | If it exists as remembered, send it with SSE, next to `X-Accel-Buffering: no` |
 
-## What Kiln takes
+## What Hod takes
 
 - No sync engine and no change log for the UI: SSE hints with row versions, and refetch on reconnect ([ui.md](../ui.md), section 4).
 - Linear's write pattern, scaled down: optimistic actions that the server confirms, with an ID so that resending is safe.
@@ -97,34 +97,34 @@ A stream is any URL; the protocol is the methods, query parameters and headers o
 - **Retention:** sliding (`Stream-TTL`) or absolute (`Stream-Expires-At`) expiry. Reading before the oldest retained data gets `410 Gone`.
 - **Implementations:** a Node.js reference server and a Caddy plugin; clients in TypeScript, Python, Go, Elixir, .NET, Swift, PHP, Java, **Rust** and Ruby; conformance test suites for servers and clients. No Rust server.
 
-### How it maps onto Kiln's log API
+### How it maps onto Hod's log API
 
-Kiln's log read ([rest-api.md](../rest-api.md), section 5) is already the catch-up read of Durable Streams under other names. Only the read side matters: runners write logs through the runner protocol, never through public HTTP.
+Hod's log read ([rest-api.md](../rest-api.md), section 5) is already the catch-up read of Durable Streams under other names. Only the read side matters: runners write logs through the runner protocol, never through public HTTP.
 
-| Kiln today | Durable Streams | Note |
+| Hod today | Durable Streams | Note |
 |---|---|---|
 | `GET …/jobs/{job}/log?offset=N&attempt=` | `GET {stream}?offset=` | One stream per attempt, for example `…/jobs/{job}/attempts/{n}/log` |
-| `kiln-log-next-offset` | `Stream-Next-Offset` | Same meaning |
-| `kiln-log-complete: true` | `Stream-Closed: true` | Same meaning |
+| `hod-log-next-offset` | `Stream-Next-Offset` | Same meaning |
+| `hod-log-complete: true` | `Stream-Closed: true` | Same meaning |
 | (nothing) | `Stream-Up-To-Date: true` | New. Lets a viewer show "live" once it has caught up |
-| `kiln logs -f` polls | `live=long-poll` | Replaces the polling with waiting on the server |
-| Live streaming planned as SSE | `live=sse` with data and control events | Gives the SSE format for logs, which Kiln hasn't designed yet |
-| Byte offsets as integers | Opaque strings that sort as text | Byte offsets padded with zeros to a fixed width (`0000000000004096`) meet the rules. Kiln's own clients can keep reading them as bytes; other clients treat them as opaque |
+| `hod logs -f` polls | `live=long-poll` | Replaces the polling with waiting on the server |
+| Live streaming planned as SSE | `live=sse` with data and control events | Gives the SSE format for logs, which Hod hasn't designed yet |
+| Byte offsets as integers | Opaque strings that sort as text | Byte offsets padded with zeros to a fixed width (`0000000000004096`) meet the rules. Hod's own clients can keep reading them as bytes; other clients treat them as opaque |
 | Expired logs | `410 Gone` | Fits a log retention policy |
 | Append, create, delete | `405`/`501` | The spec allows read-only servers |
 
 ### Questions to settle
 
 - **Carriage returns over SSE.** SSE treats `\r` as a line ending, and CI logs are full of `\r` from progress bars. The spec sends `text/*` streams as text, without base64. Check how it keeps `\r`, or declare logs a byte type so SSE base64-encodes them.
-- **Clients interpreting offsets.** Line links (`#L142`), `Range` requests and "jump to the end" need offsets Kiln understands. They'd stay Kiln extensions next to the protocol.
+- **Clients interpreting offsets.** Line links (`#L142`), `Range` requests and "jump to the end" need offsets Hod understands. They'd stay Hod extensions next to the protocol.
 - **A draft that may change.** The spec is a beta with a placeholder date. Adopting it means following its changes, or pinning one version.
 - **Authorization** is left to the server, so it's the same bearer token as the rest of the API, and responses are `private`.
 
 ### Assessment
 
-The protocol matches Kiln's log API almost header for header and fills in the parts Kiln hasn't designed: the long-poll and SSE formats, up-to-date versus closed, ETags and caching, retention. In return, any of its clients (Rust and nine other languages) could follow a Kiln log, and its server conformance tests could check Kiln's endpoints. Kiln would implement the read side only (catch-up, long-poll, SSE, `HEAD`) and answer writes with `405`.
+The protocol matches Hod's log API almost header for header and fills in the parts Hod hasn't designed: the long-poll and SSE formats, up-to-date versus closed, ETags and caching, retention. In return, any of its clients (Rust and nine other languages) could follow a Hod log, and its server conformance tests could check Hod's endpoints. Hod would implement the read side only (catch-up, long-poll, SSE, `HEAD`) and answer writes with `405`.
 
-The alternative is to keep Kiln's own headers and copy the semantics, without depending on a beta spec. Decided in phase 8: Kiln's own headers ([ui.md](../ui.md), section 5).
+The alternative is to keep Hod's own headers and copy the semantics, without depending on a beta spec. Decided in phase 8: Hod's own headers ([ui.md](../ui.md), section 5).
 
 ## Sources
 

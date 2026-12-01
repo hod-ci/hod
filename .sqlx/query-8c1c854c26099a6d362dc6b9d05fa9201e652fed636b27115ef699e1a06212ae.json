@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM webhook_deliveries\n               WHERE status <> 'pending' AND received_at < hod_now() - make_interval(secs => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c1c854c26099a6d362dc6b9d05fa9201e652fed636b27115ef699e1a06212ae"
+}

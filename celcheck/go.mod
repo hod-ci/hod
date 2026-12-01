@@ -1,4 +1,4 @@
-module github.com/itayporezky/kiln/celcheck
+module github.com/hod-ci/hod/celcheck
 
 go 1.27.4
 

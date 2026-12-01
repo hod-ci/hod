@@ -1,8 +1,8 @@
-# kiln/setup-go (component.yaml).
+# hod/setup-go (component.yaml).
 set -eu
-version=$KILN_INPUT_VERSION
+version=$HOD_INPUT_VERSION
 if [ -z "$version" ]; then
-    f=$KILN_INPUT_VERSION_FILE
+    f=$HOD_INPUT_VERSION_FILE
     if [ ! -f "$f" ]; then
         echo "setup-go: no version and no $f" >&2
         exit 1
@@ -22,7 +22,7 @@ esac
 case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "setup-go: unsupported OS" >&2; exit 1 ;; esac
 case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "setup-go: unsupported arch" >&2; exit 1 ;; esac
 file="go$version.$os-$arch.tar.gz"
-root="${HOME:-/tmp}/.kiln/tools/go/$version"
+root="${HOME:-/tmp}/.hod/tools/go/$version"
 if [ ! -x "$root/go/bin/go" ]; then
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
@@ -38,8 +38,8 @@ if [ ! -x "$root/go/bin/go" ]; then
     mkdir -p "$root"
     tar -xzf "$tmp/$file" -C "$root"
 fi
-printf '{"path":"%s"}\n' "$root/go/bin" >>"$KILN_EXPORTS"
-printf '{"env":"GOROOT","value":"%s"}\n' "$root/go" >>"$KILN_EXPORTS"
+printf '{"path":"%s"}\n' "$root/go/bin" >>"$HOD_EXPORTS"
+printf '{"env":"GOROOT","value":"%s"}\n' "$root/go" >>"$HOD_EXPORTS"
 # The toolchain installed, not one go downloads by itself.
-printf '{"env":"GOTOOLCHAIN","value":"local"}\n' >>"$KILN_EXPORTS"
-printf '%s' "$version" >"$KILN_OUTPUTS/version"
+printf '{"env":"GOTOOLCHAIN","value":"local"}\n' >>"$HOD_EXPORTS"
+printf '%s' "$version" >"$HOD_OUTPUTS/version"

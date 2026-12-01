@@ -1,24 +1,24 @@
 #!/bin/sh
-# Installs the kiln CLI from a release of Kiln on GitHub, on Linux (x86_64
+# Installs the hod CLI from a release of Hod on GitHub, on Linux (x86_64
 # or aarch64). See docs/content/start/index.md.
 #
-# Kiln's repository is private for now, so every download needs a GitHub
+# Hod's repository is private for now, so every download needs a GitHub
 # account with access to it: the GitHub CLI (gh) when it is logged in,
 # otherwise a token in GITHUB_TOKEN (or GH_TOKEN) and curl. Run it with
 #
-#   gh release download -R itayporezky/kiln -p install.sh -O - | sh
+#   gh release download -R hod-ci/hod -p install.sh -O - | sh
 #
 # Settings, from the environment:
-#   KILN_VERSION      the version to install, e.g. 0.0.1-alpha.1 (default: the newest release)
-#   KILN_INSTALL_DIR  where to put kiln (default: ~/.local/bin)
+#   HOD_VERSION      the version to install, e.g. 0.0.1-alpha.1 (default: the newest release)
+#   HOD_INSTALL_DIR  where to put hod (default: ~/.local/bin)
 set -eu
 
-repo=${KILN_REPO:-itayporezky/kiln}
+repo=${HOD_REPO:-hod-ci/hod}
 api=https://api.github.com/repos/$repo
-dir=${KILN_INSTALL_DIR:-$HOME/.local/bin}
+dir=${HOD_INSTALL_DIR:-$HOME/.local/bin}
 token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
 
-say() { printf 'kiln install: %s\n' "$*" >&2; }
+say() { printf 'hod install: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
 
 os=$(uname -s)
@@ -29,7 +29,7 @@ case $arch in
 esac
 case $os/$arch in
     Linux/x86_64 | Linux/aarch64) target=$arch-unknown-linux-musl ;;
-    *) die "there are no kiln binaries for $os $arch yet. Build it from source instead: clone https://github.com/$repo and run cargo build --release -p kiln (see its README)." ;;
+    *) die "there are no hod binaries for $os $arch yet. Build it from source instead: clone https://github.com/$repo and run cargo build --release -p hod (see its README)." ;;
 esac
 
 if command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
@@ -46,11 +46,11 @@ github() {
     curl --proto '=https' -fsSL -H "Authorization: Bearer $token" -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
 }
 
-if [ -z "${KILN_VERSION:-}" ]; then
+if [ -z "${HOD_VERSION:-}" ]; then
     if [ $via = gh ]; then
         tag=$(gh release list -R "$repo" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
     else
-        # The newest release that isn't a draft. Prereleases count: kiln has
+        # The newest release that isn't a draft. Prereleases count: hod has
         # had nothing else yet. One field per line; fields of a release come
         # in API order (tag_name before draft).
         tag=$(github "$api/releases?per_page=20" | tr ',' '\n' |
@@ -58,16 +58,16 @@ if [ -z "${KILN_VERSION:-}" ]; then
     fi
     [ -n "$tag" ] || die "$repo has no releases"
 else
-    tag=v${KILN_VERSION#v}
+    tag=v${HOD_VERSION#v}
 fi
 version=${tag#v}
-archive=kiln-$version-$target.tar.gz
+archive=hod-$version-$target.tar.gz
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
-say "downloading kiln $version for $target"
+say "downloading hod $version for $target"
 if [ $via = gh ]; then
     gh release download "$tag" -R "$repo" -D "$tmp" -p "$archive" -p SHA256SUMS ||
         die "couldn't download $archive and SHA256SUMS of release $tag"
@@ -94,11 +94,11 @@ fi
 
 tar -xzf "$tmp/$archive" -C "$tmp"
 mkdir -p "$dir"
-# Copy next to the old binary, then rename over it: a running kiln keeps working.
-cp "$tmp/kiln-$version-$target/kiln" "$dir/.kiln.new"
-chmod 755 "$dir/.kiln.new"
-mv -f "$dir/.kiln.new" "$dir/kiln"
-say "installed $("$dir/kiln" version 2>/dev/null || echo "kiln $version") in $dir/kiln"
+# Copy next to the old binary, then rename over it: a running hod keeps working.
+cp "$tmp/hod-$version-$target/hod" "$dir/.hod.new"
+chmod 755 "$dir/.hod.new"
+mv -f "$dir/.hod.new" "$dir/hod"
+say "installed $("$dir/hod" version 2>/dev/null || echo "hod $version") in $dir/hod"
 
 case ":$PATH:" in
     *":$dir:"*) ;;

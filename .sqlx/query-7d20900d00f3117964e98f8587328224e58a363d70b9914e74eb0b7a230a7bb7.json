@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET group_admitted_at = hod_now(), version = version + 1\n               WHERE org_id = $1 AND id = $2 AND group_admitted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7d20900d00f3117964e98f8587328224e58a363d70b9914e74eb0b7a230a7bb7"
+}

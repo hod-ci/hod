@@ -1,8 +1,8 @@
 {
-  "name": "kiln-ui",
+  "name": "hod-ui",
   "private": true,
   "version": "0.0.0",
-  "description": "Kiln's web UI, embedded in kiln-server (design/ui.md)",
+  "description": "Hod's web UI, embedded in hod-server (design/ui.md)",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {

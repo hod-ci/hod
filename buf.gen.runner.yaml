@@ -1,25 +1,25 @@
-# The runner protocol (kiln.runner.v1) and the runner's job pipe
-# (kiln.runner.internal.v1) into kiln-runner-proto. Messages come from buffa
-# (src/gen), with the IR's types taken from kiln-proto (extern_path); Connect
+# The runner protocol (hod.runner.v1) and the runner's job pipe
+# (hod.runner.internal.v1) into hod-runner-proto. Messages come from buffa
+# (src/gen), with the IR's types taken from hod-proto (extern_path); Connect
 # service traits and clients from connect-rust (src/connect, behind the
 # `connect` feature). See buf.gen.yaml.
 version: v2
 plugins:
   - local: tools/rust/bin/protoc-gen-buffa
-    out: crates/kiln-runner-proto/src/gen
+    out: crates/hod-runner-proto/src/gen
     # One invocation for both packages: the job pipe refers to the protocol.
     strategy: all
-    opt: [views=true, json=true, extern_path=.kiln.v1=::kiln_proto::kiln::v1]
+    opt: [views=true, json=true, extern_path=.hod.v1=::hod_proto::hod::v1]
   - local: tools/rust/bin/protoc-gen-buffa-packaging
-    out: crates/kiln-runner-proto/src/gen
+    out: crates/hod-runner-proto/src/gen
     strategy: all
   - local: tools/rust/bin/protoc-gen-connect-rust
-    out: crates/kiln-runner-proto/src/connect
+    out: crates/hod-runner-proto/src/connect
     opt: [buffa_module=crate::generated, gate_client_feature]
   - local: tools/rust/bin/protoc-gen-buffa-packaging
-    out: crates/kiln-runner-proto/src/connect
+    out: crates/hod-runner-proto/src/connect
     strategy: all
     opt: [filter=services]
 inputs:
   - directory: proto
-    paths: [proto/kiln/runner]
+    paths: [proto/hod/runner]

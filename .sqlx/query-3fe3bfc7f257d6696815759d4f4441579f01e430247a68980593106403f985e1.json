@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET status = 'gone'\n               WHERE status <> 'gone' AND last_seen_at < hod_now() - $1::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3fe3bfc7f257d6696815759d4f4441579f01e430247a68980593106403f985e1"
+}

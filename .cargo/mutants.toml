@@ -14,24 +14,24 @@ gitignore = true
 
 exclude_globs = [
     # Generated code.
-    "crates/kiln-proto/src/gen/**",
-    "crates/kiln-proto/src/connect/**",
-    "crates/kiln-runner-proto/src/gen/**",
-    "crates/kiln-runner-proto/src/connect/**",
+    "crates/hod-proto/src/gen/**",
+    "crates/hod-proto/src/connect/**",
+    "crates/hod-runner-proto/src/gen/**",
+    "crates/hod-runner-proto/src/connect/**",
     # Test helpers and unit tests.
     "**/testing.rs",
     "**/testing/**",
     "**/tests.rs",
     "**/tests/**",
     # The CLI: tested end to end.
-    "crates/kiln/src/**",
-    # The runner's loops: tested end to end, from the kiln crate. Its
+    "crates/hod/src/**",
+    # The runner's loops: tested end to end, from the hod crate. Its
     # archive, pipe framing and identity stay in: they have unit tests.
-    "crates/kiln-runner/src/main.rs",
-    "crates/kiln-runner/src/supervisor.rs",
-    "crates/kiln-runner/src/assignment.rs",
-    "crates/kiln-runner/src/job_process.rs",
-    "crates/kiln-runner/src/source.rs",
+    "crates/hod-runner/src/main.rs",
+    "crates/hod-runner/src/supervisor.rs",
+    "crates/hod-runner/src/assignment.rs",
+    "crates/hod-runner/src/job_process.rs",
+    "crates/hod-runner/src/source.rs",
 ]
 # Log and error wording, and Debug output.
 exclude_re = ["impl Debug", "impl fmt::Debug", "impl Display", "impl fmt::Display"]

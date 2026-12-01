@@ -1,6 +1,6 @@
 # Prior Art: How Existing CI Engines Are Built
 
-Research for Kiln's architecture: a snapshot as of November 2026. These projects keep moving, so a claim here holds for the commit listed, not necessarily for the project today.
+Research for Hod's architecture: a snapshot as of November 2026. These projects keep moving, so a claim here holds for the commit listed, not necessarily for the project today.
 
 Each project below was shallow-cloned and read at the commit listed. I read source code and in-repo design docs and did not run anything. Where a claim comes from code, the file is named.
 
@@ -22,13 +22,13 @@ Each project below was shallow-cloned and read at the commit listed. I read sour
 ## Summary
 
 1. **Every successful design is "central state + pull-based agents."** No serious modern system has the server open connections to agents. Concourse comes closest, and it needs an SSH reverse tunnel to do it.
-2. **The job state machine lives in the database, not in memory.** Even Semaphore, which is written in Elixir, drives jobs with workers that poll Postgres and move rows from one state to the next, plus a watcher that rescues stuck rows. The language's in-memory fault tolerance is not what keeps it reliable. This confirms a Postgres state machine for Kiln, whatever the implementation language.
-3. **In-memory queues are the scaling ceiling.** Woodpecker's queue and pub/sub are in memory, which effectively limits it to one active server. Jenkins keeps its queue in memory and in `queue.xml` on disk. Both show the limit Kiln's queue in Postgres avoids.
+2. **The job state machine lives in the database, not in memory.** Even Semaphore, which is written in Elixir, drives jobs with workers that poll Postgres and move rows from one state to the next, plus a watcher that rescues stuck rows. The language's in-memory fault tolerance is not what keeps it reliable. This confirms a Postgres state machine for Hod, whatever the implementation language.
+3. **In-memory queues are the scaling ceiling.** Woodpecker's queue and pub/sub are in memory, which effectively limits it to one active server. Jenkins keeps its queue in memory and in `queue.xml` on disk. Both show the limit Hod's queue in Postgres avoids.
 4. **Logs always use two paths.** A fast, lossy live stream for people watching, plus a durable, complete log in object storage. GitHub drops live lines under pressure. GitLab and Semaphore buffer in Redis and archive to S3/GCS. Concourse stores logs in Postgres, which bloats the database.
 5. **Agents are "dumb but robust."** They retry with backoff, send heartbeats, mask secrets before sending anything, and split a long-lived listener from a separate process per job.
 6. **Security converges on per-job, short-lived credentials.** GitHub encrypts each job message with the runner's public key and uses tokens that live only as long as the job. Buildkite signs pipelines so agents can verify jobs. Tekton supports signed tasks and SPIRE identities.
 7. **Kubernetes as the database hits limits.** Argo has to compress workflow status and fall back to SQL once it passes etcd's 1 MB object limit. Tekton's logs disappear with the pod. Kubernetes should be an executor, not our state store.
-8. **The AI race has started.** Semaphore ships an MCP server (in Go) with tools for jobs, pipelines and test results. Dagger has LLM agent primitives in its core. Kiln's AI story needs to be deeper than "we have an MCP server."
+8. **The AI race has started.** Semaphore ships an MCP server (in Go) with tools for jobs, pipelines and test results. Dagger has LLM agent primitives in its core. Hod's AI story needs to be deeper than "we have an MCP server."
 
 ---
 
@@ -158,7 +158,7 @@ Each project below was shallow-cloned and read at the commit listed. I read sour
 
 **Services** (`ls semaphore/`): about 30 services. Most domain services are **Elixir** (`zebra` jobs, `plumber` pipelines, `guard` auth, `secrethub`, `projecthub`, `notifications` and more). Infrastructure services are **Go** (`loghub2` logs, `self_hosted_hub` agents, `artifacthub`, `public-api-gateway`, `mcp_server`). GitHub integration is **Ruby** (`github_hooks`). Services communicate over gRPC and RabbitMQ.
 
-**How Elixir is actually used:** `zebra/DOCUMENTATION.md` says the job orchestrator's workers "rely on `DbWorker` to **poll the legacy database**." In `plumber/looper` there's an `STM` ("State Transition Manager") that runs periodic workers which pick rows in one state and move them to the next inside a transaction. **`Beholder`** "periodically scans [the] table searching for items stuck in scheduling," moves them back and increments a recovery counter; after too many attempts the item is failed. **This is a database-driven state machine, the same design we planned for Kiln.** Elixir provides supervision around it, but the reliability comes from the database.
+**How Elixir is actually used:** `zebra/DOCUMENTATION.md` says the job orchestrator's workers "rely on `DbWorker` to **poll the legacy database**." In `plumber/looper` there's an `STM` ("State Transition Manager") that runs periodic workers which pick rows in one state and move them to the next inside a transaction. **`Beholder`** "periodically scans [the] table searching for items stuck in scheduling," moves them back and increments a recovery counter; after too many attempts the item is failed. **This is a database-driven state machine, the same design we planned for Hod.** Elixir provides supervision around it, but the reliability comes from the database.
 
 **Agent protocol** (`self_hosted_hub/docs/sync_protocol.md`): a **single sync endpoint**. The agent POSTs its state (`waiting-for-jobs`, `running-job`, `finished-job`) and the hub replies with an action (`continue`, `run-job`, `wait-for-jobs`). It's simple, idempotent, and puts the hub in charge.
 
@@ -180,13 +180,13 @@ Each project below was shallow-cloned and read at the commit listed. I read sour
 **Direction:** `core/agent*.go` adds LLM agent primitives to the engine. Dagger now pitches itself as an "AI sandbox" too.
 
 - **Steal:** identity based on content and call, lazy shared evaluation, the OpenTelemetry-first design, and SDKs generated from one schema (our pipeline IR in protobuf can play the same role).
-- **Build-on option:** Dagger could become Kiln's execution and caching engine. That would save months, but it ties our core to a fast-moving project that is also becoming a competitor.
+- **Build-on option:** Dagger could become Hod's execution and caching engine. That would save months, but it ties our core to a fast-moving project that is also becoming a competitor.
 
 ---
 
-## Cross-cutting patterns → Kiln decisions
+## Cross-cutting patterns → Hod decisions
 
-| Topic | What the field does | Kiln decision |
+| Topic | What the field does | Hod decision |
 |---|---|---|
 | **Dispatch** | Pull everywhere; long poll (GitLab, GitHub), streaming ping with fallback (Buildkite), single sync endpoint (Semaphore) | **Semaphore-style sync** (agent reports state, server returns action). Since decided: unary long polls, no stream (runner-protocol.md) |
 | **Leases** | `Extend` (Woodpecker), heartbeats (Buildkite), stuck-item watcher (Semaphore) | Job lease + heartbeat + a **watcher with a recovery counter**, then a final `lost` state |
@@ -195,7 +195,7 @@ Each project below was shallow-cloned and read at the commit listed. I read sour
 | **Live logs** | Lossy stream (GitHub), Redis buffer (GitLab, Semaphore) | Lossy live fan-out; **no Redis by default** (in-memory per server plus `LISTEN/NOTIFY`), with Redis or NATS optional at scale |
 | **Durable logs** | Object storage (GitLab, Semaphore); Postgres is a mistake (Concourse) | Chunks with **sequence + offset** (Buildkite) sent to object storage; server-controlled update interval (GitLab) |
 | **Step status** | Separate "timeline" stream (GitHub) | Step events are a separate channel from log bytes |
-| **Agent process model** | Listener + per-job worker process (GitHub) | `kiln runner` supervisor + one child process per job |
+| **Agent process model** | Listener + per-job worker process (GitHub) | `hod runner` supervisor + one child process per job |
 | **Executors** | Pluggable backends (Woodpecker, GitLab); container hooks (GitHub); entrypoint wrapper (Tekton) | Executor interface (docker, kubernetes, microVM); Kubernetes via the **Tekton entrypoint trick**; container hooks for custom executors |
 | **Job security** | Encrypted job payloads (GitHub), signed pipelines (Buildkite), job-scoped tokens (all) | All three: runner key pair, job payloads encrypted to it, pipeline IR signed, tokens that expire with the job |
 | **Caching** | Memoization (Argo), content-addressed lazy graph (Dagger) | Step cache keyed by content (as planned); consider a **REAPI-compatible** cache store later |
@@ -213,4 +213,4 @@ Each project below was shallow-cloned and read at the commit listed. I read sour
 4. Runner: a **supervisor + child process per job**. Job payloads **encrypted to the runner's key**. Pipelines **signed**.
 5. Kubernetes executor: **entrypoint wrapper** for step ordering inside one pod.
 6. Engine: **concurrency groups**, **dynamic pipeline upload** and **GC collectors** become explicit features.
-7. Open question: **build on Dagger's engine or write our own executor?** Decide with a short trial. Since decided: our own executors (`kiln-executor`: the `docker` CLI and the host).
+7. Open question: **build on Dagger's engine or write our own executor?** Decide with a short trial. Since decided: our own executors (`hod-executor`: the `docker` CLI and the host).

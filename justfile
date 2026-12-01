@@ -1,8 +1,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Kiln is written in Rust (ADR-0007). Go is a build tool only: it runs buf,
+# Hod is written in Rust (ADR-0007). Go is a build tool only: it runs buf,
 # pinned in tools/go.mod (`go tool -n` prints the cached binary's path), and
-# builds the CEL checker module in celcheck/ (kiln-cel's build.rs runs it).
+# builds the CEL checker module in celcheck/ (hod-cel's build.rs runs it).
 buf := `go -C tools tool -n buf`
 # OpenAPI breaking-change checks for the REST API (design/rest-api.md)
 oasdiff := `go -C tools tool -n oasdiff`
@@ -12,15 +12,15 @@ oasdiff := `go -C tools tool -n oasdiff`
 buffa_version := "0.9.2"
 connect_version := "0.9.0"
 sqlx_version := "0.9.1"
-# Also pinned, with checksums, in .kiln/install-nextest.sh (the pipeline).
+# Also pinned, with checksums, in .hod/install-nextest.sh (the pipeline).
 nextest_version := "0.9.152"
 insta_version := "1.49.0"
 llvm_cov_version := "0.9.2"
 sweep_version := "0.8.0"
 
-# The dev database started by `just db` (ADR-0008). With KILN_DOCKER_NETWORK=host
+# The dev database started by `just db` (ADR-0008). With HOD_DOCKER_NETWORK=host
 # it uses the host network, for machines where Docker's bridge network fails.
-db_url := "postgres://postgres:kiln@127.0.0.1:54329/postgres"
+db_url := "postgres://postgres:hod@127.0.0.1:54329/postgres"
 
 # List recipes
 default:
@@ -38,20 +38,20 @@ tools:
     rustup component add llvm-tools-preview
 
 # Generate Rust code from proto/: the IR and its descriptor image into
-# crates/kiln-proto, the runner protocol into crates/kiln-runner-proto
+# crates/hod-proto, the runner protocol into crates/hod-runner-proto
 gen: tools
-    rm -rf crates/kiln-proto/src/gen crates/kiln-runner-proto/src/gen crates/kiln-runner-proto/src/connect
+    rm -rf crates/hod-proto/src/gen crates/hod-runner-proto/src/gen crates/hod-runner-proto/src/connect
     {{buf}} generate
     {{buf}} generate --template buf.gen.runner.yaml
-    {{buf}} build --exclude-source-info --path proto/kiln/v1 -o crates/kiln-proto/descriptors.binpb
+    {{buf}} build --exclude-source-info --path proto/hod/v1 -o crates/hod-proto/descriptors.binpb
 
 # Fail if generated code is out of date with proto/
 gen-check: gen
-    git diff --exit-code --stat -- crates/kiln-proto/src/gen crates/kiln-proto/descriptors.binpb crates/kiln-runner-proto/src/gen crates/kiln-runner-proto/src/connect || { echo "generated code is out of date: run just gen"; exit 1; }
+    git diff --exit-code --stat -- crates/hod-proto/src/gen crates/hod-proto/descriptors.binpb crates/hod-runner-proto/src/gen crates/hod-runner-proto/src/connect || { echo "generated code is out of date: run just gen"; exit 1; }
 
 # Write the REST API's OpenAPI document (api/openapi.json) from the code
 openapi:
-    cargo run --quiet -p kiln-server -- openapi > api/openapi.json
+    cargo run --quiet -p hod-server -- openapi > api/openapi.json
 
 # The web UI (ui/, design/ui.md) needs Node 24+ and pnpm 11+; Rust
 # work doesn't. Install its packages
@@ -59,11 +59,11 @@ ui-install:
     cd ui && pnpm install --frozen-lockfile
 
 # Vite's dev server on localhost:5173, forwarding /api to `just dev-server`
-# (KILN_DEV_SERVER to point elsewhere); sign in with `kiln ui` or the token
+# (HOD_DEV_SERVER to point elsewhere); sign in with `hod ui` or the token
 ui-dev: ui-install
     cd ui && pnpm dev
 
-# Build ui/dist, which `cargo build -p kiln-server --features ui` embeds
+# Build ui/dist, which `cargo build -p hod-server --features ui` embeds
 ui-build: ui-install
     cd ui && pnpm build
 
@@ -72,7 +72,7 @@ ui-types: ui-install
     cd ui && pnpm types
 
 # The UI end to end in Chromium (ui/e2e): the server with the UI built in,
-# on a fresh test database (kiln-server's ui_e2e example). Needs the test
+# on a fresh test database (hod-server's ui_e2e example). Needs the test
 # services (dev/start-test-services.sh); installs Playwright's Chromium.
 ui-e2e: ui-build
     cd ui && pnpm exec playwright install --only-shell chromium && pnpm e2e
@@ -103,40 +103,40 @@ docs-check: docs-install
 # Write the CLI's and the runner's Markdown references (docs/content/reference/cli.md,
 # runner.md) and the CLI's man pages (target/man) from their command trees
 cli-docs:
-    cargo run --quiet -p kiln -- __docs --markdown docs/content/reference/cli.md --man target/man
-    cargo run --quiet -p kiln-runner -- __docs --markdown docs/content/reference/runner.md
+    cargo run --quiet -p hod -- __docs --markdown docs/content/reference/cli.md --man target/man
+    cargo run --quiet -p hod-runner -- __docs --markdown docs/content/reference/runner.md
 
 # Build cel-go's checker as a WebAssembly module (ADR-0002). Cargo builds it
-# by itself (crates/kiln-cel/build.rs); this is for CI jobs without Go, which
-# pass the result in KILN_CELCHECK_WASM.
+# by itself (crates/hod-cel/build.rs); this is for CI jobs without Go, which
+# pass the result in HOD_CELCHECK_WASM.
 celcheck:
     mkdir -p target
     cd celcheck && GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../target/celcheck.wasm .
 
-# Start the dev Postgres (kiln-dev-postgres), apply migrations, print its URL
+# Start the dev Postgres (hod-dev-postgres), apply migrations, print its URL
 db:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -z "$(docker ps -q --filter name=^kiln-dev-postgres$ --filter status=running)" ]; then
-        docker rm -f kiln-dev-postgres >/dev/null 2>&1 || true
-        if [ "${KILN_DOCKER_NETWORK:-}" = host ]; then
-            docker run -d --name kiln-dev-postgres --network host -e PGPORT=54329 -e POSTGRES_PASSWORD=kiln postgres:18 -c listen_addresses=127.0.0.1 >/dev/null
+    if [ -z "$(docker ps -q --filter name=^hod-dev-postgres$ --filter status=running)" ]; then
+        docker rm -f hod-dev-postgres >/dev/null 2>&1 || true
+        if [ "${HOD_DOCKER_NETWORK:-}" = host ]; then
+            docker run -d --name hod-dev-postgres --network host -e PGPORT=54329 -e POSTGRES_PASSWORD=hod postgres:18 -c listen_addresses=127.0.0.1 >/dev/null
         else
-            docker run -d --name kiln-dev-postgres -p 127.0.0.1:54329:5432 -e POSTGRES_PASSWORD=kiln postgres:18 >/dev/null
+            docker run -d --name hod-dev-postgres -p 127.0.0.1:54329:5432 -e POSTGRES_PASSWORD=hod postgres:18 >/dev/null
         fi
     fi
-    until docker exec kiln-dev-postgres pg_isready -U postgres >/dev/null 2>&1; do sleep 0.5; done
-    tools/rust/bin/sqlx migrate run --source crates/kiln-store/migrations --database-url {{db_url}} >/dev/null
+    until docker exec hod-dev-postgres pg_isready -U postgres >/dev/null 2>&1; do sleep 0.5; done
+    tools/rust/bin/sqlx migrate run --source crates/hod-store/migrations --database-url {{db_url}} >/dev/null
     echo "DATABASE_URL={{db_url}}"
 
-# The dev environment: the dev Postgres (just db) and a Forgejo with Kiln's
+# The dev environment: the dev Postgres (just db) and a Forgejo with Hod's
 # repository pushed to it and a webhook to the dev server (dev/forgejo.sh).
-# Kiln itself runs from cargo on this machine: just dev-server and
+# Hod itself runs from cargo on this machine: just dev-server and
 # just dev-runner, then just dev-push.
 dev: db
     dev/forgejo.sh
 
-# Run kiln-server against the dev environment, on localhost:8090; with the
+# Run hod-server against the dev environment, on localhost:8090; with the
 # dev GitHub App too, once just dev-github-setup has written .dev/github-app.env
 dev-server *args:
     #!/usr/bin/env bash
@@ -144,28 +144,28 @@ dev-server *args:
     . .dev/env
     if [ -f .dev/github-app.env ]; then
         set -a; . .dev/github-app.env; set +a
-        case ",$KILN_GIT_PROTOCOLS," in *,https,*) ;; *) export KILN_GIT_PROTOCOLS="$KILN_GIT_PROTOCOLS,https" ;; esac
+        case ",$HOD_GIT_PROTOCOLS," in *,https,*) ;; *) export HOD_GIT_PROTOCOLS="$HOD_GIT_PROTOCOLS,https" ;; esac
     fi
-    cargo run -p kiln-server -- {{args}}
+    cargo run -p hod-server -- {{args}}
 
-# Register a GitHub App for the dev server (kiln github setup) whose webhooks
+# Register a GitHub App for the dev server (hod github setup) whose webhooks
 # go to RELAY, a public URL that forwards them to the dev server (CONTRIBUTING.md)
 [positional-arguments]
 dev-github-setup relay *args:
-    . .dev/env && relay="$1" && shift && cargo run --quiet -p kiln -- github setup --server "$KILN_PUBLIC_URL" --webhook-url "$relay" --out .dev "$@"
+    . .dev/env && relay="$1" && shift && cargo run --quiet -p hod -- github setup --server "$HOD_PUBLIC_URL" --webhook-url "$relay" --out .dev "$@"
 
 # Run a runner for the dev server, allowed to give jobs a Docker daemon
-# (Kiln's own tests need one), on the host network (dev-machine-friendly)
+# (Hod's own tests need one), on the host network (dev-machine-friendly)
 dev-runner *args:
-    . .dev/env && cargo run -p kiln-runner -- start --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
+    . .dev/env && cargo run -p hod-runner -- start --server "$HOD_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
 
 # Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
 dev-push:
-    . .dev/env && git -c "http.extraHeader=Authorization: token $KILN_FORGEJO_TOKEN" push --force "$KILN_DEV_REPO" "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/main/')"
+    . .dev/env && git -c "http.extraHeader=Authorization: token $HOD_FORGEJO_TOKEN" push --force "$HOD_DEV_REPO" "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/main/')"
 
 # Push HEAD to the dev Forgejo and start a run of it
 dev-trigger: dev
-    . .dev/env && cargo run --quiet -p kiln -- run trigger --repo "$KILN_DEV_REPO" --sha "$(git rev-parse HEAD)"
+    . .dev/env && cargo run --quiet -p hod -- run trigger --repo "$HOD_DEV_REPO" --sha "$(git rev-parse HEAD)"
 
 # Regenerate sqlx's offline query cache (.sqlx/) after changing queries or migrations
 sqlx-prepare: db
@@ -185,15 +185,15 @@ fmt:
     {{buf}} format -w
     cargo fmt --all
 
-# Build kiln/egress-guard's image: the guard as a static binary (built in
+# Build hod/egress-guard's image: the guard as a static binary (built in
 # rust:alpine, as this user), with nft and ip (components/egress-guard).
-egress-guard-image tag="kiln-egress-guard:dev":
+egress-guard-image tag="hod-egress-guard:dev":
     mkdir -p target/egress-guard/out
     docker run --rm --network host --user "$(id -u):$(id -g)" \
         -v "$PWD":/src -v "$HOME/.cargo/registry":/tmp/cargo/registry -w /src \
         -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/src/target/egress-guard \
-        rust:1-alpine cargo build --quiet --locked --release -p kiln-egress-guard
-    cp target/egress-guard/release/kiln-egress-guard target/egress-guard/out/
+        rust:1-alpine cargo build --quiet --locked --release -p hod-egress-guard
+    cp target/egress-guard/release/hod-egress-guard target/egress-guard/out/
     docker build --quiet --network host -t {{tag}} -f components/egress-guard/Dockerfile target/egress-guard/out
 
 # Lint protos and Rust code
@@ -202,25 +202,25 @@ lint: runner-deps
     {{buf}} format --diff --exit-code
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
-    sh .kiln/no-string-errors.sh
-    sh .kiln/no-git-cli.sh
+    sh .hod/no-string-errors.sh
+    sh .hod/no-git-cli.sh
 
-# Fail if kiln-runner links the CEL checker (wasmtime): jobs arrive compiled,
-# so the runner only evaluates. Build it on its own (-p kiln-runner) to get
+# Fail if hod-runner links the CEL checker (wasmtime): jobs arrive compiled,
+# so the runner only evaluates. Build it on its own (-p hod-runner) to get
 # that: a workspace build unifies features and turns the checker back on.
 runner-deps:
-    sh .kiln/runner-deps.sh
+    sh .hod/runner-deps.sh
 
 # Lint the Postgres migrations with squawk (.squawk.toml; CONTRIBUTING.md,
 # Migrations): locks that would block traffic on a big table
 lint-migrations:
-    sh .kiln/components/install-squawk/install.sh tools/rust/bin >/dev/null
-    tools/rust/bin/squawk crates/kiln-store/migrations/*.sql
+    sh .hod/components/install-squawk/install.sh tools/rust/bin >/dev/null
+    tools/rust/bin/squawk crates/hod-store/migrations/*.sql
 
 # Check the licence rules (deny.toml, LICENSE): permissive dependencies
 # only, and the CLI never links the AGPL server crates
 deny:
-    sh .kiln/install-cargo-deny.sh tools/rust/bin >/dev/null
+    sh .hod/install-cargo-deny.sh tools/rust/bin >/dev/null
     tools/rust/bin/cargo-deny check licenses bans sources
 
 # Check protos and the REST API (api/openapi.json) for breaking changes
@@ -242,7 +242,7 @@ sweep max="25GB": tools
 
 # Run tests with cargo-nextest (.config/nextest.toml), then doc tests, which
 # nextest doesn't run. Docker and Postgres tests must run here, not skip:
-# they fail if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).
+# they fail if either is missing (HOD_REQUIRE_DOCKER, HOD_REQUIRE_DB).
 # Pass nextest arguments to narrow it down: just test -E 'test(runner)'.
 # dev/start-test-services.sh starts what the tests need first, so it is up
 # by the time they have built.
@@ -253,36 +253,36 @@ test *args: tools
     # as dependencies and features change.
     if [ -z "$(find target/.swept -mtime -1 2>/dev/null)" ]; then just sweep; fi
     services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
-    export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
+    export HOD_REQUIRE_DOCKER=1 HOD_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
     cargo nextest run --workspace {{args}}
     cargo test --workspace --doc
 
 # Record the webhook payloads a real Forgejo sends (pushes, tags, pull
-# requests, a fork's pull request) into kiln-forge's test fixtures, by running
-# the Forgejo end-to-end test (crates/kiln/tests/it/forgejo.rs). Then review
+# requests, a fork's pull request) into hod-forge's test fixtures, by running
+# the Forgejo end-to-end test (crates/hod/tests/it/forgejo.rs). Then review
 # the conversion snapshots: just snapshots.
 record-forgejo-fixtures: tools
-    rm -rf crates/kiln-forge/tests/fixtures/forgejo
-    KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/forgejo" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
-        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -p kiln-runner -E 'test(forgejo::)'
+    rm -rf crates/hod-forge/tests/fixtures/forgejo
+    HOD_RECORD_FIXTURES="$PWD/crates/hod-forge/tests/fixtures/forgejo" HOD_REQUIRE_DOCKER=1 HOD_REQUIRE_DB=1 \
+        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p hod -p hod-runner -E 'test(forgejo::)'
 
 # Record the webhook payloads a real GitLab sends (pushes, an annotated
-# tag, a deleted branch, merge requests, one from a fork) into kiln-forge's
+# tag, a deleted branch, merge requests, one from a fork) into hod-forge's
 # test fixtures, by running the GitLab end-to-end tests
-# (crates/kiln/tests/it/gitlab.rs) against kiln-test-gitlab. Then review the
+# (crates/hod/tests/it/gitlab.rs) against hod-test-gitlab. Then review the
 # conversion snapshots: just snapshots.
 record-gitlab-fixtures: tools
     #!/usr/bin/env bash
     set -euo pipefail
     services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
-    rm -rf crates/kiln-forge/tests/fixtures/gitlab
-    KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/gitlab" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
-        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -p kiln-runner -E 'test(gitlab::)'
+    rm -rf crates/hod-forge/tests/fixtures/gitlab
+    HOD_RECORD_FIXTURES="$PWD/crates/hod-forge/tests/fixtures/gitlab" HOD_REQUIRE_DOCKER=1 HOD_REQUIRE_DB=1 \
+        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p hod -p hod-runner -E 'test(gitlab::)'
 
 # Fuzz the targets in fuzz/ (cargo-fuzz, a pinned nightly toolchain) for
 # SECONDS each, or only the targets named: just fuzz 60 webhook_parse
 fuzz seconds="60" *targets:
-    sh .kiln/fuzz.sh {{seconds}} {{targets}}
+    sh .hod/fuzz.sh {{seconds}} {{targets}}
 
 # Mutation testing (.cargo/mutants.toml): mutants of the code changed since
 # BASE that no test catches, or pass cargo-mutants arguments after it:
@@ -292,10 +292,10 @@ mutants base="main" *args:
     #!/usr/bin/env bash
     set -euo pipefail
     services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
-    export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1
+    export HOD_REQUIRE_DOCKER=1 HOD_REQUIRE_DB=1
     mkdir -p target
     git diff "{{base}}...HEAD" > target/mutants.diff
-    sh .kiln/mutants.sh --in-diff target/mutants.diff {{args}}
+    sh .hod/mutants.sh --in-diff target/mutants.diff {{args}}
 
 # Line and region coverage of the test suite (cargo-llvm-cov over nextest),
 # as target/coverage/html/index.html and target/coverage/lcov.info. A
@@ -304,10 +304,10 @@ coverage *args: tools
     #!/usr/bin/env bash
     set -euo pipefail
     services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
-    export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
+    export HOD_REQUIRE_DOCKER=1 HOD_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
     cargo llvm-cov nextest --workspace --no-report --no-fail-fast {{args}}
     # Generated protobuf code is most of the lines and is tested upstream.
-    ignore='kiln-proto/src/(gen|connect)/'
+    ignore='hod-proto/src/(gen|connect)/'
     cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir target/coverage
     cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path target/coverage/lcov.info
     cargo llvm-cov report --ignore-filename-regex "$ignore" --summary-only | tail -1
@@ -315,27 +315,27 @@ coverage *args: tools
 # Run the tests, then review changed snapshots one by one (cargo-insta).
 # Accept a change only when it is intended (design/testing.md, section 2).
 snapshots: tools
-    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo insta test --workspace --test-runner nextest || true
+    HOD_REQUIRE_DOCKER=1 HOD_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo insta test --workspace --test-runner nextest || true
     PATH="$PWD/tools/rust/bin:$PATH" cargo insta review
 
 # Build everything
 build:
     cargo build --workspace
 
-# Install the kiln CLI into ~/.cargo/bin
+# Install the hod CLI into ~/.cargo/bin
 install:
-    cargo install --locked --path crates/kiln
+    cargo install --locked --path crates/hod
 
 # Full check; run before committing
 check: gen-check sqlx-check lint lint-migrations deny test build
 
-# Tags v<version> on main, builds the release archives with Kiln's own
-# `dist` job (kiln local run, from a clean worktree of the tag), pushes the tag to
-# the `github` remote (itayporezky/kiln) and creates a GitHub release with
+# Tags v<version> on main, builds the release archives with Hod's own
+# `dist` job (hod local run, from a clean worktree of the tag), pushes the tag to
+# the `github` remote (hod-ci/hod) and creates a GitHub release with
 # the archives, SHA256SUMS and install.sh. Versions with a pre-release part
-# (0.0.1-alpha.1) become pre-releases. Extra arguments go to kiln local run.
-# Release the kiln CLI on GitHub: just release 0.0.1-alpha.1 [--network host]
-release version *kiln_run_args:
+# (0.0.1-alpha.1) become pre-releases. Extra arguments go to hod local run.
+# Release the hod CLI on GitHub: just release 0.0.1-alpha.1 [--network host]
+release version *hod_run_args:
     #!/usr/bin/env bash
     set -euo pipefail
     version={{version}}
@@ -348,8 +348,8 @@ release version *kiln_run_args:
         echo "$tag exists already"; exit 1
     fi
     command -v gh >/dev/null || { echo "the release needs the GitHub CLI (gh)"; exit 1; }
-    cargo build --quiet -p kiln
-    kiln=$PWD/target/debug/kiln
+    cargo build --quiet -p hod
+    hod=$PWD/target/debug/hod
     tmp=$(mktemp -d)
     pushed=0
     # Until the tag is pushed, a failed or interrupted release deletes it, so
@@ -360,16 +360,16 @@ release version *kiln_run_args:
         [ "$pushed" = 1 ] || git tag -d "$tag" >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
-    git tag -a "$tag" -m "kiln $version"
+    git tag -a "$tag" -m "hod $version"
     # Build from exactly what is tagged: a worktree has no untracked files.
     git worktree add --quiet --detach "$tmp/src" "$tag"
-    if ! (cd "$tmp/src" && "$kiln" local run --event tag --ref "$tag" --job dist --files "$tmp/out" {{kiln_run_args}}); then
+    if ! (cd "$tmp/src" && "$hod" local run --event tag --ref "$tag" --job dist --files "$tmp/out" {{hod_run_args}}); then
         echo "the dist job failed; $tag was deleted"; exit 1
     fi
     git push --quiet github "refs/tags/$tag"
     pushed=1
     prerelease=()
     [[ $version == *-* ]] && prerelease=(--prerelease)
-    gh release create "$tag" -R itayporezky/kiln --verify-tag "${prerelease[@]}" --title "kiln $version" \
-        --notes "Static Linux binaries of the kiln CLI and kiln-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R itayporezky/kiln -p install.sh -O - | KILN_VERSION=$version sh\`. See docs/content/start/index.md." \
+    gh release create "$tag" -R hod-ci/hod --verify-tag "${prerelease[@]}" --title "hod $version" \
+        --notes "Static Linux binaries of the hod CLI and hod-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R hod-ci/hod -p install.sh -O - | HOD_VERSION=$version sh\`. See docs/content/start/index.md." \
         "$tmp"/out/dist/dist/*.tar.gz "$tmp/out/dist/dist/SHA256SUMS" install.sh

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oidc_keys (kid, public_der, format, kek_id, wrapped_key, ciphertext,\n                                    activates_at)\n             VALUES ($1, $2, $3, $4, $5, $6, hod_now() + $7::interval)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Int2",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86440fb8cb38ed1a0329f6b4031ed3fe74b9a86dc77313dc402360f97dc7063c"
+}

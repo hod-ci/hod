@@ -1,13 +1,13 @@
 # Values between jobs: prior art, pain points and patterns
 
-Research for the typed job outputs phase, the last phase of the pipeline-engine track (ARCHITECTURE.md, milestones), 2026-11-25. Pipelines can pass only files between jobs today: `outputs:` copies paths into the jobs that directly `needs` them (execution.md, section 5). "Typed step and job outputs" were "still to design" (pipeline-format.md, open question 9). **Every question below was decided on 2026-11-25 and built the same day: the design as built is [pipeline-format.md](../pipeline-format.md), section 15.** The "today" parts describe Kiln before that phase.
+Research for the typed job outputs phase, the last phase of the pipeline-engine track (ARCHITECTURE.md, milestones), 2026-11-25. Pipelines can pass only files between jobs today: `outputs:` copies paths into the jobs that directly `needs` them (execution.md, section 5). "Typed step and job outputs" were "still to design" (pipeline-format.md, open question 9). **Every question below was decided on 2026-11-25 and built the same day: the design as built is [pipeline-format.md](../pipeline-format.md), section 15.** The "today" parts describe Hod before that phase.
 
 "Value" in this document means a small typed datum a job produces (a version, a flag, a list of targets), as opposed to the files `outputs:` passes today. Decided (Q1): values take the key `outputs:`, and today's file `outputs:` is renamed `files:`.
 
-## What Kiln has today
+## What Hod has today
 
-- `jobs.<name>` in CEL is a `kiln.v1.JobResult` with one field, `result`, and only in jobs that list `<name>` in `needs`. Vars can't read `jobs`.
-- `decide_job` (`kiln-pipeline/src/decide.rs`) evaluates a job's `if:` with the results of its needs. It runs in the engine locally and in `advance` on the server (`kiln-server/src/advance.rs`; `scheduler::advance` when this was written), so a value read in a job's `if:` must be in the server's database before the job is decided.
+- `jobs.<name>` in CEL is a `hod.v1.JobResult` with one field, `result`, and only in jobs that list `<name>` in `needs`. Vars can't read `jobs`.
+- `decide_job` (`hod-pipeline/src/decide.rs`) evaluates a job's `if:` with the results of its needs. It runs in the engine locally and in `advance` on the server (`hod-server/src/advance.rs`; `scheduler::advance` when this was written), so a value read in a job's `if:` must be in the server's database before the job is decided.
 - The runner gets `job_results` in its `JobAssignment` for the job's own expressions (`env:`, step `if:`), and sends `JobOutputs` (file archives) in `CompleteJob`.
 - Steps have an optional `name:` but no `id`. There's no `steps.*` context, so steps can't read each other's values either.
 - Expression values reach scripts only through `env:` (pipeline-format.md, section 3).
@@ -41,23 +41,23 @@ Sources: [GitHub: passing job outputs](https://docs.github.com/en/actions/how-to
 7. **Two levels of plumbing.** GitHub needs a step `id`, a write to `$GITHUB_OUTPUT`, a job-level `outputs:` map, then `needs.x.outputs.y`. Forgetting the job-level map gives an empty string (pain point 2).
 8. **Hard limits found late.** Tekton's 4 KB default fails a task at run time with "termination message is above max allowed size"; Argo truncates stdout to the last 256 KB.
 
-## What this means for Kiln
+## What this means for Hod
 
-Kiln already has the pieces that fix most of these: CEL type-checks names and types when the pipeline compiles (pain points 1, 2, 7), job `if:` is decided by the engine after needs end (6), and the files-between-jobs rules already turn same-path conflicts into `output_conflict` (5).
+Hod already has the pieces that fix most of these: CEL type-checks names and types when the pipeline compiles (pain points 1, 2, 7), job `if:` is decided by the engine after needs end (6), and the files-between-jobs rules already turn same-path conflicts into `output_conflict` (5).
 
 The design questions, each with a recommendation:
 
-**Q1. The key. Decided 2026-11-25: `outputs:` for values, `files:` for files.** Others: GitHub has `outputs:` (values) and artifacts (files), GitLab `artifacts:` and dotenv reports, Tekton `results:` and workspaces, Argo `outputs.parameters` and `outputs.artifacts`, Bitbucket `output-variables:` and `artifacts:`. Considered: `values:` next to file `outputs:` (no rename, but the words don't say files vs data), and Argo's nesting (`outputs: {files, values}`). Chosen: rename file `outputs:` to `files:` and give `outputs:` to values, as GitHub users expect. `artifacts:` was passed over for files because it suggests downloads, which the undesigned `Artifact` entity is for. There are no released users, so the rename is cheap now. Values are read as `jobs.<job>.outputs.<name>` and written to `$KILN_OUTPUTS/<name>`.
+**Q1. The key. Decided 2026-11-25: `outputs:` for values, `files:` for files.** Others: GitHub has `outputs:` (values) and artifacts (files), GitLab `artifacts:` and dotenv reports, Tekton `results:` and workspaces, Argo `outputs.parameters` and `outputs.artifacts`, Bitbucket `output-variables:` and `artifacts:`. Considered: `values:` next to file `outputs:` (no rename, but the words don't say files vs data), and Argo's nesting (`outputs: {files, values}`). Chosen: rename file `outputs:` to `files:` and give `outputs:` to values, as GitHub users expect. `artifacts:` was passed over for files because it suggests downloads, which the undesigned `Artifact` entity is for. There are no released users, so the rename is cheap now. Values are read as `jobs.<job>.outputs.<name>` and written to `$HOD_OUTPUTS/<name>`.
 
-**Q2. Declared on the step or the job. Decided 2026-11-25: on the step.** GitHub writes on the step and maps on the job, twice. Tekton and Bitbucket declare once. The step cache decides it for Kiln: a cache hit skips the step and must restore what it wrote, so the cache entry has to know which values belong to the step. Recommendation: declare on the step, like `files:`, with its type; names are unique within the job; other jobs read them as `jobs.<job>.outputs.<name>`, with no job-level map.
+**Q2. Declared on the step or the job. Decided 2026-11-25: on the step.** GitHub writes on the step and maps on the job, twice. Tekton and Bitbucket declare once. The step cache decides it for Hod: a cache hit skips the step and must restore what it wrote, so the cache entry has to know which values belong to the step. Recommendation: declare on the step, like `files:`, with its type; names are unique within the job; other jobs read them as `jobs.<job>.outputs.<name>`, with no job-level map.
 
 ```yaml
 jobs:
   plan:
     steps:
-      - run: ./scripts/version.sh > "$KILN_OUTPUTS/version"
+      - run: ./scripts/version.sh > "$HOD_OUTPUTS/version"
         outputs: { version: string }
-      - run: echo true > "$KILN_OUTPUTS/publish"
+      - run: echo true > "$HOD_OUTPUTS/publish"
         outputs: { publish: bool }
   release:
     needs: [plan]
@@ -67,7 +67,7 @@ jobs:
     steps: [{run: ./release.sh "$VERSION"}]
 ```
 
-**Q3. How a step writes. Decided 2026-11-25: one file per value.** Options: a line file like `$GITHUB_OUTPUT` (pain point 4), one file per value in a directory like Tekton's `$(results.x.path)`, or one JSON document. Recommendation: one file per value, `$KILN_OUTPUTS/<name>`. No delimiters, so no injection; multi-line strings just work; a typed value is parsed from the file (`true`/`false`, an integer, JSON for lists). A declared value the step doesn't write fails the job, as a missing `files:` path does.
+**Q3. How a step writes. Decided 2026-11-25: one file per value.** Options: a line file like `$GITHUB_OUTPUT` (pain point 4), one file per value in a directory like Tekton's `$(results.x.path)`, or one JSON document. Recommendation: one file per value, `$HOD_OUTPUTS/<name>`. No delimiters, so no injection; multi-line strings just work; a typed value is parsed from the file (`true`/`false`, an integer, JSON for lists). A declared value the step doesn't write fails the job, as a missing `files:` path does.
 
 **Q4. Types. Decided 2026-11-25: `string`, `bool`, `int`, `list(string)`; a string loses its trailing newlines, a list is a JSON array.** CEL has `string`, `bool`, `int`, `double`, lists and maps. GitLab inputs have `string`, `number`, `boolean`, `array`; Tekton has `string`, `array`, `object`. The same vocabulary should serve typed inputs for manual, API and schedule runs (scheduling.md, "Later: inputs"). Recommendation: `string`, `bool`, `int`, `list(string)` now, written in CEL's own type syntax; `map(string, string)` and lists of maps when dynamic matrices need them (KIL-36).
 
@@ -81,7 +81,7 @@ jobs:
 
 **Q9. Secrets. Decided and built with secrets (S4, 2026-11-27).** GitHub's silent drop is the worst behaviour on the table. Values are never secret: a value that contains a granted secret fails the step with `bad_output`, loudly, instead of being dropped.
 
-**Q10. Where they show up. Built 2026-11-25.** The REST API's run and job endpoints and `kiln view` list each job's values; `kiln run` prints them in the run summary and writes `<dir>/<job>.outputs.json` next to each job's files with `--files <dir>`. Values are part of the step cache entry and restored on a hit.
+**Q10. Where they show up. Built 2026-11-25.** The REST API's run and job endpoints and `hod view` list each job's values; `hod run` prints them in the run summary and writes `<dir>/<job>.outputs.json` next to each job's files with `--files <dir>`. Values are part of the step cache entry and restored on a hit.
 
 ## Not in this phase
 

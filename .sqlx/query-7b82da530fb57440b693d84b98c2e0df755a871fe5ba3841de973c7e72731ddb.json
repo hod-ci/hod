@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE secrets\n               SET version = $5, format = $6, kek_id = $7, wrapped_key = $8, ciphertext = $9,\n                   rule = coalesce($10, rule), updated_by = $11, updated_at = hod_now(),\n                   components = coalesce($12, components)\n               WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3\n                 AND version = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int2",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Text",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b82da530fb57440b693d84b98c2e0df755a871fe5ba3841de973c7e72731ddb"
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET cancelled_at = hod_now(), cancel_code = $3, cancel_reason = $4,\n                   version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status <> 'ended' AND cancelled_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "36e3c85bd002abbcf4d89f978b2e355146b1017a608f0bc85f5ef7777d5c866b"
+}

@@ -23,7 +23,7 @@ smaller problems the sweep didn't list:
 
 ### At `b3561b9`
 
-`serve` (`crates/kiln-server/src/lib.rs:358`) spawns nine tasks and keeps
+`serve` (`crates/hod-server/src/lib.rs:358`) spawns nine tasks and keeps
 their handles only in `AbortOnDrop` (`lib.rs:338`). When TLS is on, it does
 the same with the certificate reload task. Every one of these is an
 `async fn(Arc<App>)` that loops forever. `listen` retries a dropped
@@ -64,7 +64,7 @@ fatal. But it would also kill the process on a panic in a request handler
   flag for `/readyz`. More states, and a loop that panics on bad data in the
   database panics again on every restart.
 - **C. OTP-style:** restart the loop up to N times in a window, then exit.
-  The strongest policy, but the most code. Kiln has no other use for a
+  The strongest policy, but the most code. Hod has no other use for a
   supervisor tree.
 
 Recommendation: **A**. Name the tasks (for example a `JoinSet` of
@@ -90,8 +90,8 @@ On the plain path, these requests keep the server alive after SIGTERM:
 | Runner long poll | Up to 30 s (`runners.rs:77`). |
 | Blob GET/PUT through the server | As long as the transfer takes. URLs live for 6 h (`runners.rs:41`). |
 
-The client side is already ready for a cut stream. `kiln logs -f`
-reconnects with `Last-Event-ID` (`kiln/src/logs.rs:211-230`), and runners
+The client side is already ready for a cut stream. `hod logs -f`
+reconnects with `Last-Event-ID` (`hod/src/logs.rs:211-230`), and runners
 retry uploads with a fresh URL (`assignment.rs:837-846`).
 
 ### What others do
@@ -113,14 +113,14 @@ retry uploads with a fresh URL (`assignment.rs:837-846`).
    leaves two shutdown code paths to keep in step.
 2. **A `CancellationToken` on `App`** (`tokio_util::sync`, already a
    dependency), cancelled when shutdown starts:
-   - `Follower::follow` selects on it and ends the stream. `kiln logs -f`
+   - `Follower::follow` selects on it and ends the stream. `hod logs -f`
      reconnects from its last event ID, to another server or to this one
      after it restarts.
    - The runner long poll returns early with "no job", and the runner polls
      again.
    - Blob transfers aren't cut on purpose. They get the deadline like any
      other request.
-3. **The deadline is a setting:** `KILN_SHUTDOWN_TIMEOUT` /
+3. **The deadline is a setting:** `HOD_SHUTDOWN_TIMEOUT` /
    `shutdown_timeout` in the config file. The default is an open choice (below). After
    the deadline, the server drops what is left, aborts the loops (as
    `AbortOnDrop` does today), and exits.
@@ -147,7 +147,7 @@ retry uploads with a fresh URL (`assignment.rs:837-846`).
 - The local signature is `HMAC(method\nkey\nexp)` (`blobs.rs:240`). A URL can
   be reused for 6 h, and each upload overwrites the last.
 - `PrepareUpload` (`runners.rs:1034-1078`) already gets `size` and `sha256`
-  from the runner (`proto/kiln/runner/v1/runner.proto:506-514`):
+  from the runner (`proto/hod/runner/v1/runner.proto:506-514`):
   - For a cache upload, it checks `size` against the scope limit, but the URL
     doesn't hold the uploader to that size.
   - For a files upload, there is no cap at all.
@@ -206,10 +206,10 @@ both refuse a body that doesn't match without storing it:
   - The hash reader also holds the body to the declared size.
   - **The community repository is no longer maintained.** Its README says so
     and points to the commercial AIStor editions. Self-hosters on MinIO keep
-    the check, but MinIO is a poor pick for Kiln's own S3 tests.
+    the check, but MinIO is a poor pick for Hod's own S3 tests.
 
 Not checked: Ceph RGW, SeaweedFS, Cloudflare R2, Backblaze B2, and older
-MinIO releases. Kiln still has no S3-compatible store in its tests.
+MinIO releases. Hod still has no S3-compatible store in its tests.
 
 ### Proposal
 
@@ -231,7 +231,7 @@ MinIO releases. Kiln still has no S3-compatible store in its tests.
      It can only write the same bytes again, so no one-time nonce is needed.
 2. **Caps at `PrepareUpload`.** It refuses before signing anything:
    - Cache: already capped by `scope_limit`.
-   - Files: a new `job_files_limit` (`KILN_JOB_FILES_LIMIT`), counted over
+   - Files: a new `job_files_limit` (`HOD_JOB_FILES_LIMIT`), counted over
      all of a job's file archives. The default is an open choice. Counting
      across a job needs a running total; the `files/<job>/` prefix in the
      store, or a counter column, can provide it.
@@ -264,7 +264,7 @@ MinIO releases. Kiln still has no S3-compatible store in its tests.
      period gets SIGKILLed right at the deadline.
    - 10 s: matches `docker stop`.
 
-   Kiln's compose file doesn't set `stop_grace_period` yet, so `docker stop`
+   Hod's compose file doesn't set `stop_grace_period` yet, so `docker stop`
    would SIGKILL the server after 10 s. It should be set to cover the
    deadline.
 3. **What an upload URL binds:**
@@ -289,7 +289,7 @@ MinIO releases. Kiln still has no S3-compatible store in its tests.
 The user took all five recommendations:
 
 1. A loop that ends drains the server, then exits non-zero.
-2. `KILN_SHUTDOWN_TIMEOUT` defaults to 25 s; compose gets `stop_grace_period: 30s`.
+2. `HOD_SHUTDOWN_TIMEOUT` defaults to 25 s; compose gets `stop_grace_period: 30s`.
 3. An upload URL accepts exactly the declared size and SHA-256.
 4. A job's file archives are capped at 10 GiB in total by default.
 5. S3-compatible stores rely on the after-upload size check; no startup probe.
@@ -302,7 +302,7 @@ The user took all five recommendations:
 
 - `ccc99ee` A: shutdown with a deadline.
 - `7f5b082` B: a background loop that ends stops the server. With no forge, the two forge loops used to return at once; the server now starts them only with a forge.
-- `599440f` C: upload URLs take only the declared content; `KILN_JOB_FILES_LIMIT`; `CompleteJob` size checks.
-- `9f6eb13` D: `s3://` tested against Garage (`kiln_server::testing::Garage`). Without the signed checksum header Garage answers 400, not S3's 403.
+- `599440f` C: upload URLs take only the declared content; `HOD_JOB_FILES_LIMIT`; `CompleteJob` size checks.
+- `9f6eb13` D: `s3://` tested against Garage (`hod_server::testing::Garage`). Without the signed checksum header Garage answers 400, not S3's 403.
 
 Leftovers in Linear: KIL-137 (per-org storage quota), KIL-138 (S3 multipart over 5 GB), KIL-139 (a second signal stops at once).

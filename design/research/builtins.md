@@ -1,10 +1,10 @@
-# Built-in values for pipelines: what other CI tools give you, and what Kiln takes
+# Built-in values for pipelines: what other CI tools give you, and what Hod takes
 
-Research, 2026-11-23: which values CI tools work out for you (branch, tag, short SHA, the default branch, changed paths, versions), how they document them without overwhelming people, and how Kiln should build its own. The event schema is in [`proto/kiln/v1/event.proto`](../../proto/kiln/v1/event.proto). CEL is described in [ADR-0002](../adr/0002-cel-expressions.md) and [pipeline-format.md](../pipeline-format.md).
+Research, 2026-11-23: which values CI tools work out for you (branch, tag, short SHA, the default branch, changed paths, versions), how they document them without overwhelming people, and how Hod should build its own. The event schema is in [`proto/hod/v1/event.proto`](../../proto/hod/v1/event.proto). CEL is described in [ADR-0002](../adr/0002-cel-expressions.md) and [pipeline-format.md](../pipeline-format.md).
 
 ## The problem
 
-Kiln's own `.kiln/pipeline.yaml` writes things by hand that nearly every pipeline needs:
+Hod's own `.hod/pipeline.yaml` writes things by hand that nearly every pipeline needs:
 
 ```yaml
 vars:
@@ -41,28 +41,28 @@ The ready-made branch/tag/SHA values, the default branch and per-job path globs 
 - **Buildkite:** `if_changed` takes globs, and since agent 3.109 lists with include/exclude. Combined with `if:`, both must hold. ([if_changed](https://buildkite.com/docs/pipelines/configure/dynamic-pipelines/if-changed))
 - **GitLab:** `rules: changes` was always true for new branches and tags. After [complaints](https://gitlab.com/gitlab-org/gitlab/-/issues/11427), `compare_to` was added so a branch can be diffed against a chosen ref. ([job rules](https://docs.gitlab.com/ci/jobs/job_rules/))
 
-## What Kiln takes
+## What Hod takes
 
 **Facts are built in; policy is not.** Values worked out from the event, with no opinion involved, become typed event fields. What counts as a release, or how a dev build is versioned, stays in the pipeline (or in a vars preset later, with components).
 
 **Decided (2026-11-23):**
-- **Kiln's own variables are reserved by exact name**, not the whole `KILN_*` prefix. Setting `KILN`, `KILN_SHA`, `KILN_BRANCH` or another variable Kiln sets fails `kiln plan`; GitHub silently ignores such an attempt. Other `KILN_*` names stay free, because Kiln's own CLI is configured through them (`KILN_SERVER`, `KILN_TOKEN`) and a job calling `kiln` must be able to set them. GitHub (`GITHUB_TOKEN` in `env:` for `gh`), Buildkite (a list of protected variables; the agent reads `BUILDKITE_AGENT_*`) and Earthly also protect exact names. GitLab protects none. The cost: a built-in added later can clash with a pipeline's variable, which then fails at `kiln plan` with a clear message.
+- **Hod's own variables are reserved by exact name**, not the whole `HOD_*` prefix. Setting `HOD`, `HOD_SHA`, `HOD_BRANCH` or another variable Hod sets fails `hod plan`; GitHub silently ignores such an attempt. Other `HOD_*` names stay free, because Hod's own CLI is configured through them (`HOD_SERVER`, `HOD_TOKEN`) and a job calling `hod` must be able to set them. GitHub (`GITHUB_TOKEN` in `env:` for `gh`), Buildkite (a list of protected variables; the agent reads `BUILDKITE_AGENT_*`) and Earthly also protect exact names. GitLab protects none. The cost: a built-in added later can clash with a pipeline's variable, which then fails at `hod plan` with a clear message.
 - **`event.semver` accepts a prefix.** The rule: an optional prefix ending in `/` or `@`, an optional `v`, then strict semver (`MAJOR.MINOR.PATCH`, optional `-prerelease` and `+build`). `api/v1.2.3` gives `prefix` `"api/"`; `@scope/pkg@1.2.3` gives `"@scope/pkg@"`. Partial versions (`v1`, `v1.2`) don't parse: these are usually moving alias tags pushed after a release, and matching them would run the release twice. CalVer gets no special handling: `2026.11.23` happens to be valid semver and parses, `2026.01.05` (leading zeros) and `24.04` don't. A CalVer field could come later.
-- **`changed()` is true when Kiln doesn't know what changed** (manual runs, new branches, `kiln run`), like Woodpecker's `on_empty` default. Skipping a step that should have run is the worse mistake.
+- **`changed()` is true when Hod doesn't know what changed** (manual runs, new branches, `hod run`), like Woodpecker's `on_empty` default. Skipping a step that should have run is the worse mistake.
 
-**Proposed, and built 2026-11-23** (`proto/kiln/v1/event.proto`, `kiln-cel`, getting-started.md's "Common conditions" and "Values Kiln gives you"):
+**Proposed, and built 2026-11-23** (`proto/hod/v1/event.proto`, `hod-cel`, getting-started.md's "Common conditions" and "Values Hod gives you"):
 - Event fields: `short_sha`, `is_default_branch`, and `semver` (`prefix`, `major`, `minor`, `patch`, `prerelease`, `build`, `version`).
 - A `changed(globs...)` CEL function, with the same glob rules as cache `inputs`. A `compare_to` equivalent is a likely follow-up request.
-- Env vars in every step: `KILN_BRANCH`, `KILN_TAG` and `KILN_BASE_BRANCH`, next to the existing `CI`, `KILN`, `KILN_SHA`, `KILN_REF`, `KILN_EVENT`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB` and `KILN_WORKSPACE`.
+- Env vars in every step: `HOD_BRANCH`, `HOD_TAG` and `HOD_BASE_BRANCH`, next to the existing `CI`, `HOD`, `HOD_SHA`, `HOD_REF`, `HOD_EVENT`, `HOD_RUN_ID`, `HOD_RUN_ATTEMPT`, `HOD_JOB` and `HOD_WORKSPACE`.
 
 **Implementation:**
-- **Add fields, avoid functions.** Kiln type-checks CEL with cel-go in the `celcheck` wasm module and evaluates it with the Rust `cel` crate. Every custom function has to be written in both and behave the same. A field only touches the proto. So `semver` is a field the server computes from the tag, not a `semver()` function as in Kubernetes.
-- **`changed()` is the one function.** It needs a declaration in `celcheck`, an implementation in `kiln-cel`, and tests that run the same expressions through both.
-- **Env vars are copied from the event in one place**, when the job is dispatched. The server and `kiln run` don't each build their own copy.
+- **Add fields, avoid functions.** Hod type-checks CEL with cel-go in the `celcheck` wasm module and evaluates it with the Rust `cel` crate. Every custom function has to be written in both and behave the same. A field only touches the proto. So `semver` is a field the server computes from the tag, not a `semver()` function as in Kubernetes.
+- **`changed()` is the one function.** It needs a declaration in `celcheck`, an implementation in `hod-cel`, and tests that run the same expressions through both.
+- **Env vars are copied from the event in one place**, when the job is dispatched. The server and `hod run` don't each build their own copy.
 - **Each field must earn its place.** Event field names are a public API. An addition needs a pattern seen repeated in real pipelines, not one we guess people want.
 
 **Documentation:**
 - **Generate the reference from `event.proto`** comments, with a test that the docs table matches the proto. Not built: the table in getting-started.md is written by hand.
 - **One table**, with a column for where each value works: in `if:` and `vars` when the pipeline compiles, or in a step's environment at runtime. Each row lists the event field, its env var and an example value.
 - **Teach by task.** `getting-started.md` gets a short "common conditions" section (releases, the main branch, changed paths). The reference stays separate.
-- **Show the values.** `kiln plan` could print the event for a given ref (for example `kiln plan --tag v1.2.0-rc.1`), with derived fields filled in. Not built.
+- **Show the values.** `hod plan` could print the event for a given ref (for example `hod plan --tag v1.2.0-rc.1`), with derived fields filled in. Not built.

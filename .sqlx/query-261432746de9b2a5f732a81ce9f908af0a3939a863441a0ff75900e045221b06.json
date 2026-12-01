@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET name = $2, email = COALESCE($3, email),\n                                  config_admin = config_admin OR $4,\n                                  -- A disabled user's attempt isn't a sign-in.\n                                  last_sign_in_at = CASE WHEN disabled_at IS NULL\n                                                         THEN hod_now() ELSE last_sign_in_at END\n                 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "261432746de9b2a5f732a81ce9f908af0a3939a863441a0ff75900e045221b06"
+}
