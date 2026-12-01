@@ -3,7 +3,9 @@
 // dependency depth, as GitHub's and GitLab's graphs have, and rows
 // ordered by a few barycenter sweeps so edges cross less. A matrix with
 // more than COLLAPSE_AT instances is one node until it's expanded; then
-// it's one block holding its instances, so it still moves as one.
+// it's one block holding its instances, so it still moves as one. An
+// edge that skips columns gets a thin lane in each column it crosses, as
+// in Sugiyama's layout, so it goes around the cards there, not behind.
 import type { Schemas } from '~/api/client'
 
 type Job = Schemas['Job']
@@ -17,6 +19,8 @@ export const BLOCK_HEAD = 30
 /** A block's padding around its instances. */
 export const BLOCK_PAD = 8
 export const COLLAPSE_AT = 6
+/** The room a long edge takes in each column it crosses. */
+export const LANE_H = 12
 
 export type GraphNode =
   | { kind: 'job'; id: string; job: Job }
@@ -105,15 +109,19 @@ export interface Placed {
   column: number
 }
 
-/** Positions for every node, and the whole graph's size. */
+export interface Point {
+  x: number
+  y: number
+}
+
+/** Positions for every node, the points each long edge passes through
+ * (in at a column's left, out at its right), and the whole graph's size. */
 export function layout(nodes: readonly GraphNode[], edges: readonly GraphEdge[]) {
   const ids = nodes.map((n) => n.id)
   const preds = new Map<string, string[]>(ids.map((id) => [id, []]))
-  const succs = new Map<string, string[]>(ids.map((id) => [id, []]))
   for (const e of edges) {
-    if (!preds.has(e.target) || !succs.has(e.source)) continue
+    if (!preds.has(e.target) || !preds.has(e.source)) continue
     preds.get(e.target)?.push(e.source)
-    succs.get(e.source)?.push(e.target)
   }
 
   // Columns: the longest path from a job that needs nothing. A cycle
@@ -138,6 +146,30 @@ export function layout(nodes: readonly GraphNode[], edges: readonly GraphEdge[])
   }
   for (let c = 0; c < columns.length; c++) columns[c] ??= []
 
+  // Lanes: a chain of stand-ins for each edge that skips columns, ordered
+  // and stacked like nodes. The sweeps see the chain instead of the edge.
+  const lanes = new Map<string, string[]>()
+  const up = new Map<string, string[]>()
+  const down = new Map<string, string[]>()
+  const link = (a: string, b: string) => {
+    down.set(a, [...(down.get(a) ?? []), b])
+    up.set(b, [...(up.get(b) ?? []), a])
+  }
+  for (const e of edges) {
+    const from = column.get(e.source)
+    const to = column.get(e.target)
+    if (from === undefined || to === undefined) continue
+    const chain: string[] = []
+    for (let c = from + 1; c < to; c++) {
+      const id = `lane:${e.id}:${c}`
+      chain.push(id)
+      columns[c]?.push(id)
+    }
+    if (chain.length) lanes.set(e.id, chain)
+    const path = [e.source, ...chain, e.target]
+    for (let k = 1; k < path.length; k++) link(path[k - 1] as string, path[k] as string)
+  }
+
   // Rows: sweep right using predecessors' rows, then left using
   // successors', a few times; ties keep the previous order.
   const row = new Map<string, number>()
@@ -157,25 +189,51 @@ export function layout(nodes: readonly GraphNode[], edges: readonly GraphEdge[])
     for (const [i, id] of col.entries()) row.set(id, i)
   }
   for (let pass = 0; pass < 4; pass++) {
-    for (let c = 1; c < columns.length; c++) sortBy(columns[c] as string[], preds)
-    for (let c = columns.length - 2; c >= 0; c--) sortBy(columns[c] as string[], succs)
+    for (let c = 1; c < columns.length; c++) sortBy(columns[c] as string[], up)
+    for (let c = columns.length - 2; c >= 0; c--) sortBy(columns[c] as string[], down)
   }
 
   const byId = new Map(nodes.map((n) => [n.id, n]))
-  const heightOf = (col: string[]) =>
-    col.reduce((h, id, i) => h + nodeHeight(byId.get(id) as GraphNode) + (i ? GAP_Y : 0), 0)
+  const tall = (id: string) => {
+    const n = byId.get(id)
+    return n ? nodeHeight(n) : LANE_H
+  }
+  const heightOf = (col: string[]) => col.reduce((h, id, i) => h + tall(id) + (i ? GAP_Y : 0), 0)
   const tallest = Math.max(0, ...columns.map(heightOf))
   const placed = new Map<string, Placed>()
+  const at = new Map<string, Point & { wide: number }>()
   let x = 0
   columns.forEach((col, c) => {
-    const wide = Math.max(NODE_W, ...col.map((id) => nodeWidth(byId.get(id) as GraphNode)))
+    const wide = Math.max(
+      NODE_W,
+      ...col.flatMap((id) => {
+        const n = byId.get(id)
+        return n ? [nodeWidth(n)] : []
+      }),
+    )
     // Shorter columns sit in the middle, as in the mockups.
     let y = (tallest - heightOf(col)) / 2
     for (const id of col) {
-      placed.set(id, { x, y, column: c })
-      y += nodeHeight(byId.get(id) as GraphNode) + GAP_Y
+      if (byId.has(id)) placed.set(id, { x, y, column: c })
+      else at.set(id, { x, y: y + LANE_H / 2, wide })
+      y += tall(id) + GAP_Y
     }
     x += wide + GAP_X
   })
-  return { placed, width: Math.max(0, x - GAP_X), height: tallest }
+  const routes = new Map<string, Point[]>()
+  for (const [edge, chain] of lanes) {
+    routes.set(
+      edge,
+      chain.flatMap((id) => {
+        const p = at.get(id)
+        return p
+          ? [
+              { x: p.x, y: p.y },
+              { x: p.x + p.wide, y: p.y },
+            ]
+          : []
+      }),
+    )
+  }
+  return { placed, routes, width: Math.max(0, x - GAP_X), height: tallest }
 }

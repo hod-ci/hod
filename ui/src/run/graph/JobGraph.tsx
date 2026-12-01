@@ -3,7 +3,9 @@
 // their job; a big matrix is one node that expands into a block.
 import {
   Background,
+  BaseEdge,
   type Edge,
+  type EdgeProps,
   Handle,
   type Node,
   type NodeProps,
@@ -31,6 +33,7 @@ import {
   layout,
   NODE_H,
   NODE_W,
+  type Point,
   shape,
 } from './layout'
 
@@ -216,6 +219,34 @@ function BlockNode({ data }: NodeProps<Node<MatrixData>>) {
 
 const nodeTypes = { job: JobNode, matrix: MatrixNode, block: BlockNode }
 
+/** A path through `points`: curves between columns, straight across the
+ * lanes a long edge takes in the columns it crosses (layout.ts). */
+export function routedPath(points: readonly Point[]): string {
+  const [first, ...rest] = points
+  if (!first) return ''
+  let d = `M${first.x},${first.y}`
+  let p = first
+  rest.forEach((q, i) => {
+    // Odd steps go across a column, in at its left and out at its right.
+    if (i % 2 === 1) d += ` L${q.x},${q.y}`
+    else {
+      const dx = (q.x - p.x) / 2
+      d += ` C${p.x + dx},${p.y} ${q.x - dx},${q.y} ${q.x},${q.y}`
+    }
+    p = q
+  })
+  return d
+}
+
+type RoutedData = { points: Point[] }
+
+function RoutedEdge({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<Edge<RoutedData>>) {
+  const points = [{ x: sourceX, y: sourceY }, ...(data?.points ?? []), { x: targetX, y: targetY }]
+  return <BaseEdge path={routedPath(points)} />
+}
+
+const edgeTypes = { routed: RoutedEdge }
+
 /** The graph; `height` is what it needs at 100%, for the panel to size itself. */
 export function useJobGraph(run: Run, selected: string | undefined) {
   const jobs = run.jobs ?? []
@@ -224,7 +255,7 @@ export function useJobGraph(run: Run, selected: string | undefined) {
     return new Set(key ? [key] : [])
   })
   const { nodes: g, edges: ge } = shape(jobs, expanded)
-  const { placed, width, height } = layout(g, ge)
+  const { placed, routes, width, height } = layout(g, ge)
   const byName = new Map(jobs.map((j) => [j.name, j]))
   const nodes: Node[] = g.map((n) => {
     const p = placed.get(n.id) ?? { x: 0, y: 0 }
@@ -248,10 +279,12 @@ export function useJobGraph(run: Run, selected: string | undefined) {
     const target = g.find((n) => n.id === e.target)
     const waits =
       target?.kind === 'job' ? dashed(target.job) : target ? target.jobs.every(dashed) : false
+    const points = routes.get(e.id)
     return {
       id: e.id,
       source: e.source,
       target: e.target,
+      ...(points ? { type: 'routed', data: { points } } : {}),
       selectable: false,
       focusable: false,
       className: waits ? 'kiln-edge-waits' : 'kiln-edge',
@@ -304,6 +337,7 @@ function Graph({ org, run, selected }: { org: string; run: Run; selected?: strin
           nodes={g.nodes}
           edges={g.edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           fitView
           fitViewOptions={{ padding: 0.08, maxZoom: 1 }}
           minZoom={0.25}

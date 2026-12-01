@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest'
 import type { Schemas } from '~/api/client'
-import { blockGrid, blockHeight, blockWidth, COLLAPSE_AT, layout, NODE_H, shape } from './layout'
+import {
+  blockGrid,
+  blockHeight,
+  blockWidth,
+  COLLAPSE_AT,
+  layout,
+  NODE_H,
+  NODE_W,
+  shape,
+} from './layout'
 
 const job = (name: string, needs: string[] = [], matrix_of?: string) =>
   ({
@@ -14,7 +23,7 @@ const shards = (n: number, needs: string[] = ['build']) =>
   Array.from({ length: n }, (_, i) => job(`test (${i + 1})`, needs, 'test'))
 
 test('columns follow the longest path, and shorter columns are centred', () => {
-  const jobs = [job('build'), job('lint'), job('it', ['build']), job('publish', ['it', 'lint'])]
+  const jobs = [job('build'), job('lint'), job('it', ['build']), job('publish', ['it'])]
   const { nodes, edges } = shape(jobs, new Set())
   const { placed, height } = layout(nodes, edges)
   expect(placed.get('build')?.column).toBe(0)
@@ -23,6 +32,28 @@ test('columns follow the longest path, and shorter columns are centred', () => {
   expect(placed.get('publish')?.column).toBe(2)
   expect(height).toBe(2 * NODE_H + 12)
   expect(placed.get('it')?.y).toBe((height - NODE_H) / 2)
+})
+
+test('an edge that skips a column goes around the cards in it, not behind', () => {
+  // The demo pipeline: lint → package passes the test column.
+  const jobs = [job('build'), job('lint'), job('test', ['build']), job('package', ['test', 'lint'])]
+  const { nodes, edges } = shape(jobs, new Set())
+  const { placed, routes, height } = layout(nodes, edges)
+  const test = placed.get('test')
+  const route = routes.get('lint->package')
+  expect(test && route).toBeTruthy()
+  if (!test || !route) return
+  // In at the column's left, out at its right, at one height.
+  expect(route).toHaveLength(2)
+  expect(route[0]?.x).toBe(test.x)
+  expect(route[1]?.x).toBe(test.x + NODE_W)
+  const y = route[0]?.y ?? 0
+  expect(route[1]?.y).toBe(y)
+  expect(y < test.y || y > test.y + NODE_H).toBe(true)
+  expect(y >= 0 && y <= height).toBe(true)
+  // Edges between neighbouring columns need no route.
+  expect(routes.has('test->package')).toBe(false)
+  expect(routes.has('build->test')).toBe(false)
 })
 
 test('rows follow what they need, so edges cross less', () => {
