@@ -738,7 +738,7 @@ Server options:
 
 Examples:
   git push && hod watch && ./deploy   follow the push's run; deploy if it passed
-  hod watch hod#12                   follow run 12 of project hod
+  hod watch hod#12                    follow run 12 of project hod
 ```
 
 ## hod run logs
@@ -788,7 +788,7 @@ Server options:
 
 Examples:
   hod logs --job test      the newest run on this branch, one job
-  hod logs hod#12 -f      follow a run until it ends
+  hod logs hod#12 -f       follow a run until it ends
 ```
 
 ## hod run trigger
@@ -971,7 +971,7 @@ Server options:
 
 Examples:
   hod logs --job test      the newest run on this branch, one job
-  hod logs hod#12 -f      follow a run until it ends
+  hod logs hod#12 -f       follow a run until it ends
 ```
 
 ## hod watch
@@ -1012,7 +1012,7 @@ Server options:
 
 Examples:
   git push && hod watch && ./deploy   follow the push's run; deploy if it passed
-  hod watch hod#12                   follow run 12 of project hod
+  hod watch hod#12                    follow run 12 of project hod
 ```
 
 ## hod view

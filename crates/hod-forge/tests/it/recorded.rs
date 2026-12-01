@@ -261,7 +261,7 @@ fn recorded_gitlab_payloads() {
 fn hide_user_ids(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
-    while let Some(at) = rest.find(['k', 'o']) {
+    while let Some(at) = rest.find(['h', 'o']) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let prefix = ["hod-", "other-"].into_iter().find(|p| rest.starts_with(p));

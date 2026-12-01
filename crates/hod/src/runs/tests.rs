@@ -129,10 +129,10 @@ fn runs_table() {
     ];
     insta::assert_snapshot!(show_runs(&runs, now), @"
     RUN        STATUS     REF   COMMIT        CREATED    TOOK
-    hod#13    canceling  main  0123456789ab  1m20s ago  1m18s…
-    hod#12    running    main  0123456789ab  1m15s ago  1m13s…
-    hod#11    success    main  0123456789ab  2h01m ago  5m12s
-    hod#10    failure    main  0123456789ab  2h30m ago  40s
+    hod#13     canceling  main  0123456789ab  1m20s ago  1m18s…
+    hod#12     running    main  0123456789ab  1m15s ago  1m13s…
+    hod#11     success    main  0123456789ab  2h01m ago  5m12s
+    hod#10     failure    main  0123456789ab  2h30m ago  40s
     web-app#3  queued     main  0123456789ab  5s ago     -
     ");
     assert_eq!(show_runs(&[], now), "no runs\n");

@@ -1,6 +1,6 @@
 # Hod — Vision
 
-> **Hod** is a working name. Renaming is cheap until v0.1.
+> A hod is the trough a builder carries bricks up the ladder in: Hod carries your code up to where it gets built.
 
 ## One line
 

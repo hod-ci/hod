@@ -128,7 +128,7 @@ GitLab ties it to the job's timeout (5 minutes by default), Buildkite uses 5 min
 
 ### 5. Servers that clouds can't reach
 
-AWS and Azure must fetch the JWKS from the issuer over HTTPS with a CA-signed certificate. Many self-hosted Hods are private.
+AWS and Azure must fetch the JWKS from the issuer over HTTPS with a CA-signed certificate. Many self-hosted Hod servers are private.
 
 **Recommendation:**
 - An `oidc.issuer_url` setting, defaulting to `public_url`.

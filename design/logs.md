@@ -48,10 +48,10 @@ A real terminal is a fixed grid (say 120×40) that programs can write anywhere o
 ```
  row 1838  Compiling serde v1.0.219            ┐
  row 1839  Compiling tokio v1.48.0             │ final: numbered, never change
- row 1840  Compiling hod-engine v0.1.0        ┘
+ row 1840  Compiling hod-engine v0.1.0         ┘
  ───────────────────────────────────────────────
  (live)    Building [=======>      ] 412/731   ┐ live area (last 50 rows):
- (live)    ⠙ Checking hod-server              ┘ the cursor can still move here
+ (live)    ⠙ Checking hod-server               ┘ the cursor can still move here
 ```
 
 - **The live area is the last 50 rows.** Cursor movement is clamped to it: moving up from its top row stays on its top row. That bounds memory and makes everything above it final.

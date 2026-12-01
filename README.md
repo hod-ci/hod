@@ -2,7 +2,9 @@
 
 Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, they run the same on your laptop as on the server, and steps whose inputs didn't change are skipped.
 
-> **Status:** early development, private. "Hod" is a working name. The `hod` CLI is ready for early users to try; the server isn't ready for other people yet.
+A hod is the trough a builder carries bricks up the ladder in: Hod carries your code up to where it gets built.
+
+> **Status:** early development, private. The `hod` CLI is ready for early users to try; the server isn't ready for other people yet.
 
 ```yaml
 # .hod/pipeline.yaml

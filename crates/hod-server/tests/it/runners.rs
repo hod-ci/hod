@@ -827,7 +827,7 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     let batch = vec![
         log(1, 0, 0, "hod: setup\n"),
         started(2, 0),
-        log(3, 0, 12, "compiling\n"),
+        log(3, 0, 11, "compiling\n"),
     ];
     let reply = r.push(&a, batch.clone()).await.unwrap();
     assert_eq!((reply.stored_seq, reply.cancel), (3, false));
@@ -839,11 +839,11 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     );
     assert_eq!(
         f.log(&run, "build", 0).await,
-        ("hod: setup\ncompiling\n".into(), 22, false)
+        ("hod: setup\ncompiling\n".into(), 21, false)
     );
     assert_eq!(
-        f.log(&run, "build", 12).await,
-        ("compiling\n".into(), 22, false)
+        f.log(&run, "build", 11).await,
+        ("compiling\n".into(), 21, false)
     );
 
     r.complete(&a, "success").await.unwrap();
@@ -852,13 +852,13 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     let err = r.complete(&a, "failure").await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
     // Events for a job that ended are refused: its token is dead.
-    let err = r.push(&a, vec![log(4, 0, 22, "late\n")]).await.unwrap_err();
+    let err = r.push(&a, vec![log(4, 0, 21, "late\n")]).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::Unauthenticated);
 
     // The log is now complete, from blob storage.
     assert_eq!(
         f.log(&run, "build", 0).await,
-        ("hod: setup\ncompiling\n".into(), 22, true)
+        ("hod: setup\ncompiling\n".into(), 21, true)
     );
     let now = f.run(&run).await;
     assert_eq!(result(&now, "build"), Some((JobResult::Success, None)));

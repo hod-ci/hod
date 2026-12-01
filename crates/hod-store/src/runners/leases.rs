@@ -158,7 +158,7 @@ pub(super) fn human(d: Duration) -> String {
 pub const JOBS_CHANNEL: &str = "hod_jobs";
 
 /// The advisory lock that lets one server at a time sweep expired leases.
-pub const LEASE_WATCHER_LOCK: i64 = 0x6b69_6c6e_6c65_6173; // "hodleas"
+pub const LEASE_WATCHER_LOCK: i64 = 0x686f_646c_6561_7365; // "hodlease"
 
 /// A queued job a runner could take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

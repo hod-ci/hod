@@ -260,7 +260,7 @@ mod tests {
             assert_eq!(k.prefix(), format!("hod_{n}_"));
             assert_eq!(kind_of(&format(k, &[1; RANDOM])), Some(k));
         }
-        assert_eq!(kind_of("kreg_00"), None);
+        assert_eq!(kind_of("hreg_00"), None);
     }
 
     #[test]
@@ -269,7 +269,7 @@ mod tests {
         let t = format(k, &[1; RANDOM]);
         let p = k.prefix().len();
         assert_eq!(check(k, &t), Ok(()));
-        assert_eq!(check(k, "kpat_00"), Err(BadToken::Prefix(k)));
+        assert_eq!(check(k, "hpat_00"), Err(BadToken::Prefix(k)));
         assert_eq!(check(Kind::Job, &t), Err(BadToken::Prefix(Kind::Job)));
         assert_eq!(check(k, &t[..t.len() - 1]), Err(BadToken::Length(k)));
         assert_eq!(check(k, &format!("{t}0")), Err(BadToken::Length(k)));

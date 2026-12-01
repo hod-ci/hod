@@ -30,7 +30,7 @@ keyless = { issuer = "https://token.actions.githubusercontent.com", identity = "
 [[components.sources]]
 repository = "registry.acme.com/ci/**"
 name = "acme"
-key_file = "/etc/hod/acme-components.pub"         # a P-256 public key, PEM
+key_file = "/etc/hod/acme-components.pub"          # a P-256 public key, PEM
 
 [[components.registries]]                          # the server's credentials
 host = "registry.acme.com"

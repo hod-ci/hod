@@ -20,7 +20,7 @@ server_admins = ["github:12345", "okta:00u1ab2c"]
 name = "okta"                            # /login/okta, and the login page's button
 issuer = "https://example.okta.com"      # exactly as its discovery document says
 client_id = "..."
-client_secret_file = "/run/credentials/hod/okta"   # or client_secret
+client_secret_file = "/run/credentials/hod/okta"    # or client_secret
 scopes = ["openid", "profile", "email", "groups"]   # default: openid profile email
 ```
 
@@ -56,12 +56,12 @@ Changes are recorded in the org's audit log (`GET /orgs/default/audit`, or the o
 People use the CLI with **personal tokens** (`hod_pat_…`). A token works in one org, does what its user may there but no more than its role (`read`, `run`, `manage` or `owner`), and always expires: in 30 days unless asked otherwise, and never later than the org allows (365 days unless an owner changes it with `PATCH /orgs/default` and `{"token_max_days": 90}`). It stops working when it's revoked, when its user leaves the org, and when the user is disabled.
 
 ```sh
-hod login https://ci.example.com              # approve a token in the browser; saved in ~/.config/hod/hosts.yaml
-hod login https://ci.example.com --org beta   # a token for another org on the same server
-hod token create --role run --days 7          # print a token for a script, once
-hod token list                                # yours; --all: everyone's (owners)
+hod login https://ci.example.com               # approve a token in the browser; saved in ~/.config/hod/hosts.yaml
+hod login https://ci.example.com --org beta    # a token for another org on the same server
+hod token create --role run --days 7           # print a token for a script, once
+hod token list                                 # yours; --all: everyone's (owners)
 hod token revoke <id>
-hod logout                                    # forgets the server and revokes its tokens
+hod logout                                     # forgets the server and revokes its tokens
 ```
 
 `hod login` listens on `127.0.0.1` and opens the server's `/cli-login` page, where you approve the token; the browser then hands the CLI a one-time code it trades for the token (the RFC 8252 loopback flow, with PKCE). There's no device-code flow: it lets an attacker get a victim to approve the attacker's session. On a machine without a browser, make a token elsewhere and pipe it in with `hod login <url> --with-token`.

@@ -162,7 +162,7 @@ fn kek_ids_are_stable_and_distinct() {
     assert_eq!(keyfile::kek_id(&[0; 32]).len(), 16);
     // Pinned, so a change to how IDs are made is noticed: stored rows name
     // their key by it.
-    assert_eq!(keyfile::kek_id(&[7; 32]), "4e61f6816ed590f8");
+    assert_eq!(keyfile::kek_id(&[7; 32]), "2c4906076096c447");
 }
 
 fn scratch() -> std::path::PathBuf {

@@ -12,7 +12,7 @@ use crate::{OrgId, Result, Store};
 
 /// The advisory lock that lets one server at a time collect the cache's
 /// garbage.
-pub const CACHE_GC_LOCK: i64 = 0x6b69_6c6e_6361_6368; // "hodcach"
+pub const CACHE_GC_LOCK: i64 = 0x686f_6463_6163_6865; // "hodcache"
 
 /// What an entry is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

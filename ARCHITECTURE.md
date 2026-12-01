@@ -12,7 +12,7 @@ This covers the decisions that are hard to reverse. Detailed API specs live in `
   Browser ◄──────►│  │ HTTP/API │ │  Engine   │ │  Log hub    │  │
   (web UI)        │  │ REST     │ │ scheduler │ │ ingest +    │  │
                   │  │ + SSE    │ │ + state   │ │ fan-out     │  │
-  hod CLI ◄─────►│  └──────────┘ └───────────┘ └─────────────┘  │
+  hod CLI ◄──────►│  └──────────┘ └───────────┘ └─────────────┘  │
                   │  ┌──────────┐ ┌───────────┐ ┌─────────────┐  │
   AI provider ◄───│  │ AI layer │ │ Cache idx │ │ Forge       │  │
   (BYO model)     │  │          │ │           │ │ adapters    │  │
@@ -28,7 +28,7 @@ This covers the decisions that are hard to reverse. Detailed API specs live in `
                          ▲ pull jobs        │ upload / download
                          │ (outbound only)  │ (signed URLs)
                   ┌──────┴──────────────────┴──┐
-                  │ hod-runner (N instances)  │
+                  │ hod-runner (N instances)   │
                   │  executor: container       │
                   │  (later: microVM, k8s pod) │
                   └────────────────────────────┘
@@ -246,26 +246,26 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 ```
 Cargo.toml             # workspace
 crates/
-  hod-server/         # binary
-  hod/                # CLI binary; `hod runner start` hands over to hod-runner
-  hod-runner/         # runner binary: supervisor and job process
-  hod-proto/          # the IR's code, generated from proto/hod/v1 (buffa), committed
-  hod-runner-proto/   # the runner protocol's code, from proto/hod/runner (buffa + connect-rust), committed
-  hod-api/            # REST API types (serde, utoipa), shared by the server and CLI
-  hod-engine/         # runs pipelines: job DAG, workspaces, files, step cache, run events
-  hod-store/          # sqlx queries, migrations
-  hod-log/            # the log hub's terminal model: raw output → numbered rows, groups, marks (vte)
-  hod-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
-  hod-pipeline/       # YAML → IR compiler, expression checks, evaluation, `hod plan`
-  hod-executor/       # where steps run: docker, host (k8s, microvm later)
-  hod-forge/          # forges: Forgejo, GitHub, GitLab (Bitbucket later)
-  hod-tls/            # every HTTP client's TLS: aws-lc-rs, the system's roots (else Mozilla's), reqwest builders
-  hod-git/            # git through gitoxide (gix): fetch, checkout, file lists, the CLI's checkout; no git binary
+  hod-server/          # binary
+  hod/                 # CLI binary; `hod runner start` hands over to hod-runner
+  hod-runner/          # runner binary: supervisor and job process
+  hod-proto/           # the IR's code, generated from proto/hod/v1 (buffa), committed
+  hod-runner-proto/    # the runner protocol's code, from proto/hod/runner (buffa + connect-rust), committed
+  hod-api/             # REST API types (serde, utoipa), shared by the server and CLI
+  hod-engine/          # runs pipelines: job DAG, workspaces, files, step cache, run events
+  hod-store/           # sqlx queries, migrations
+  hod-log/             # the log hub's terminal model: raw output → numbered rows, groups, marks (vte)
+  hod-cel/             # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
+  hod-pipeline/        # YAML → IR compiler, expression checks, evaluation, `hod plan`
+  hod-executor/        # where steps run: docker, host (k8s, microvm later)
+  hod-forge/           # forges: Forgejo, GitHub, GitLab (Bitbucket later)
+  hod-tls/             # every HTTP client's TLS: aws-lc-rs, the system's roots (else Mozilla's), reqwest builders
+  hod-git/             # git through gitoxide (gix): fetch, checkout, file lists, the CLI's checkout; no git binary
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
 proto/                 # hod/v1 IR, event and step events; hod/runner the runner protocol (buf.yaml, buf.gen*.yaml at repo root)
 api/openapi.json       # the REST API's contract, generated (`just openapi`)
 .sqlx/                 # sqlx's offline query cache, committed (`just sqlx-prepare`)
-.hod/pipeline.yaml    # Hod's own pipeline
+.hod/pipeline.yaml     # Hod's own pipeline
 dev/                   # the dev Forgejo (`dev/forgejo.sh`) and the test services
 fuzz/                  # cargo-fuzz targets
 tools/                 # go.mod pinning buf (run through `go tool`); `just tools` installs the pinned protoc plugins into tools/rust/

@@ -34,7 +34,10 @@ mod tests {
     fn tokens_are_prefixed_checked_and_random() {
         let a = new(Kind::Registration).unwrap();
         let b = new(Kind::Registration).unwrap();
-        assert!(a.starts_with("hod_reg_") && a.len() == 9 + 43 + 6, "{a}");
+        assert!(
+            a.starts_with("hod_reg_") && a.len() == "hod_reg_".len() + 43 + 6,
+            "{a}"
+        );
         assert_ne!(a, b);
         assert!(valid(Kind::Registration, &a));
         assert!(!valid(Kind::Job, &a));

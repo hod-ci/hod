@@ -21,7 +21,7 @@ use crate::runners::interval;
 use crate::{OrgId, Result, Store, from_db, to_db};
 
 /// The advisory lock of the log archiver's sweep, so one server runs it.
-pub const LOG_ARCHIVE_LOCK: i64 = 0x6b69_6c6e_6c6f_6773; // "hodlogs"
+pub const LOG_ARCHIVE_LOCK: i64 = 0x686f_645f_6c6f_6773; // "hod_logs"
 
 /// The default limit of an attempt's log: past it the job is stopped with
 /// `log_limit` and the rest of its output is dropped, so a runaway job

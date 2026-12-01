@@ -28,6 +28,8 @@ features:
     details: A runner only calls out to the server, keeps its own identity, and never sees forge credentials.
 ---
 
+A hod is the trough a builder carries bricks up the ladder in: Hod carries your code up to where it gets built.
+
 ```yaml
 # .hod/pipeline.yaml
 version: 0

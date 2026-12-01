@@ -63,7 +63,7 @@ jobs:
     image: ${{ matrix.image }}
     cache: [go]
     steps:
-      - uses: hod/setup-go@v1          # no-op where the image already has the right Go;
+      - uses: hod/setup-go@v1           # no-op where the image already has the right Go;
         with: { version-file: go.mod }  # on macOS it ships as a native binary, not a container
       - run: go build -ldflags "-X main.version=$VERSION" -o dist/ ./cmd/cli
         env:
@@ -76,10 +76,10 @@ jobs:
     image: debian:12-slim
     docker: true
     steps:
-      - uses: hod/oci-login@v1         # manifest declares the secret it needs
+      - uses: hod/oci-login@v1          # manifest declares the secret it needs
         with: { registry: ghcr.io }
         secrets: [GHCR_TOKEN]           # granted to this step only
-      - uses: hod/build-image@v1       # BuildKit + QEMU, layer cache in Hod's cache store
+      - uses: hod/build-image@v1        # BuildKit + QEMU, layer cache in Hod's cache store
         with:
           context: .
           file: Dockerfile
@@ -111,10 +111,10 @@ jobs:
     image: maven:3.9-eclipse-temurin-21
     cache: [maven]                      # not a preset yet: go, npm, pip and rust are
     steps:
-      - uses: hod/maven-settings@v1    # writes ~/.m2/settings.xml with the <server> entry
+      - uses: hod/maven-settings@v1     # writes ~/.m2/settings.xml with the <server> entry
         with: { server-id: central }
         secrets: [MAVEN_CENTRAL_TOKEN]
-      - uses: hod/gpg-import@v1        # job-scoped keyring; `post:` wipes it at job end
+      - uses: hod/gpg-import@v1         # job-scoped keyring; `post:` wipes it at job end
         secrets: [MAVEN_GPG_KEY]
       - run: mvn -B deploy -Drevision="$VERSION"
         dir: sdk/java/

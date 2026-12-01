@@ -132,7 +132,7 @@ mod tests {
         };
         let tokens = [t("a", 29, Some(3)), t("b", -1, None)];
         insta::assert_snapshot!(show(&tokens, true, now), @"
-        ID  NAME       USER   ROLE  EXPIRES  LAST USED
+        ID  NAME      USER   ROLE  EXPIRES  LAST USED
         a   hod on a  olive  run   in 29d   3m00s ago
         b   hod on b  olive  run   expired  never
         ");

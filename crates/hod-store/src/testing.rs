@@ -65,8 +65,8 @@ const TEMPLATE_PREFIX: &str = "hod_tmpl_";
 const CONFIG: &str = "2";
 /// The advisory lock keys, on the `postgres` database: building a template,
 /// and pruning.
-const TEMPLATE_LOCK: i64 = 0x6b69_6c6e_0001;
-const PRUNE_LOCK: i64 = 0x6b69_6c6e_0002;
+const TEMPLATE_LOCK: i64 = 0x686f_6400_0001; // "hod\0" + 1
+const PRUNE_LOCK: i64 = 0x686f_6400_0002; // "hod\0" + 2
 
 /// Set once this process has pruned old databases.
 static PRUNED: OnceCell<()> = OnceCell::const_new();

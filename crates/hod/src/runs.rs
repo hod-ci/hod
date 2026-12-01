@@ -31,12 +31,12 @@ pub(crate) enum RunsSub {
     /// Follow a run until it ends, then exit with its result
     #[command(after_help = "Examples:
   git push && hod watch && ./deploy   follow the push's run; deploy if it passed
-  hod watch hod#12                   follow run 12 of project hod")]
+  hod watch hod#12                    follow run 12 of project hod")]
     Watch(crate::view::WatchArgs),
     /// Print a run's job logs; -f follows them until the run ends
     #[command(after_help = "Examples:
   hod logs --job test      the newest run on this branch, one job
-  hod logs hod#12 -f      follow a run until it ends")]
+  hod logs hod#12 -f       follow a run until it ends")]
     Logs(LogsArgs),
     /// Start a run: in a checkout, of HEAD on this branch
     #[command(after_help = "Examples:

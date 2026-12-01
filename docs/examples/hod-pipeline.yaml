@@ -50,7 +50,7 @@ jobs:
     environment: '${{ vars.is_release ? "production" : "staging" }}'  # quoted: ' : ' is YAML syntax
     secrets: [SLACK_TOKEN]              # declared; injected only into this job
     steps:
-      - uses: hod/aws-credentials@v1   # exchanges Hod's OIDC token for AWS credentials
+      - uses: hod/aws-credentials@v1    # exchanges Hod's OIDC token for AWS credentials
         with: { role: arn:aws:iam::123456789012:role/deploy, region: us-east-1 }
         identity: {audience: sts.amazonaws.com}  # only this step gets an OIDC token
       - run: ./scripts/deploy.sh "$SHA"
