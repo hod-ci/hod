@@ -1,6 +1,6 @@
 ---
 title: Users and roles
-description: "Signing in, org and project roles, role rules, public projects, personal tokens, re-authentication and the audit log."
+description: "Signing in, org and project roles, invite links, role rules, public projects, personal tokens, re-authentication, disabling users and the audit log."
 ---
 
 # Users and roles
@@ -24,7 +24,7 @@ client_secret_file = "/run/credentials/kiln/okta"   # or client_secret
 scopes = ["openid", "profile", "email", "groups"]   # default: openid profile email
 ```
 
-Someone who signs in for the first time gets an account with no access: "You're not a member of any org yet". Granting them a role is the invitation. An org can also give roles at every sign-in with a **role rule**, CEL over the sign-in's claims (the ID token's and userinfo's; for GitHub, `id`, `login`, `name`, `email`, `orgs` (orgs they're an active member of, not an outside collaborator, among those where the App is installed), `org_roles` (`{"acme": "admin"}`), and `teams` as `org/slug`, read only when the rule names `teams`):
+Someone who signs in for the first time gets an account with no access: "You're not a member of any org yet". To add people, an owner makes an **invite link** in the web UI (the org's Settings, Members): it gives a role, works for as many people and days as the owner says (1 person and 7 days unless changed, 30 days at most), and can be revoked. Whoever opens it and signs in joins with its role; someone already in the org keeps a higher role they had. The link's secret is after `#` in its URL, so it doesn't reach server or proxy logs; send it the way you'd send a password. Kiln keeps no directory of the server's users for owners to search, so an org's owners never see who else has an account. An org can also give roles at every sign-in with a **role rule**, CEL over the sign-in's claims (the ID token's and userinfo's; for GitHub, `id`, `login`, `name`, `email`, `orgs` (orgs they're an active member of, not an outside collaborator, among those where the App is installed), `org_roles` (`{"acme": "admin"}`), and `teams` as `org/slug`, read only when the rule names `teams`):
 
 ```sh
 API=localhost:8080/api/v1; AUTH="Authorization: Bearer $KILN_ADMIN_TOKEN"
@@ -32,7 +32,7 @@ curl -H "$AUTH" -X PATCH $API/orgs/default -H 'content-type: application/json' \
   -d '{"role_rule": "\"platform\" in claims.groups ? \"owner\" : \"eng\" in claims.groups ? \"member\" : \"\""}'
 ```
 
-The rule's role replaces the one it gave before; `""` takes it away. A role granted by hand stays, and the person gets the higher of the two. A rule that fails (a missing claim, say) changes nothing and is logged. Users can also be created and given roles with the admin token:
+The rule's role replaces the one it gave before; `""` takes it away. A role granted by hand stays, and the person gets the higher of the two. A rule that fails (a missing claim, say) changes nothing and is logged. Before saving a rule, an owner can try it in the web UI ("Try with my sign-in", or `POST /orgs/{org}/role-rule/try`): it runs on the claims of their own latest sign-in, which Kiln keeps with their session and nowhere else, and shows those claims and the role they'd get. Users can also be created and given roles with the admin token:
 
 ```sh
 curl -H "$AUTH" -X POST $API/users -d '{"name": "alice"}' -H 'content-type: application/json'
@@ -45,7 +45,11 @@ Members get the org's default project role, `run` unless changed (`PATCH /orgs/d
 curl -H "$AUTH" -X PATCH $API/orgs/default/projects/app -d '{"public": true}' -H 'content-type: application/json'
 ```
 
-Changes are recorded in the org's audit log (`GET /orgs/default/audit`).
+Changes are recorded in the org's audit log (`GET /orgs/default/audit`, or the org's Settings, Audit log), filtered by who, what kind of change, what it touched and when.
+
+**Disabling a user.** A server admin can disable someone in the web UI (Users, in the account menu) or with `PATCH /users/<id>` and `{"disabled": true}`: they are signed out everywhere, their personal tokens stop working, their open pages close, and they can't sign in again until enabled. Their memberships stay. A server admin named in `[auth] server_admins` is changed in the config, not here, and nobody can disable themselves.
+
+**In the web UI**, each person sees what their role allows: a viewer sees Rerun and Run pipeline greyed out, with the role they need; the org's Settings show only to its owners and a project's Settings only to those who manage it. Your own personal tokens, in every org, are on your account page (`/account`).
 
 ## Personal tokens and `kiln login`
 
@@ -77,11 +81,12 @@ Every token Kiln makes has the same shape, so secret scanners can find a leaked 
 | `kiln_push_` | One step's push grant |
 | `kiln_sess_` | A web UI session, in its cookie |
 | `kiln_login_`, `kiln_cli_` | One-time sign-in codes (one minute) |
+| `kiln_inv_` | An invite link's secret, after `/invite#` |
 
 After the prefix come 43 random characters and a 6-character checksum, all letters and digits. To scan for Kiln tokens with gitleaks, trufflehog or GitHub's custom patterns, use:
 
 ```
-kiln_(reg|runner|job|push|sess|login|cli|pat)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}
+kiln_(reg|runner|job|push|sess|login|cli|pat|inv)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}
 ```
 
 The last 6 characters are the CRC-32 of the 43 before them, in base62 (`0-9A-Za-z`), so a scanner can drop look-alikes without asking the server. The format follows GitHub's and the [ASF draft standard for scannable secret tokens](https://tooling.apache.org/draft-asf-token-standard). If a token leaks, revoke it: `kiln token revoke` for a personal token, `kiln runner tokens revoke` for a registration token.
