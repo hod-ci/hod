@@ -1,4 +1,4 @@
-# cargo-about: the Rust part of THIRD-PARTY-NOTICES.txt (.hod/notices.sh).
+# cargo-about: the Rust part of THIRD-PARTY-NOTICES.txt (.hod/notices/notices.sh).
 # The same licences deny.toml allows; a crate under any other licence fails
 # the build instead of shipping without its notice.
 accepted = [
