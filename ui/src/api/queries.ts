@@ -6,10 +6,18 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { filtersToQuery, type RunFilters } from '~/lib/runFilters'
 import { api, call } from './client'
 
+/**
+ * Queries whose 401 means "signed out", not "sign in now": they answer
+ * pages that work signed out (a public project), so main.tsx doesn't send
+ * the browser to /login for them.
+ */
+export const signedOutOk = { signedOutOk: true } as const
+
 export const serverQuery = queryOptions({
   queryKey: ['server'],
   queryFn: () => call(api.GET('/api/v1/server')),
   staleTime: 5 * 60_000,
+  meta: signedOutOk,
 })
 
 /** The providers people sign in with. Needs no session. */
@@ -23,6 +31,8 @@ export const providersQuery = queryOptions({
 export const currentSessionQuery = queryOptions({
   queryKey: ['session'],
   queryFn: () => call(api.GET('/api/v1/sessions/current')),
+  meta: signedOutOk,
+  retry: false,
 })
 
 /** How many runs of a default branch the history bars show. */
@@ -46,6 +56,8 @@ export const runnersQuery = (org: string) =>
     queryKey: ['orgs', org, 'runners'],
     queryFn: () => call(api.GET('/api/v1/orgs/{org}/runners', { params: { path: { org } } })),
     retry: false,
+    // Signed out on a public project, there are no runners to see.
+    meta: signedOutOk,
   })
 
 /** The key every filtered run list starts with, for live updates. */
@@ -109,3 +121,58 @@ export const jobQuery = (org: string, project: string, number: number, job: stri
         }),
       ),
   })
+
+/** The org's settings, and the caller's role in it. */
+export const orgQuery = (org: string) =>
+  queryOptions({
+    queryKey: ['orgs', org, 'settings'],
+    queryFn: () => call(api.GET('/api/v1/orgs/{org}', { params: { path: { org } } })),
+  })
+
+/** The org's members (owners only). */
+export const membersQuery = (org: string) =>
+  queryOptions({
+    queryKey: ['orgs', org, 'members'],
+    queryFn: () => call(api.GET('/api/v1/orgs/{org}/members', { params: { path: { org } } })),
+  })
+
+/** The org's invite links (owners only). */
+export const invitesQuery = (org: string) =>
+  queryOptions({
+    queryKey: ['orgs', org, 'invites'],
+    queryFn: () => call(api.GET('/api/v1/orgs/{org}/invites', { params: { path: { org } } })),
+  })
+
+/** Everyone's personal tokens in the org (owners only). */
+export const orgTokensQuery = (org: string) =>
+  queryOptions({
+    queryKey: ['orgs', org, 'tokens'],
+    queryFn: () =>
+      call(
+        api.GET('/api/v1/orgs/{org}/tokens', { params: { path: { org }, query: { all: true } } }),
+      ),
+  })
+
+/** A project's own members (manage role). */
+export const projectMembersQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: ['orgs', org, 'projects', project, 'members'],
+    queryFn: () =>
+      call(
+        api.GET('/api/v1/orgs/{org}/projects/{project}/members', {
+          params: { path: { org, project } },
+        }),
+      ),
+  })
+
+/** Your personal tokens in every org. */
+export const myTokensQuery = queryOptions({
+  queryKey: ['my-tokens'],
+  queryFn: () => call(api.GET('/api/v1/tokens')),
+})
+
+/** Every user on the server (server admins only). */
+export const usersQuery = queryOptions({
+  queryKey: ['users'],
+  queryFn: () => call(api.GET('/api/v1/users')),
+})

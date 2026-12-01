@@ -2,16 +2,19 @@
 // actions, its runs with filters, and its default branch's history beside
 // them. Filters live in the URL.
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { ExternalLink, RotateCcw } from 'lucide-react'
+import { useSession } from '~/api/access'
 import { rerun, runPipeline } from '~/api/actions'
-import { projectsQuery, runListQuery } from '~/api/queries'
+import { currentSessionQuery, projectsQuery, runListQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
 import { HistoryCard } from '~/components/HistoryCard'
 import { Kbd } from '~/components/Kbd'
 import { PageTitle } from '~/components/PageHeader'
 import { ErrorPanel } from '~/components/Panels'
+import { ProjectTabs } from '~/components/ProjectTabs'
 import { RunsBrowser } from '~/components/RunsBrowser'
+import { hasProjectRole, needsProjectRole } from '~/lib/access'
 import { historyStats } from '~/lib/history'
 import { clean, parseFilters, type RunFilters } from '~/lib/runFilters'
 
@@ -21,13 +24,23 @@ export const Route = createFileRoute('/$org/$project/')({
     return f
   },
   loaderDeps: ({ search }) => search,
-  loader: ({ context, params, deps }) =>
-    Promise.all([
+  loader: async ({ context, params, deps, location }) => {
+    const [list] = await Promise.all([
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.prefetchInfiniteQuery(
         runListQuery(params.org, { ...deps, project: params.project }),
       ),
-    ]),
+    ])
+    // Signed out, the list holds only public projects: one that isn't
+    // there may be private, so sign in to see it.
+    if (!list.projects.some((p) => p.name === params.project)) {
+      const signedIn = await context.queryClient
+        .fetchQuery(currentSessionQuery)
+        .then(() => true)
+        .catch(() => false)
+      if (!signedIn) throw redirect({ to: '/login', search: { next: location.href } })
+    }
+  },
   component: ProjectPage,
 })
 
@@ -41,6 +54,10 @@ function ProjectPage() {
   const stats = historyStats(history)
   const lastFailed = history.find((h) => h.status === 'ended' && h.result !== 'cancelled')
   const failing = lastFailed?.result === 'failure' ? lastFailed : undefined
+  const { signedOut } = useSession()
+  const cannot = hasProjectRole(project?.my_role ?? undefined, 'run')
+    ? undefined
+    : needsProjectRole('run', name, org)
 
   const start = useMutation({
     mutationFn: () => {
@@ -91,25 +108,30 @@ function ProjectPage() {
               Open repository <ExternalLink size={13} aria-hidden />
             </a>
           )}
-          {failing && (
+          {failing && !signedOut && (
             <Button
               icon={<RotateCcw size={13} aria-hidden />}
               onClick={() => again.mutate(failing.number)}
               disabled={again.isPending}
+              disabledReason={cannot}
             >
               Rerun failed
             </Button>
           )}
-          <Button
-            variant="primary"
-            onClick={() => start.mutate()}
-            disabled={!project || start.isPending}
-          >
-            {start.isPending ? 'Starting…' : 'Run pipeline'}
-            <Kbd>N</Kbd>
-          </Button>
+          {!signedOut && (
+            <Button
+              variant="primary"
+              onClick={() => start.mutate()}
+              disabled={!project || start.isPending}
+              disabledReason={cannot}
+            >
+              {start.isPending ? 'Starting…' : 'Run pipeline'}
+              <Kbd>N</Kbd>
+            </Button>
+          )}
         </div>
       </header>
+      <ProjectTabs org={org} project={name} />
       {start.error != null && <ErrorPanel error={start.error} title="The run didn't start" />}
       {again.error != null && <ErrorPanel error={again.error} title="The rerun was refused" />}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -118,9 +140,13 @@ function ProjectPage() {
           project={name}
           filters={filters}
           onFilters={(f) => void navigate({ search: clean(f), replace: true })}
-          onNew={() => {
-            if (project && !start.isPending) start.mutate()
-          }}
+          {...(cannot || signedOut
+            ? {}
+            : {
+                onNew: () => {
+                  if (project && !start.isPending) start.mutate()
+                },
+              })}
         />
         {project && (
           <div className="lg:sticky lg:top-16">

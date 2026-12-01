@@ -1,14 +1,26 @@
 // The top of every org-level page (design/ui.md, section 5): the org's name
 // and kind, its counts and runners, and its tabs.
 import { useQuery } from '@tanstack/react-query'
+import { useOrgRole } from '~/api/access'
 import { projectsQuery, recentRunsQuery, runnersQuery } from '~/api/queries'
+import { hasOrgRole } from '~/lib/access'
 import { projectState } from '~/lib/history'
-import { PageTitle, Tabs } from './PageHeader'
+import { PageTitle, type Tab, Tabs } from './PageHeader'
 
 export function OrgHeader({ org }: { org: string }) {
+  const role = useOrgRole(org)
   const projects = useQuery(projectsQuery(org))
   const runs = useQuery(recentRunsQuery(org))
-  const runners = useQuery(runnersQuery(org))
+  // Members see the org's runners; someone reading its public projects doesn't.
+  const runners = useQuery({ ...runnersQuery(org), enabled: hasOrgRole(role, 'viewer') })
+  const tabs: Tab[] = [
+    { label: 'Overview', link: { to: '/$org', params: { org } }, exact: true },
+    { label: 'Runs', link: { to: '/$org/runs', params: { org } } },
+  ]
+  // Pages a role can never use aren't shown at all.
+  if (hasOrgRole(role, 'owner')) {
+    tabs.push({ label: 'Settings', link: { to: '/$org/settings', params: { org } } })
+  }
 
   const list = projects.data?.projects ?? []
   const recent = runs.data?.runs ?? []
@@ -49,12 +61,7 @@ export function OrgHeader({ org }: { org: string }) {
           </span>
         )}
       </div>
-      <Tabs
-        tabs={[
-          { label: 'Overview', link: { to: '/$org', params: { org } }, exact: true },
-          { label: 'Runs', link: { to: '/$org/runs', params: { org } } },
-        ]}
-      />
+      <Tabs tabs={tabs} />
     </header>
   )
 }

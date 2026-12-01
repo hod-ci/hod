@@ -75,13 +75,19 @@ test('the theme menu, signing out, and signing in with the token', async ({ page
   await page.getByRole('button', { name: 'Account' }).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/login/)
+  // Signed out, the org shows its public projects only, and offers to sign in;
+  // a private project's page sends to /login.
   await page.goto('/acme')
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await page.goto('/acme/api')
   await expect(page).toHaveURL(/\/login\?next=/)
 
   // A used code says so.
   await page.goto('/login?code=kiln_login_0000')
   await expect(page.getByRole('alert')).toContainText('Sign-in links work once')
 
+  // With a provider configured, the admin token is folded away.
+  await page.getByText('Other ways to sign in').click()
   await page.getByLabel('Admin token').fill('wrong')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('alert')).toContainText("isn't the server's admin token")

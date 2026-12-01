@@ -138,6 +138,8 @@ export function useOrgEvents(org: string): boolean {
         setServerTime(serverTime)
         missing = false
         void qc.invalidateQueries({ queryKey: ['orgs', org] })
+        // A stream also ends when roles change: the session says the new ones.
+        void qc.invalidateQueries({ queryKey: ['session'] })
       },
       onHint: (kind, data) => {
         if (kind === 'job') {

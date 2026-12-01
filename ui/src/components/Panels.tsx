@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
+import { Lock, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ApiError } from '~/api/client'
 import { KilnMark } from './KilnMark'
@@ -44,6 +44,19 @@ export function ErrorPanel({
         <p className="font-medium">{title}</p>
         <p className="break-words text-secondary">{detail}</p>
         {action && <div className="mt-2">{action}</div>}
+      </div>
+    </div>
+  )
+}
+
+/** A page the caller's role can never use, reached by its URL. */
+export function NotAllowed({ need }: { need: string }) {
+  return (
+    <div className="flex gap-3 rounded-xl border border-subtle px-4 py-3" role="alert">
+      <Lock aria-hidden size={18} className="mt-0.5 shrink-0 text-faint" />
+      <div>
+        <p className="font-medium">Not allowed</p>
+        <p className="text-secondary">{need}</p>
       </div>
     </div>
   )

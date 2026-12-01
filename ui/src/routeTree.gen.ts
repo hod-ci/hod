@@ -11,11 +11,20 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as OrgRouteImport } from './routes/$org'
+import { Route as AccountRouteImport } from './routes/account'
 import { Route as CliLoginRouteImport } from './routes/cli-login'
+import { Route as InviteRouteImport } from './routes/invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OrgIndexRouteImport } from './routes/$org/index'
 import { Route as OrgRunsRouteImport } from './routes/$org/runs'
+import { Route as OrgSettingsRouteImport } from './routes/$org/settings'
+import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as OrgProjectIndexRouteImport } from './routes/$org/$project/index'
+import { Route as OrgProjectSettingsRouteImport } from './routes/$org/$project/settings'
+import { Route as OrgSettingsIndexRouteImport } from './routes/$org/settings/index'
+import { Route as OrgSettingsAuditRouteImport } from './routes/$org/settings/audit'
+import { Route as OrgSettingsMembersRouteImport } from './routes/$org/settings/members'
+import { Route as OrgSettingsTokensRouteImport } from './routes/$org/settings/tokens'
 import { Route as OrgProjectRunsNumberRouteImport } from './routes/$org/$project/runs/$number'
 import { Route as OrgProjectRunsNumberIndexRouteImport } from './routes/$org/$project/runs/$number/index'
 import { Route as OrgProjectRunsNumberJobsJobRouteImport } from './routes/$org/$project/runs/$number/jobs/$job'
@@ -30,9 +39,19 @@ const OrgRoute = OrgRouteImport.update({
   path: '/$org',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountRoute = AccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CliLoginRoute = CliLoginRouteImport.update({
   id: '/cli-login',
   path: '/cli-login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteRoute = InviteRouteImport.update({
+  id: '/invite',
+  path: '/invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -50,10 +69,45 @@ const OrgRunsRoute = OrgRunsRouteImport.update({
   path: '/runs',
   getParentRoute: () => OrgRoute,
 } as any)
+const OrgSettingsRoute = OrgSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => OrgRoute,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/admin/users',
+  path: '/admin/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OrgProjectIndexRoute = OrgProjectIndexRouteImport.update({
   id: '/$project/',
   path: '/$project/',
   getParentRoute: () => OrgRoute,
+} as any)
+const OrgProjectSettingsRoute = OrgProjectSettingsRouteImport.update({
+  id: '/$project/settings',
+  path: '/$project/settings',
+  getParentRoute: () => OrgRoute,
+} as any)
+const OrgSettingsIndexRoute = OrgSettingsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => OrgSettingsRoute,
+} as any)
+const OrgSettingsAuditRoute = OrgSettingsAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => OrgSettingsRoute,
+} as any)
+const OrgSettingsMembersRoute = OrgSettingsMembersRouteImport.update({
+  id: '/members',
+  path: '/members',
+  getParentRoute: () => OrgSettingsRoute,
+} as any)
+const OrgSettingsTokensRoute = OrgSettingsTokensRouteImport.update({
+  id: '/tokens',
+  path: '/tokens',
+  getParentRoute: () => OrgSettingsRoute,
 } as any)
 const OrgProjectRunsNumberRoute = OrgProjectRunsNumberRouteImport.update({
   id: '/$project/runs/$number',
@@ -76,22 +130,39 @@ const OrgProjectRunsNumberJobsJobRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$org': typeof OrgRouteWithChildren
+  '/account': typeof AccountRoute
   '/cli-login': typeof CliLoginRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/$org/runs': typeof OrgRunsRoute
+  '/$org/settings': typeof OrgSettingsRouteWithChildren
+  '/admin/users': typeof AdminUsersRoute
   '/$org/': typeof OrgIndexRoute
+  '/$org/$project/settings': typeof OrgProjectSettingsRoute
+  '/$org/settings/audit': typeof OrgSettingsAuditRoute
+  '/$org/settings/members': typeof OrgSettingsMembersRoute
+  '/$org/settings/tokens': typeof OrgSettingsTokensRoute
   '/$org/$project/': typeof OrgProjectIndexRoute
+  '/$org/settings/': typeof OrgSettingsIndexRoute
   '/$org/$project/runs/$number': typeof OrgProjectRunsNumberRouteWithChildren
   '/$org/$project/runs/$number/': typeof OrgProjectRunsNumberIndexRoute
   '/$org/$project/runs/$number/jobs/$job': typeof OrgProjectRunsNumberJobsJobRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/cli-login': typeof CliLoginRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/$org/runs': typeof OrgRunsRoute
+  '/admin/users': typeof AdminUsersRoute
   '/$org': typeof OrgIndexRoute
+  '/$org/$project/settings': typeof OrgProjectSettingsRoute
+  '/$org/settings/audit': typeof OrgSettingsAuditRoute
+  '/$org/settings/members': typeof OrgSettingsMembersRoute
+  '/$org/settings/tokens': typeof OrgSettingsTokensRoute
   '/$org/$project': typeof OrgProjectIndexRoute
+  '/$org/settings': typeof OrgSettingsIndexRoute
   '/$org/$project/runs/$number': typeof OrgProjectRunsNumberIndexRoute
   '/$org/$project/runs/$number/jobs/$job': typeof OrgProjectRunsNumberJobsJobRoute
 }
@@ -99,11 +170,20 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$org': typeof OrgRouteWithChildren
+  '/account': typeof AccountRoute
   '/cli-login': typeof CliLoginRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/$org/runs': typeof OrgRunsRoute
+  '/$org/settings': typeof OrgSettingsRouteWithChildren
+  '/admin/users': typeof AdminUsersRoute
   '/$org/': typeof OrgIndexRoute
+  '/$org/$project/settings': typeof OrgProjectSettingsRoute
+  '/$org/settings/audit': typeof OrgSettingsAuditRoute
+  '/$org/settings/members': typeof OrgSettingsMembersRoute
+  '/$org/settings/tokens': typeof OrgSettingsTokensRoute
   '/$org/$project/': typeof OrgProjectIndexRoute
+  '/$org/settings/': typeof OrgSettingsIndexRoute
   '/$org/$project/runs/$number': typeof OrgProjectRunsNumberRouteWithChildren
   '/$org/$project/runs/$number/': typeof OrgProjectRunsNumberIndexRoute
   '/$org/$project/runs/$number/jobs/$job': typeof OrgProjectRunsNumberJobsJobRoute
@@ -113,33 +193,59 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/$org'
+    | '/account'
     | '/cli-login'
+    | '/invite'
     | '/login'
     | '/$org/runs'
+    | '/$org/settings'
+    | '/admin/users'
     | '/$org/'
+    | '/$org/$project/settings'
+    | '/$org/settings/audit'
+    | '/$org/settings/members'
+    | '/$org/settings/tokens'
     | '/$org/$project/'
+    | '/$org/settings/'
     | '/$org/$project/runs/$number'
     | '/$org/$project/runs/$number/'
     | '/$org/$project/runs/$number/jobs/$job'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/account'
     | '/cli-login'
+    | '/invite'
     | '/login'
     | '/$org/runs'
+    | '/admin/users'
     | '/$org'
+    | '/$org/$project/settings'
+    | '/$org/settings/audit'
+    | '/$org/settings/members'
+    | '/$org/settings/tokens'
     | '/$org/$project'
+    | '/$org/settings'
     | '/$org/$project/runs/$number'
     | '/$org/$project/runs/$number/jobs/$job'
   id:
     | '__root__'
     | '/'
     | '/$org'
+    | '/account'
     | '/cli-login'
+    | '/invite'
     | '/login'
     | '/$org/runs'
+    | '/$org/settings'
+    | '/admin/users'
     | '/$org/'
+    | '/$org/$project/settings'
+    | '/$org/settings/audit'
+    | '/$org/settings/members'
+    | '/$org/settings/tokens'
     | '/$org/$project/'
+    | '/$org/settings/'
     | '/$org/$project/runs/$number'
     | '/$org/$project/runs/$number/'
     | '/$org/$project/runs/$number/jobs/$job'
@@ -148,8 +254,11 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   OrgRoute: typeof OrgRouteWithChildren
+  AccountRoute: typeof AccountRoute
   CliLoginRoute: typeof CliLoginRoute
+  InviteRoute: typeof InviteRoute
   LoginRoute: typeof LoginRoute
+  AdminUsersRoute: typeof AdminUsersRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -168,11 +277,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/account': {
+      id: '/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/cli-login': {
       id: '/cli-login'
       path: '/cli-login'
       fullPath: '/cli-login'
       preLoaderRoute: typeof CliLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite': {
+      id: '/invite'
+      path: '/invite'
+      fullPath: '/invite'
+      preLoaderRoute: typeof InviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -196,12 +319,61 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgRunsRouteImport
       parentRoute: typeof OrgRoute
     }
+    '/$org/settings': {
+      id: '/$org/settings'
+      path: '/settings'
+      fullPath: '/$org/settings'
+      preLoaderRoute: typeof OrgSettingsRouteImport
+      parentRoute: typeof OrgRoute
+    }
+    '/admin/users': {
+      id: '/admin/users'
+      path: '/admin/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/$org/$project/': {
       id: '/$org/$project/'
       path: '/$project'
       fullPath: '/$org/$project/'
       preLoaderRoute: typeof OrgProjectIndexRouteImport
       parentRoute: typeof OrgRoute
+    }
+    '/$org/$project/settings': {
+      id: '/$org/$project/settings'
+      path: '/$project/settings'
+      fullPath: '/$org/$project/settings'
+      preLoaderRoute: typeof OrgProjectSettingsRouteImport
+      parentRoute: typeof OrgRoute
+    }
+    '/$org/settings/': {
+      id: '/$org/settings/'
+      path: '/'
+      fullPath: '/$org/settings/'
+      preLoaderRoute: typeof OrgSettingsIndexRouteImport
+      parentRoute: typeof OrgSettingsRoute
+    }
+    '/$org/settings/audit': {
+      id: '/$org/settings/audit'
+      path: '/audit'
+      fullPath: '/$org/settings/audit'
+      preLoaderRoute: typeof OrgSettingsAuditRouteImport
+      parentRoute: typeof OrgSettingsRoute
+    }
+    '/$org/settings/members': {
+      id: '/$org/settings/members'
+      path: '/members'
+      fullPath: '/$org/settings/members'
+      preLoaderRoute: typeof OrgSettingsMembersRouteImport
+      parentRoute: typeof OrgSettingsRoute
+    }
+    '/$org/settings/tokens': {
+      id: '/$org/settings/tokens'
+      path: '/tokens'
+      fullPath: '/$org/settings/tokens'
+      preLoaderRoute: typeof OrgSettingsTokensRouteImport
+      parentRoute: typeof OrgSettingsRoute
     }
     '/$org/$project/runs/$number': {
       id: '/$org/$project/runs/$number'
@@ -227,6 +399,24 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface OrgSettingsRouteChildren {
+  OrgSettingsAuditRoute: typeof OrgSettingsAuditRoute
+  OrgSettingsMembersRoute: typeof OrgSettingsMembersRoute
+  OrgSettingsTokensRoute: typeof OrgSettingsTokensRoute
+  OrgSettingsIndexRoute: typeof OrgSettingsIndexRoute
+}
+
+const OrgSettingsRouteChildren: OrgSettingsRouteChildren = {
+  OrgSettingsAuditRoute: OrgSettingsAuditRoute,
+  OrgSettingsMembersRoute: OrgSettingsMembersRoute,
+  OrgSettingsTokensRoute: OrgSettingsTokensRoute,
+  OrgSettingsIndexRoute: OrgSettingsIndexRoute,
+}
+
+const OrgSettingsRouteWithChildren = OrgSettingsRoute._addFileChildren(
+  OrgSettingsRouteChildren,
+)
+
 interface OrgProjectRunsNumberRouteChildren {
   OrgProjectRunsNumberIndexRoute: typeof OrgProjectRunsNumberIndexRoute
   OrgProjectRunsNumberJobsJobRoute: typeof OrgProjectRunsNumberJobsJobRoute
@@ -242,14 +432,18 @@ const OrgProjectRunsNumberRouteWithChildren =
 
 interface OrgRouteChildren {
   OrgRunsRoute: typeof OrgRunsRoute
+  OrgSettingsRoute: typeof OrgSettingsRouteWithChildren
   OrgIndexRoute: typeof OrgIndexRoute
+  OrgProjectSettingsRoute: typeof OrgProjectSettingsRoute
   OrgProjectIndexRoute: typeof OrgProjectIndexRoute
   OrgProjectRunsNumberRoute: typeof OrgProjectRunsNumberRouteWithChildren
 }
 
 const OrgRouteChildren: OrgRouteChildren = {
   OrgRunsRoute: OrgRunsRoute,
+  OrgSettingsRoute: OrgSettingsRouteWithChildren,
   OrgIndexRoute: OrgIndexRoute,
+  OrgProjectSettingsRoute: OrgProjectSettingsRoute,
   OrgProjectIndexRoute: OrgProjectIndexRoute,
   OrgProjectRunsNumberRoute: OrgProjectRunsNumberRouteWithChildren,
 }
@@ -259,8 +453,11 @@ const OrgRouteWithChildren = OrgRoute._addFileChildren(OrgRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   OrgRoute: OrgRouteWithChildren,
+  AccountRoute: AccountRoute,
   CliLoginRoute: CliLoginRoute,
+  InviteRoute: InviteRoute,
   LoginRoute: LoginRoute,
+  AdminUsersRoute: AdminUsersRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

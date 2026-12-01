@@ -4,12 +4,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import type { Schemas } from '~/api/client'
-import { projectsQuery, recentRunsQuery } from '~/api/queries'
+import { currentSessionQuery, projectsQuery, recentRunsQuery, runnersQuery } from '~/api/queries'
 import { HistoryBars } from '~/components/HistoryBars'
 import { OrgHeader } from '~/components/OrgHeader'
 import { EmptyState, ErrorPanel } from '~/components/Panels'
 import { RunList } from '~/components/RunList'
 import { type Look, StatusBadge } from '~/components/StatusBadge'
+import { hasOrgRole, sessionOrgRole } from '~/lib/access'
 import { projectState } from '~/lib/history'
 import { shortRef } from '~/lib/runFilters'
 import { ago } from '~/lib/time'
@@ -19,6 +20,14 @@ export const Route = createFileRoute('/$org/')({
     Promise.all([
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(recentRunsQuery(params.org)),
+      // The header's runner chip, for members only: others would get a 403
+      // on every visit.
+      hasOrgRole(
+        sessionOrgRole(context.queryClient.getQueryData(currentSessionQuery.queryKey), params.org),
+        'viewer',
+      )
+        ? context.queryClient.ensureQueryData(runnersQuery(params.org)).catch(() => undefined)
+        : undefined,
     ]),
   component: OrgHome,
 })

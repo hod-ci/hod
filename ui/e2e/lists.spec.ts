@@ -110,7 +110,11 @@ test('each page says what it is, and org tabs mark the current one', async ({ pa
   await page.goto('/acme/web')
   await expect(page.getByRole('heading', { name: 'web', exact: true })).toBeVisible()
   await expect(page.getByText('Project', { exact: true })).toBeVisible()
-  await expect(tabs).toHaveCount(0)
+  // Its tabs show only for pages that exist: Settings, for those who manage it.
+  await expect(tabs.getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
+  await tabs.getByRole('link', { name: 'Settings' }).click()
+  await expect(page).toHaveURL(/\/acme\/web\/settings$/)
+  await expect(page.getByRole('heading', { name: 'Visibility' })).toBeVisible()
 })
 
 test('r reruns the failed jobs of the selected run', async ({ page }) => {

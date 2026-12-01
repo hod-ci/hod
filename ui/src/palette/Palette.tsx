@@ -16,11 +16,13 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useProjectRoles, useSession } from '~/api/access'
 import { rerun, runPipeline } from '~/api/actions'
 import { api, call } from '~/api/client'
 import { projectsQuery, runQuery } from '~/api/queries'
 import { Kbd } from '~/components/Kbd'
 import { StatusIcon } from '~/components/StatusBadge'
+import { hasProjectRole } from '~/lib/access'
 import { cn } from '~/lib/cn'
 import { setTheme } from '~/lib/theme'
 import {
@@ -110,10 +112,17 @@ function Palette({ org, close }: { org: string; close: () => void }) {
       ? qc.getQueryData(runQuery(org, params.project, params.number).queryKey)
       : undefined
 
+  // Actions the caller can't take aren't offered (design/auth.md, phase A4).
+  const roles = useProjectRoles(org)
+  const { signedOut } = useSession()
+  const mayRun = (p: string | undefined) => p !== undefined && hasProjectRole(roles.get(p), 'run')
+  const runHereAllowed = mayRun(runHere?.project)
+  const projectAllowed = mayRun(project?.name)
+
   const actions = useMemo<Action[]>(() => {
     const go = (to: string) => () => void navigate({ to })
     const list: Action[] = []
-    if (runHere?.status === 'ended' && runHere.result === 'failure') {
+    if (runHere?.status === 'ended' && runHere.result === 'failure' && runHereAllowed) {
       list.push({
         id: 'rerun',
         label: `Rerun failed jobs of #${runHere.number}`,
@@ -124,7 +133,7 @@ function Palette({ org, close }: { org: string; close: () => void }) {
           ),
       })
     }
-    if (project) {
+    if (project && projectAllowed) {
       list.push({
         id: 'pipeline',
         label: `Run pipeline on ${project.default_branch}`,
@@ -138,6 +147,8 @@ function Palette({ org, close }: { org: string; close: () => void }) {
             }),
           ),
       })
+    }
+    if (project) {
       list.push({
         id: 'project',
         label: `Go to ${project.name}`,
@@ -156,7 +167,9 @@ function Palette({ org, close }: { org: string; close: () => void }) {
       { id: 'dark', label: 'Use the dark theme', act: () => setTheme('dark') },
       { id: 'light', label: 'Use the light theme', act: () => setTheme('light') },
       { id: 'system', label: "Use the system's theme", act: () => setTheme('system') },
-      {
+    )
+    if (!signedOut) {
+      list.push({
         id: 'signout',
         label: 'Sign out',
         act: async () => {
@@ -164,10 +177,10 @@ function Palette({ org, close }: { org: string; close: () => void }) {
           qc.clear()
           await navigate({ to: '/login' })
         },
-      },
-    )
+      })
+    }
     return list
-  }, [org, project, runHere, navigate, qc])
+  }, [org, project, runHere, navigate, qc, runHereAllowed, projectAllowed, signedOut])
 
   const items: Item[] = useMemo(() => {
     if (actionsOnly) return matchActions(actions, text)

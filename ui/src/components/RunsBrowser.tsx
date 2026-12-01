@@ -3,8 +3,10 @@
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
+import { useProjectRoles } from '~/api/access'
 import { rerun } from '~/api/actions'
 import { currentSessionQuery, runListQuery } from '~/api/queries'
+import { hasProjectRole } from '~/lib/access'
 import { filtered, type RunFilters, shortRef } from '~/lib/runFilters'
 import { useListKeys } from '~/lib/useListKeys'
 import { Button } from './Button'
@@ -35,6 +37,12 @@ export function RunsBrowser({
   const query = useInfiniteQuery(runListQuery(org, project ? { ...filters, project } : filters))
   const session = useQuery(currentSessionQuery)
   const runs = query.data?.pages.flatMap((p) => p.runs) ?? []
+  // `r` reruns only where the caller has the run role.
+  const roles = useProjectRoles(org)
+  const mayRun = (p: string) => hasProjectRole(roles.get(p), 'run')
+  const mayRunAny = project
+    ? mayRun(project)
+    : [...roles.values()].some((r) => hasProjectRole(r, 'run'))
   const input = useRef<HTMLInputElement>(null)
   const again = useMutation({
     mutationFn: (i: number) => {
@@ -56,7 +64,7 @@ export function RunsBrowser({
     },
     onRerun: (i) => {
       const r = runs[i]
-      if (r?.status === 'ended' && r.result === 'failure') again.mutate(i)
+      if (r?.status === 'ended' && r.result === 'failure' && mayRun(r.project)) again.mutate(i)
     },
     onFilter: () => input.current?.focus(),
     ...(onNew ? { onNew } : {}),
@@ -131,8 +139,13 @@ export function RunsBrowser({
               </Button>
             )}
             <span className="ml-auto hidden text-[12px] text-faint md:block">
-              <Kbd>j</Kbd> <Kbd>k</Kbd> move · <Kbd>↵</Kbd> open · <Kbd>r</Kbd> rerun · <Kbd>/</Kbd>{' '}
-              filter
+              <Kbd>j</Kbd> <Kbd>k</Kbd> move · <Kbd>↵</Kbd> open ·{' '}
+              {mayRunAny && (
+                <>
+                  <Kbd>r</Kbd> rerun ·{' '}
+                </>
+              )}
+              <Kbd>/</Kbd> filter
             </span>
           </div>
         </>

@@ -10,7 +10,8 @@ import { routeTree } from './routeTree.gen'
 import './styles/app.css'
 
 /** A 401: sign in again for step-up, or because the session ended. */
-function unauthorized(e: unknown) {
+function unauthorized(e: unknown, meta?: Record<string, unknown>) {
+  if (meta?.signedOutOk && !isReauth(e)) return
   if (isReauth(e)) {
     void reauthenticate(queryClient, router.state.location.href)
   } else if (isUnauthorized(e) && router.state.location.pathname !== '/login') {
@@ -20,9 +21,9 @@ function unauthorized(e: unknown) {
 
 const queryClient: QueryClient = new QueryClient({
   // A session that ended while a page was open: back to signing in.
-  queryCache: new QueryCache({ onError: unauthorized }),
+  queryCache: new QueryCache({ onError: (e, query) => unauthorized(e, query.meta) }),
   // A change that needs a recent sign-in, or whose session ended.
-  mutationCache: new MutationCache({ onError: unauthorized }),
+  mutationCache: new MutationCache({ onError: (e) => unauthorized(e) }),
   defaultOptions: {
     queries: {
       // The event stream says when data changed; no polling, no refetch on focus.

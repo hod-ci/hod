@@ -1,14 +1,16 @@
 // A run's header (the mockups' top band): its state, number and ref, the
 // commit, what started it, how long it took, and its actions. Cancel and
 // rerun show their result at once and roll back if the server refuses.
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { GitBranch, RotateCcw, Square } from 'lucide-react'
+import { useProjectRole, useSession } from '~/api/access'
 import { api, call, type Schemas } from '~/api/client'
-import { runQuery } from '~/api/queries'
+import { projectsQuery, runQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
 import { ErrorPanel } from '~/components/Panels'
 import { runLook, StatusBadge } from '~/components/StatusBadge'
+import { hasProjectRole, needsProjectRole } from '~/lib/access'
 import { useNow } from '~/lib/clock'
 import { between, duration } from '~/lib/duration'
 import { shortRef, triggerText } from '~/lib/runFilters'
@@ -21,6 +23,16 @@ export function RunHeader({ org, run }: { org: string; run: Run }) {
   const now = useNow(!ended)
   const took = between(run.started_at, run.finished_at, now)
   const actions = useRunActions(org, run)
+  // Signed out, a public run is only read; signed in without the run role,
+  // the actions show what they need.
+  const { signedOut } = useSession()
+  const role = useProjectRole(org, run.project)
+  // While the roles load, the actions stay enabled: the server checks them.
+  const rolesLoading = useQuery(projectsQuery(org)).isPending
+  const cannot =
+    rolesLoading || hasProjectRole(role, 'run')
+      ? undefined
+      : needsProjectRole('run', run.project, org)
   const failedJobs = (run.jobs ?? []).some(
     (j) => j.status === 'ended' && j.result !== 'success' && j.result !== 'skipped' && !j.allowed,
   )
@@ -31,12 +43,13 @@ export function RunHeader({ org, run }: { org: string; run: Run }) {
         <h1 className="min-w-0 truncate font-semibold text-[18px]">
           {run.title || run.project} <span className="font-mono text-secondary">#{run.number}</span>
         </h1>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2" hidden={signedOut}>
           {!ended && run.status !== 'canceling' && (
             <Button
               icon={<Square size={13} aria-hidden />}
               onClick={() => actions.cancel.mutate()}
               disabled={actions.busy}
+              disabledReason={cannot}
             >
               Cancel
             </Button>
@@ -48,6 +61,7 @@ export function RunHeader({ org, run }: { org: string; run: Run }) {
                 icon={<RotateCcw size={13} aria-hidden />}
                 onClick={() => actions.rerun.mutate('all')}
                 disabled={actions.busy}
+                disabledReason={cannot}
               >
                 Rerun all
               </Button>
@@ -57,6 +71,7 @@ export function RunHeader({ org, run }: { org: string; run: Run }) {
                   icon={<RotateCcw size={13} aria-hidden />}
                   onClick={() => actions.rerun.mutate('failed')}
                   disabled={actions.busy}
+                  disabledReason={cannot}
                 >
                   Rerun failed
                 </Button>

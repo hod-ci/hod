@@ -3,14 +3,15 @@
 // menu), the page, and the footer the AGPL asks for (design/ui.md,
 // section 1).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { CircleUser, LogOut, Search } from 'lucide-react'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
+import { CircleUser, LogIn, LogOut, Search, Settings2, ShieldCheck } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import { useSession } from '~/api/access'
 import { api } from '~/api/client'
 import { serverQuery } from '~/api/queries'
 import { getTheme, setTheme, type Theme } from '~/lib/theme'
 import { useOpenPalette } from '~/palette/Palette'
-import { IconButton } from './Button'
+import { Button, IconButton } from './Button'
 import { Kbd } from './Kbd'
 import { KilnMark } from './KilnMark'
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from './Menu'
@@ -32,7 +33,12 @@ export function AppShell({
   return (
     <div className="flex min-h-full flex-col">
       <header className="sticky top-0 z-30 flex h-12 items-center gap-3 border-subtle border-b bg-base/90 px-4 backdrop-blur">
-        <Link to="/$org" params={{ org }} className="flex items-center" aria-label="Kiln home">
+        <Link
+          to="/$org"
+          params={{ org }}
+          className="flex items-center"
+          aria-label={`Kiln: ${org} overview`}
+        >
           <KilnMark className="size-6" />
         </Link>
         <nav aria-label="Breadcrumbs" className="flex min-w-0 items-center gap-1.5 text-[13px]">
@@ -95,6 +101,27 @@ export function AppShell({
   )
 }
 
+/** The frame of pages outside any org: your account, the server's users. */
+export function PlainShell({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-full flex-col">
+      <header className="sticky top-0 z-30 flex h-12 items-center gap-3 border-subtle border-b bg-base/90 px-4 backdrop-blur">
+        <Link to="/" className="flex items-center" aria-label="Kiln home">
+          <KilnMark className="size-6" />
+        </Link>
+        <span className="text-[13px] text-primary" aria-current="page">
+          {title}
+        </span>
+        <div className="ml-auto">
+          <AccountMenu />
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 py-6">{children}</main>
+      <Footer />
+    </div>
+  )
+}
+
 /** The top bar's search box: it opens ⌘K. */
 function SearchBox() {
   const open = useOpenPalette()
@@ -133,6 +160,19 @@ function AccountMenu() {
   const [theme, pick] = useState<Theme>(getTheme)
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const { session, signedOut } = useSession()
+  const here = useRouterState({ select: (s) => s.location.href })
+  if (signedOut) {
+    // Reading a public project signed out.
+    return (
+      <Button
+        icon={<LogIn size={14} aria-hidden />}
+        onClick={() => void navigate({ to: '/login', search: { next: here } })}
+      >
+        Sign in
+      </Button>
+    )
+  }
   const signOut = async () => {
     await api.DELETE('/api/v1/sessions/current')
     qc.clear()
@@ -146,6 +186,20 @@ function AccountMenu() {
         </IconButton>
       }
     >
+      {session?.user && <MenuLabel>{session.user.name}</MenuLabel>}
+      {session?.user && (
+        <MenuItem onClick={() => void navigate({ to: '/account' })}>
+          <Settings2 size={14} aria-hidden />
+          Your account
+        </MenuItem>
+      )}
+      {session?.server_admin && (
+        <MenuItem onClick={() => void navigate({ to: '/admin/users' })}>
+          <ShieldCheck size={14} aria-hidden />
+          Users
+        </MenuItem>
+      )}
+      {session?.user && <MenuSeparator />}
       <MenuLabel>Theme</MenuLabel>
       <MenuRadioGroup<Theme>
         value={theme}
