@@ -19,7 +19,7 @@ version: 1
 components:
   "hod/setup-go@v1":
     version: "1.4.2"
-    repository: "cr.hod.sh/c/setup-go"
+    repository: "registry.hod.sh/c/setup-go"
     digest: "sha256:3f29…"
     signer: "key:hod"
     signed_at: "2026-11-28T10:00:00Z"
@@ -30,6 +30,10 @@ components:
     signer: "keyless:https://token.actions.githubusercontent.com:https://github.com/acme/deploy/.github/workflows/release.yml@refs/tags/v3.1.0"
     reason: "CVE-2026-1234 fix"
 ```
+
+`hod/` components lock as `registry.hod.sh/c/<name>`. The host stores
+nothing: it serves `ghcr.io/hod-ci/components/<name>`, so the lock doesn't
+depend on where they are hosted.
 
 - **`version: 1`**: the format. Hod refuses versions it doesn't know.
 - **`components`**: one entry per reference, keyed exactly as `uses:`

@@ -17,7 +17,7 @@ import sys
 
 # Exact strings, longest first, before the plain case rules.
 EXACT = [
-    ("ghcr.io/itayporezky/kiln/components/", "cr.hod.sh/c/"),
+    ("ghcr.io/itayporezky/kiln/components/", "registry.hod.sh/c/"),
     ("ghcr.io/itayporezky/kiln/components", "ghcr.io/hod-ci/components"),
     ("itayporezky/kiln", "hod-ci/hod"),
     ("KilnMark", "Mark"),

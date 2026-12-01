@@ -11,9 +11,10 @@ use std::fmt;
 
 use crate::version::Range;
 
-/// The repository `hod/` maps to: the first-party components. Overridden for
-/// development and tests with [`Prefixes::with_hod`].
-pub const HOD_PREFIX: &str = "cr.hod.sh/c/";
+/// The repository `hod/` maps to: the first-party components. The host fronts
+/// `ghcr.io/hod-ci/components` and stores nothing. Overridden for development
+/// and tests with [`Prefixes::with_hod`].
+pub const HOD_PREFIX: &str = "registry.hod.sh/c/";
 
 /// Short names for repositories: `hod/` and the ones org policy adds.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -411,8 +411,8 @@ jobs:
     image: debian:12-slim
     env:
       TAG: ${{ event.tag }}
-      # Pipelines name these hod/<name>, which locks as cr.hod.sh/c/<name>:
-      # cr.hod.sh is to proxy this repository (not set up yet).
+      # Pipelines name these hod/<name>, which locks as registry.hod.sh/c/<name>:
+      # registry.hod.sh serves this repository (not set up yet).
       HOD_COMPONENTS_REPO: ghcr.io/hod-ci/components
     steps:
       - run: |
