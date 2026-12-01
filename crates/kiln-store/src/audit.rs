@@ -30,6 +30,21 @@ pub struct NewAuditEvent<'a> {
     pub details: serde_json::Value,
 }
 
+/// Which events to list: each field narrows the list when it is set.
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter {
+    /// Done by this user, or by the admin token (`Some(AuditActor::AdminToken)`).
+    pub actor: Option<AuditActor>,
+    /// One of these actions, when not empty.
+    pub actions: Vec<String>,
+    /// To a target starting with this.
+    pub target_prefix: Option<String>,
+    /// At or after this time.
+    pub after: Option<OffsetDateTime>,
+    /// Before this time.
+    pub before: Option<OffsetDateTime>,
+}
+
 /// A recorded event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEvent {
@@ -72,23 +87,49 @@ impl Store {
         Ok(())
     }
 
-    /// Up to `limit` of `org`'s audit events, newest first, older than
-    /// `before` when it is given.
+    /// Up to `limit` of `org`'s audit events that `filter` lets through,
+    /// newest first, older than event `before` when it is given.
     pub async fn audit_events(
         &self,
         org: OrgId,
+        filter: &AuditFilter,
         before: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<AuditEvent>> {
+        let (actor_kind, actor_user) = match filter.actor {
+            None => (None, None),
+            Some(AuditActor::AdminToken) => (Some("admin_token"), None),
+            Some(AuditActor::User(u)) => (Some("user"), Some(u.as_uuid())),
+        };
+        // `LIKE` with the prefix's own wildcards escaped.
+        let target = filter.target_prefix.as_deref().map(|p| {
+            let escaped = p
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            format!("{escaped}%")
+        });
         let rows = sqlx::query!(
             r#"SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS "actor_name?",
                       e.action, e.target, e.details::text AS "details!"
                FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id
                WHERE e.org_id = $1 AND ($2::uuid IS NULL OR e.id < $2)
+                 AND ($4::text IS NULL OR e.actor_kind = $4)
+                 AND ($5::uuid IS NULL OR e.actor_user_id = $5)
+                 AND (cardinality($6::text[]) = 0 OR e.action = ANY($6))
+                 AND ($7::text IS NULL OR e.target LIKE $7)
+                 AND ($8::timestamptz IS NULL OR e.at >= $8)
+                 AND ($9::timestamptz IS NULL OR e.at < $9)
                ORDER BY e.id DESC LIMIT $3"#,
             org.0,
             before,
-            limit
+            limit,
+            actor_kind,
+            actor_user,
+            &filter.actions,
+            target,
+            filter.after,
+            filter.before
         )
         .fetch_all(&self.pool)
         .await?;

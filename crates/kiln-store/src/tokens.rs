@@ -198,6 +198,41 @@ impl Store {
             .collect()
     }
 
+    /// `user`'s tokens in every org they belong to, newest first, with
+    /// each org's name.
+    pub async fn list_user_tokens(&self, user: UserId) -> Result<Vec<(String, PersonalToken)>> {
+        let rows = sqlx::query!(
+            "SELECT t.id, t.org_id, o.name AS org_name, u.name AS user_name, t.name, t.role,
+                    t.created_at, t.expires_at, t.last_used_at
+             FROM personal_tokens t
+                  JOIN users u ON u.id = t.user_id
+                  JOIN orgs o ON o.id = t.org_id
+             WHERE t.user_id = $1
+             ORDER BY t.id DESC",
+            user.as_uuid()
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok((
+                    r.org_name,
+                    PersonalToken {
+                        id: r.id,
+                        org: OrgId(r.org_id),
+                        user,
+                        user_name: r.user_name,
+                        name: r.name,
+                        role: token_role(&r.role)?,
+                        created_at: r.created_at,
+                        expires_at: r.expires_at,
+                        last_used_at: r.last_used_at,
+                    },
+                ))
+            })
+            .collect()
+    }
+
     /// Token `id` of `org`, if `user` (when given) owns it.
     pub async fn token(
         &self,

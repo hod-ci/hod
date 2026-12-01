@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS \"actor_name?\",\n                      e.action, e.target, e.details::text AS \"details!\"\n               FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id\n               WHERE e.org_id = $1 AND ($2::uuid IS NULL OR e.id < $2)\n               ORDER BY e.id DESC LIMIT $3",
+  "query": "SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS \"actor_name?\",\n                      e.action, e.target, e.details::text AS \"details!\"\n               FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id\n               WHERE e.org_id = $1 AND ($2::uuid IS NULL OR e.id < $2)\n                 AND ($4::text IS NULL OR e.actor_kind = $4)\n                 AND ($5::uuid IS NULL OR e.actor_user_id = $5)\n                 AND (cardinality($6::text[]) = 0 OR e.action = ANY($6))\n                 AND ($7::text IS NULL OR e.target LIKE $7)\n                 AND ($8::timestamptz IS NULL OR e.at >= $8)\n                 AND ($9::timestamptz IS NULL OR e.at < $9)\n               ORDER BY e.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -91,7 +91,13 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Int8"
+        "Int8",
+        "Text",
+        "Uuid",
+        "TextArray",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -105,5 +111,5 @@
       null
     ]
   },
-  "hash": "084d33a4d49396105754c42e598914e84e3f37bab3cd22f74e224153520001ef"
+  "hash": "46b4ea0390b8d218db12a5e8b81a16f76febf26eca5db2bc7576b5cc700a95e8"
 }

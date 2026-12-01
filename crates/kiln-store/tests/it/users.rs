@@ -3,7 +3,7 @@
 use kiln_auth::{Grants, ProjectRole, Role};
 use kiln_store::testing::database;
 use kiln_store::{
-    AuditActor, Error, NewAuditEvent, OrgId, SessionOwner, Store, UserId, Visible,
+    AuditActor, AuditFilter, Error, NewAuditEvent, OrgId, SessionOwner, Store, UserId, Visible,
     sessions::SessionLimits,
 };
 use uuid::Uuid;
@@ -258,7 +258,8 @@ async fn the_audit_log_reads_newest_first() {
             .await
             .unwrap();
     }
-    let events = store.audit_events(org, None, 10).await.unwrap();
+    let all = AuditFilter::default();
+    let events = store.audit_events(org, &all, None, 10).await.unwrap();
     let got: Vec<_> = events
         .iter()
         .map(|e| (e.action.as_str(), e.actor, e.actor_name.as_deref()))
@@ -272,8 +273,200 @@ async fn the_audit_log_reads_newest_first() {
     );
     assert_eq!(events[0].details, serde_json::json!({"n": 1}));
     let older = store
-        .audit_events(org, Some(events[0].id), 10)
+        .audit_events(org, &all, Some(events[0].id), 10)
         .await
         .unwrap();
     assert_eq!(older.len(), 1);
+
+    // Filters narrow the list: by actor, action, target prefix and time.
+    let count = |f: AuditFilter| {
+        let store = store.clone();
+        async move { store.audit_events(org, &f, None, 10).await.unwrap().len() }
+    };
+    let f = |actor, actions: &[&str], target: Option<&str>| AuditFilter {
+        actor,
+        actions: actions.iter().map(|a| a.to_string()).collect(),
+        target_prefix: target.map(String::from),
+        ..AuditFilter::default()
+    };
+    assert_eq!(count(f(Some(AuditActor::AdminToken), &[], None)).await, 1);
+    assert_eq!(
+        count(f(Some(AuditActor::User(alice.id)), &[], None)).await,
+        1
+    );
+    assert_eq!(count(f(None, &["RunTrigger", "OrgMembers"], None)).await, 2);
+    assert_eq!(count(f(None, &["Runners"], None)).await, 0);
+    assert_eq!(count(f(None, &[], Some("app/"))).await, 2);
+    // A prefix's own `%` and `_` are taken literally.
+    assert_eq!(count(f(None, &[], Some("app%"))).await, 0);
+    assert_eq!(count(f(None, &[], Some("ap_/"))).await, 0);
+    let now = store.clock().now();
+    let later = AuditFilter {
+        after: Some(now + std::time::Duration::from_secs(60)),
+        ..AuditFilter::default()
+    };
+    assert_eq!(count(later).await, 0);
+    let earlier = AuditFilter {
+        before: Some(now + std::time::Duration::from_secs(60)),
+        ..AuditFilter::default()
+    };
+    assert_eq!(count(earlier).await, 2);
+}
+
+#[tokio::test]
+async fn invites_join_once_each_and_never_lower_a_role() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _) = setup(&store).await;
+    let owner = user(&store, "olga").await;
+    store.set_org_member(org, owner, Role::Owner).await.unwrap();
+    let new = |role, max_uses| kiln_store::NewInvite {
+        role,
+        max_uses,
+        days: 7,
+        created_by: Some(owner),
+    };
+
+    let inv = store
+        .create_invite(org, b"two", &new(Role::Member, 2))
+        .await
+        .unwrap();
+    assert_eq!((inv.role, inv.uses, inv.max_uses), (Role::Member, 0, 2));
+    assert_eq!(inv.created_by_name.as_deref(), Some("olga"));
+
+    let (alice, bob, carol) = (
+        user(&store, "alice").await,
+        user(&store, "bob").await,
+        user(&store, "carol").await,
+    );
+    let got = store.accept_invite(b"two", alice).await.unwrap().unwrap();
+    assert_eq!(
+        (got.org, got.org_name.as_str(), got.role),
+        (org, "acme", Role::Member)
+    );
+    assert!(store.accept_invite(b"two", bob).await.unwrap().is_some());
+    // Used up.
+    assert_eq!(store.accept_invite(b"two", carol).await.unwrap(), None);
+    assert_eq!(store.list_invites(org).await.unwrap()[0].uses, 2);
+    // No such invite.
+    assert_eq!(store.accept_invite(b"nope", carol).await.unwrap(), None);
+
+    // Revoked.
+    let inv = store
+        .create_invite(org, b"rev", &new(Role::Viewer, 5))
+        .await
+        .unwrap();
+    assert!(store.revoke_invite(org, inv.id).await.unwrap());
+    assert!(!store.revoke_invite(org, inv.id).await.unwrap());
+    assert_eq!(store.accept_invite(b"rev", carol).await.unwrap(), None);
+
+    // Expired.
+    store
+        .create_invite(org, b"old", &new(Role::Viewer, 5))
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE org_invites SET expires_at = now() - interval '1 second' WHERE token_hash = 'old'",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(store.accept_invite(b"old", carol).await.unwrap(), None);
+
+    // A disabled user can't join.
+    store
+        .create_invite(org, b"many", &new(Role::Viewer, 9))
+        .await
+        .unwrap();
+    store.set_user_disabled(carol, true).await.unwrap();
+    assert_eq!(store.accept_invite(b"many", carol).await.unwrap(), None);
+    store.set_user_disabled(carol, false).await.unwrap();
+
+    // A viewer invite leaves the owner an owner, and a member a member.
+    let got = store.accept_invite(b"many", owner).await.unwrap().unwrap();
+    assert_eq!(got.role, Role::Owner);
+    let got = store.accept_invite(b"many", alice).await.unwrap().unwrap();
+    assert_eq!(got.role, Role::Member);
+
+    // A member by the role rule becomes a manual member; the rule's role
+    // stays beside it, so the higher of the two still counts.
+    store
+        .set_rule_role(org, carol, Some(Role::Member))
+        .await
+        .unwrap();
+    let got = store.accept_invite(b"many", carol).await.unwrap().unwrap();
+    assert_eq!(got.role, Role::Member);
+    let carol_row = store
+        .org_members(org)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|m| m.user == carol)
+        .unwrap();
+    assert_eq!(carol_row.source, "manual");
+    assert_eq!(carol_row.rule_role, Some(Role::Member));
+}
+
+#[tokio::test]
+async fn members_carry_their_identities_and_last_sign_in() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, app) = setup(&store).await;
+    let alice = store
+        .sign_in_user(&kiln_store::SignedInIdentity {
+            issuer: "https://github.com",
+            subject: "42",
+            login: "alice-gh",
+            name: "Alice",
+            email: Some("alice@example.com"),
+            config_admin: false,
+        })
+        .await
+        .unwrap();
+    assert!(alice.last_sign_in_at.is_some());
+    store
+        .set_org_member(org, alice.id, Role::Member)
+        .await
+        .unwrap();
+    store
+        .set_project_member(org, app, alice.id, ProjectRole::Manage)
+        .await
+        .unwrap();
+    let m = &store.org_members(org).await.unwrap()[0];
+    assert_eq!(m.email.as_deref(), Some("alice@example.com"));
+    assert!(m.last_sign_in_at.is_some());
+    assert_eq!(
+        m.identities,
+        [kiln_store::Identity {
+            issuer: "https://github.com".into(),
+            login: "alice-gh".into()
+        }]
+    );
+    assert_eq!(
+        store.project_members(org, app).await.unwrap()[0].identities,
+        m.identities
+    );
+    // A user made through the API has signed in nowhere.
+    let bob = store.create_user("bob", None, false).await.unwrap();
+    assert_eq!(bob.last_sign_in_at, None);
+}
+
+#[tokio::test]
+async fn sessions_keep_their_sign_in_claims() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let alice = user(&store, "alice").await;
+    let limits = SessionLimits::default();
+    store
+        .create_session(b"s", SessionOwner::User(alice), Some("idp"), None, limits)
+        .await
+        .unwrap();
+    assert_eq!(store.session_claims(b"s").await.unwrap(), None);
+    let claims = serde_json::json!({"sub": "alice", "groups": ["eng"]});
+    store.set_session_claims(b"s", &claims).await.unwrap();
+    assert_eq!(store.session_claims(b"s").await.unwrap(), Some(claims));
+    assert_eq!(store.session_claims(b"other").await.unwrap(), None);
 }

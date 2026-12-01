@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users u SET server_admin = $2 FROM users old\n             WHERE u.id = $1 AND old.id = u.id RETURNING old.server_admin",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "server_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "server_admin"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3294d08ef40ff01a01902a08bfd5725b0fbd52b092f7ab6ae02f396085118122"
+}

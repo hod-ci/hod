@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ui_sessions SET claims = $2::text::jsonb WHERE token_hash = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d85975910347d2c2e5e8d0b4cbd77d49adfe5473a07ec6311ab8b3cacd23f09c"
+}

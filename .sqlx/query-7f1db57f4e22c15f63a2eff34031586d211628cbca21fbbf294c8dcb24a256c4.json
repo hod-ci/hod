@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT claims::text AS \"claims!\" FROM ui_sessions\n               WHERE token_hash = $1 AND claims IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "claims!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7f1db57f4e22c15f63a2eff34031586d211628cbca21fbbf294c8dcb24a256c4"
+}

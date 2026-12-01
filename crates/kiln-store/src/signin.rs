@@ -180,7 +180,10 @@ impl Store {
                 // user's flag over all their identities: a sign-in with
                 // another identity mustn't clear it.
                 "UPDATE users SET name = $2, email = COALESCE($3, email),
-                                  config_admin = config_admin OR $4
+                                  config_admin = config_admin OR $4,
+                                  -- A disabled user's attempt isn't a sign-in.
+                                  last_sign_in_at = CASE WHEN disabled_at IS NULL
+                                                         THEN kiln_now() ELSE last_sign_in_at END
                  WHERE id = $1",
                 user,
                 id.name,
@@ -281,6 +284,36 @@ impl Store {
         }
         tx.commit().await?;
         Ok(found)
+    }
+
+    /// Makes `user` a server admin through the API, or not. Taking it away
+    /// ends the streams their sessions and tokens opened, so they are
+    /// checked again. Whether the user exists.
+    pub async fn set_user_server_admin(&self, user: UserId, admin: bool) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let was = sqlx::query_scalar!(
+            "UPDATE users u SET server_admin = $2 FROM users old
+             WHERE u.id = $1 AND old.id = u.id RETURNING old.server_admin",
+            user.as_uuid(),
+            admin
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if was == Some(true) && !admin {
+            let hashes = sqlx::query_scalar!(
+                r#"SELECT token_hash AS "hash!" FROM ui_sessions WHERE user_id = $1
+                   UNION ALL
+                   SELECT token_hash FROM personal_tokens WHERE user_id = $1"#,
+                user.as_uuid()
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            for hash in hashes {
+                announce_access(&mut *tx, &AccessChange::Session(hash)).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(was.is_some())
     }
 
     /// The orgs `user` has a role in, by name, with that role.

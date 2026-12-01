@@ -18,6 +18,7 @@ pub mod components;
 pub mod concurrency;
 pub mod forges;
 pub mod guards;
+pub mod invites;
 pub mod logs;
 pub mod oidc;
 pub mod rows;
@@ -32,10 +33,11 @@ pub mod testing;
 pub mod tokens;
 pub mod users;
 
-pub use audit::{AuditActor, AuditEvent, NewAuditEvent};
+pub use audit::{AuditActor, AuditEvent, AuditFilter, NewAuditEvent};
 pub use cache::{CacheContext, CacheEntry, NewCacheEntry};
 pub use clock::Clock;
 pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};
+pub use invites::{Accepted, Invite, NewInvite};
 pub use kiln_auth::UserId;
 pub use runners::{
     AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
@@ -46,7 +48,7 @@ pub use runs::{
 };
 pub use sessions::{LiveSession, SessionOwner};
 pub use signin::{LoginAttempt, OrgRule, SignedInIdentity};
-pub use users::{OrgMember, ProjectMember, User};
+pub use users::{Identity, OrgMember, ProjectMember, User};
 
 /// The schema's migrations, applied by [`Store::migrate`].
 pub static MIGRATOR: Migrator = sqlx::migrate!();

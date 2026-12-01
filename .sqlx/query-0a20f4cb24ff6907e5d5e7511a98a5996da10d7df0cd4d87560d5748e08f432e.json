@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, email, server_admin, config_admin,\n                       disabled_at IS NOT NULL AS \"disabled!\",\n                    created_at\n             FROM users ORDER BY id",
+  "query": "SELECT id, name, email, server_admin, config_admin,\n                       disabled_at IS NOT NULL AS \"disabled!\",\n                    created_at, last_sign_in_at\n             FROM users ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -74,6 +74,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "last_sign_in_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "last_sign_in_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -86,8 +97,9 @@
       false,
       false,
       null,
-      false
+      false,
+      true
     ]
   },
-  "hash": "6067d555292035f2d756d0d2f40ed56d26de393793599f7bff8a0acc2b17f34a"
+  "hash": "0a20f4cb24ff6907e5d5e7511a98a5996da10d7df0cd4d87560d5748e08f432e"
 }

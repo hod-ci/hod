@@ -68,6 +68,17 @@ pub struct User {
     pub disabled: bool,
     /// When the user was created.
     pub created_at: OffsetDateTime,
+    /// When the user last signed in through a provider.
+    pub last_sign_in_at: Option<OffsetDateTime>,
+}
+
+/// One of a user's identities at a provider, for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    /// The provider's issuer: its OIDC issuer URL, or GitHub's web URL.
+    pub issuer: String,
+    /// The user's login there, if the provider gives one.
+    pub login: String,
 }
 
 impl User {
@@ -89,8 +100,17 @@ pub struct OrgMember {
     pub role: Role,
     /// `manual` (granted by a person) or `rule` (by the org's role rule).
     pub source: String,
+    /// The role the rule gives a member who also has a manual grant; they
+    /// get the higher of the two.
+    pub rule_role: Option<Role>,
     /// When the membership was created.
     pub created_at: OffsetDateTime,
+    /// The user's email, for display.
+    pub email: Option<String>,
+    /// When the user last signed in through a provider.
+    pub last_sign_in_at: Option<OffsetDateTime>,
+    /// The user's identities.
+    pub identities: Vec<Identity>,
 }
 
 /// A member's own role on a project.
@@ -102,6 +122,8 @@ pub struct ProjectMember {
     pub name: String,
     /// The role granted on the project.
     pub role: ProjectRole,
+    /// The user's identities.
+    pub identities: Vec<Identity>,
 }
 
 fn role(s: &str) -> Result<Role> {
@@ -126,7 +148,7 @@ impl Store {
             "INSERT INTO users (id, name, email, server_admin) VALUES ($1, $2, $3, $4)
              RETURNING id, name, email, server_admin, config_admin,
                        disabled_at IS NOT NULL AS \"disabled!\",
-                       created_at",
+                       created_at, last_sign_in_at",
             Uuid::now_v7(),
             name,
             email,
@@ -142,6 +164,7 @@ impl Store {
             config_admin: r.config_admin,
             disabled: r.disabled,
             created_at: r.created_at,
+            last_sign_in_at: r.last_sign_in_at,
         })
     }
 
@@ -150,7 +173,7 @@ impl Store {
         let r = sqlx::query!(
             "SELECT id, name, email, server_admin, config_admin,
                        disabled_at IS NOT NULL AS \"disabled!\",
-                    created_at
+                    created_at, last_sign_in_at
              FROM users WHERE id = $1",
             id.as_uuid()
         )
@@ -164,6 +187,7 @@ impl Store {
             config_admin: r.config_admin,
             disabled: r.disabled,
             created_at: r.created_at,
+            last_sign_in_at: r.last_sign_in_at,
         }))
     }
 
@@ -172,7 +196,7 @@ impl Store {
         let rows = sqlx::query!(
             "SELECT id, name, email, server_admin, config_admin,
                        disabled_at IS NOT NULL AS \"disabled!\",
-                    created_at
+                    created_at, last_sign_in_at
              FROM users ORDER BY id"
         )
         .fetch_all(&self.pool)
@@ -187,6 +211,7 @@ impl Store {
                 config_admin: r.config_admin,
                 disabled: r.disabled,
                 created_at: r.created_at,
+                last_sign_in_at: r.last_sign_in_at,
             })
             .collect())
     }
@@ -258,13 +283,15 @@ impl Store {
     pub async fn org_members(&self, org: OrgId) -> Result<Vec<OrgMember>> {
         let rows = sqlx::query!(
             "SELECT m.user_id, u.name, kiln_org_role(m.role, m.rule_role) AS \"role!\", m.source,
-                    m.created_at
+                    m.rule_role, m.created_at, u.email, u.last_sign_in_at
              FROM org_members m JOIN users u ON u.id = m.user_id
              WHERE m.org_id = $1 ORDER BY u.name, m.user_id",
             org.0
         )
         .fetch_all(&self.pool)
         .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.user_id).collect();
+        let mut identities = self.identities(&ids).await?;
         rows.into_iter()
             .map(|r| {
                 Ok(OrgMember {
@@ -272,7 +299,11 @@ impl Store {
                     name: r.name,
                     role: role(&r.role)?,
                     source: r.source,
+                    rule_role: r.rule_role.as_deref().map(role).transpose()?,
                     created_at: r.created_at,
+                    email: r.email,
+                    last_sign_in_at: r.last_sign_in_at,
+                    identities: identities.remove(&r.user_id).unwrap_or_default(),
                 })
             })
             .collect()
@@ -344,15 +375,40 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.user_id).collect();
+        let mut identities = self.identities(&ids).await?;
         rows.into_iter()
             .map(|r| {
                 Ok(ProjectMember {
                     user: UserId::from_uuid(r.user_id),
                     name: r.name,
                     role: project_role(&r.role)?,
+                    identities: identities.remove(&r.user_id).unwrap_or_default(),
                 })
             })
             .collect()
+    }
+
+    /// The identities of `users`, oldest first for each.
+    pub async fn identities(
+        &self,
+        users: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, Vec<Identity>>> {
+        let rows = sqlx::query!(
+            "SELECT user_id, issuer, login FROM identities
+             WHERE user_id = ANY($1) ORDER BY user_id, created_at",
+            users
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = std::collections::HashMap::<Uuid, Vec<Identity>>::new();
+        for r in rows {
+            out.entry(r.user_id).or_default().push(Identity {
+                issuer: r.issuer,
+                login: r.login,
+            });
+        }
+        Ok(out)
     }
 
     /// Makes a project public, or private again.
@@ -432,6 +488,24 @@ impl Store {
             project_role: r.project_role.as_deref().map(project_role).transpose()?,
             public: r.public,
         })
+    }
+
+    /// The projects of `org` on which `user` has a role of their own.
+    pub async fn user_project_roles(
+        &self,
+        org: OrgId,
+        user: UserId,
+    ) -> Result<std::collections::HashMap<Uuid, ProjectRole>> {
+        let rows = sqlx::query!(
+            "SELECT project_id, role FROM project_members WHERE org_id = $1 AND user_id = $2",
+            org.0,
+            user.as_uuid()
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| Ok((r.project_id, project_role(&r.role)?)))
+            .collect()
     }
 
     /// The IDs of an org's public projects.

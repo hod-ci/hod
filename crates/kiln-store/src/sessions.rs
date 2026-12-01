@@ -136,6 +136,39 @@ impl Store {
         Ok(())
     }
 
+    /// Keeps the claims of the sign-in that made session `token_hash`, so
+    /// its user can try a role rule on them (design/auth.md, phase A4).
+    /// They go with the session.
+    pub async fn set_session_claims(
+        &self,
+        token_hash: &[u8],
+        claims: &serde_json::Value,
+    ) -> Result<()> {
+        sqlx::query!(
+            "UPDATE ui_sessions SET claims = $2::text::jsonb WHERE token_hash = $1",
+            token_hash,
+            claims.to_string()
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The claims of the sign-in that made session `token_hash`, if it was
+    /// made by signing in through a provider.
+    pub async fn session_claims(&self, token_hash: &[u8]) -> Result<Option<serde_json::Value>> {
+        let claims = sqlx::query_scalar!(
+            r#"SELECT claims::text AS "claims!" FROM ui_sessions
+               WHERE token_hash = $1 AND claims IS NOT NULL"#,
+            token_hash
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        claims
+            .map(|c| serde_json::from_str(&c).map_err(|e| crate::Error::Corrupt(e.to_string())))
+            .transpose()
+    }
+
     /// The live session whose token hashes to `token_hash`, if there is
     /// one: not past its end and used within `limits.idle`, and either made
     /// with the admin token `admin` (owner `None`) or a user's whose
