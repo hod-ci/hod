@@ -40,7 +40,7 @@ Current practice in other CI systems (researched 2026-11-22):
 - **One format for every token** (`kiln_auth::token`), the shape GitHub, npm and Cloudflare use, as the ASF draft standard for scannable secret tokens writes it down:
 
   ```
-  kiln_(reg|runner|job|push|sess|login|cli|pat)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}
+  kiln_(reg|runner|job|push|sess|login|cli|pat|inv)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}
   ```
 
   - **`kiln_` and the kind** let secret scanners, and people, recognise a leaked Kiln token and what it unlocks. The kinds are `reg`, `runner`, `job` and `push` here, the web UI's `sess` and `login` (rest-api.md section 7), and `kiln login`'s `cli` and personal `pat` tokens (auth.md section 6). A lone `k` named nobody.

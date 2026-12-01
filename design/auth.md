@@ -6,7 +6,7 @@ Planned 2026-11-30 from two research documents:
 - [design/research/auth.md](research/auth.md): twelve CI systems and self-hosted tools, the authorization engines, and the identity incidents;
 - [design/research/auth-implementation.md](research/auth-implementation.md): crates, crate split and Rust patterns.
 
-The lasting choices are in [ADR-0020](adr/0020-users-and-roles.md). Phases A1, A2 and A3 were built on 2026-11-30; A4 isn't built yet.
+The lasting choices are in [ADR-0020](adr/0020-users-and-roles.md). Phases A1, A2 and A3 were built on 2026-11-30. A4, the UI, was planned and built on 2026-12-02 from [design/research/auth-ui.md](research/auth-ui.md).
 
 Decided with the user on 2026-11-30:
 - **Sign-in:** generic OIDC (Okta, Entra, Google, Keycloak, and GitLab and Forgejo as OIDC providers), plus sign-in through Kiln's GitHub App. **No passwords.** Concourse-style local users from config may come in the next phase.
@@ -107,7 +107,10 @@ AuditEvent (org, at, actor, action, target, details)
 | Mint a personal token; approve `kiln login` | org `viewer`, from a browser (+ step-up; never a token) | `POST /orgs/{org}/tokens`, `POST /orgs/{org}/tokens/cli-codes` |
 | Your own personal tokens: list, revoke | org `viewer` | `GET`, `DELETE /orgs/{org}/tokens` |
 | Everyone's personal tokens | org `owner` | `GET /orgs/{org}/tokens?all=true`, `DELETE` |
-| Server info | any signed-in caller | `GET /server` |
+| Server info (version, licence, source) | anyone (A4: the footer's source link must reach everyone, AGPL-3.0 section 13) | `GET /server` |
+| Join an org through an invite link | a user's browser session (never a token or the admin token) | `POST /invites/accept` |
+| Your account across orgs (your tokens) | a user's browser session | `GET /tokens` |
+| Invite links: list, create, revoke | org `owner` (+ step-up for changes) | `/orgs/{org}/invites` |
 
 **Step-up** ("+ step-up") applies to changes made through a browser session: reads never need it, and neither do personal tokens or the admin token (section 6). `kiln_auth::freshness` lists the actions, with no catch-all arm.
 
@@ -317,10 +320,65 @@ Everything that works today keeps working.
 - [x] Tests: the token cap in the permission table and the role matrix, org scope, expiry, revocation (by owners, by itself, on leaving the org, of open streams), disabled users, the checksum, the loopback flow end to end through the CLI, step-up with a fake provider's `auth_time`.
 - Not done: the consent page and a re-sign-in walked through by hand in a browser against a real provider; Playwright coverage is A4's.
 
-### Phase A4: The UI
+### Phase A4: The UI (built 2026-12-02)
 
-- [ ] Org members, project members and visibility, tokens, and the audit log pages.
-- [ ] Playwright coverage for sign-in and a viewer's read-only screens.
+The pages for people, tokens, settings and the audit log, and the API they need. Research and prior art: [research/auth-ui.md](research/auth-ui.md).
+
+Decided with the user on 2026-12-02:
+- **Invite links** let owners add people who aren't members yet (Linear's and Slack's model). Owners don't get a user directory: on a shared or SaaS server it would list every account. Email invites wait for email.
+- **`my_role`** on orgs and projects tells the UI what the caller may do (GitHub's and GitLab's `permissions` field), not per-action answers.
+- **Personal tokens live at `/account`:** one list of your tokens across your orgs, the same page for every role. Owners also see everyone's at `/acme/settings/tokens`.
+- **The role rule editor tries a rule** against the owner's own latest sign-in claims (Teleport's `tctl sso test`). No one's claims are kept beyond their own session.
+- **Hidden or disabled:** pages a caller can never use are hidden; run actions stay visible but disabled, saying which role they need.
+- **Disabling users** is a server-admin route and page in A4 (closes the question in section 9).
+- **Public projects open signed out** in the UI, as the API already allows.
+
+**Invite links:**
+- An owner creates one with a role (`viewer`, `member` or `owner`), a number of uses (1 by default) and a lifetime (7 days by default, 30 at most). Creating, listing and revoking are `OrgMembers` (owner + step-up for changes).
+- The secret is a `kiln_inv_` token in Kiln's format (ADR-0013), stored as SHA-256 and shown once. The link is `/invite#kiln_inv_…`: the fragment keeps it out of server and proxy logs and `Referer` headers.
+- `/invite` (a new top-level word, joining the reserved list) keeps the token in `sessionStorage`, sends a signed-out visitor through `/login` and back, then calls `POST /invites/accept` with it. A browser session is required; a personal token or the admin token can't accept.
+- Accepting gives a manual membership with the invite's role. It never lowers a role the user already has, and turns a rule-only membership into a manual one at the higher role. A disabled user, a used-up, expired or revoked invite are refused alike (`invite_invalid`), so the answer doesn't say which.
+- Audit events for creating, revoking and each use (with who used it).
+- Store: `org_invites (org_id, id, token_hash, role, max_uses, uses, expires_at, created_by, created_at, revoked_at)`.
+
+**API changes:**
+- `Org.my_role` (`viewer`, `member`, `owner`; `owner` for server admins, since they may do what owners may (changed while building); absent for someone without a membership) and `Project.my_role` (the effective `read`, `run` or `manage`, `read` for anyone on a public project), both from `authorize()`'s inputs and a token's cap. `CurrentSession` already says `server_admin`.
+- `OrgMember` gains `identities` (`[{provider, login}]`, the provider's configured name), `email`, `last_sign_in_at` (a new `users.last_sign_in_at`, written at sign-in) and `rule_role`. `ProjectMember` gains `identities`.
+- `GET /orgs/{org}/audit` takes `actor` (a user ID or `admin`), `action` (repeatable), `target` (a prefix), `after` and `before`. A new index on `(org_id, action, id)`.
+- `PATCH /users/{user}` (`disabled`, `server_admin`; server admin + step-up). Disabling yourself, or a config admin (take them out of config instead), is refused.
+- `ui_sessions.claims` (jsonb): the claims of the sign-in that made the session, deleted with it. `POST /orgs/{org}/role-rule/try` (`OrgSettings`) takes a rule and answers the role it gives and the claims it saw, from the caller's own session. A session without claims (codes, the admin token) gets a 400 saying to sign in through a provider. GitHub teams are fetched only when some saved rule names `teams`, so trying a first `teams` rule says to sign in again after saving.
+- Invite routes: `GET`/`POST /orgs/{org}/invites`, `DELETE /orgs/{org}/invites/{id}`, `POST /invites/accept`.
+- Signed-out reads: the UI's org pages no longer need `GET /server` to succeed; the footer shows the version only when it can read it.
+
+**Pages** (all in the Soot and Clay look, compact headers, run actions as today):
+- **`/acme/settings`**, a Settings tab in the org header shown to owners, with sections:
+  - *General:* the default project role, the token lifetime limit, and the role rule (a CEL editor, checked on save, with "Try with my sign-in" showing your claims and the role they'd give).
+  - *Members:* name, identities, role (a select; the last owner's is locked, with the reason), how they got it (manual, or from the rule, with the rule's role shown when a manual grant beats it), last sign-in, Remove (warning that the rule adds a rule-only member back at their next sign-in). Invite links below: create (shows the link once, with copy), list with uses and expiry, revoke.
+  - *Tokens:* everyone's personal tokens, with their owner, and Revoke.
+  - *Audit log:* the run lists' filter bar (Actor, Action grouped as members, settings, secrets, runners and runs; Target; dates), filters in the URL, one sentence per event ("maya gave alex the owner role"), the details opening below.
+- **`/acme/app/settings`**, for `manage`: the Public switch, confirmed in a dialog that says what becomes visible (runs, logs, job files; never secrets, settings or members), and project members picked from the org's members, with the effective role shown beside each (`org default: run`). It's the first tab of the project's tab row (KIL-168).
+- **`/account`:** your name and identities, your orgs and roles, and your tokens across all orgs: name, org, role cap, created, expiry (amber under 7 days), last used, Revoke. "New token" asks the name, org (the current one first), role (no higher than yours) and days, then shows the token once. No regenerate: make a new one and revoke the old.
+- **`/admin/users`**, for server admins: users with identities, orgs, admin flags and last sign-in; disable, enable, make admin.
+- **Read-only callers:** Settings, members and audit are hidden from those who can't open them; a direct URL shows a "not allowed" page naming the role needed. Rerun, Cancel, Run pipeline and `r` are disabled with a tooltip on hover and focus ("Needs the run role on app. Ask an owner of acme."), and ⌘K leaves them out.
+- **Signed out on a public project:** the frame with a Sign in button, no org navigation beyond the public projects, no ⌘K actions, run actions hidden. A private project or org sends to `/login`.
+- **Live:** membership and role changes already end open streams (`kiln_access`); on reconnect the UI refetches the session and `my_role`, so buttons follow a role change without a reload.
+
+**Checklist:**
+- [x] Store: `org_invites`, `users.last_sign_in_at`, `ui_sessions.claims`, the audit index and filters, richer member lists; `just sqlx-prepare` against a private database on the test Postgres, never the dev DB.
+- [x] `kiln-auth`: invites reuse `OrgMembers`, trying a rule reuses `OrgSettings`, and a new `InviteAccept` needs a signed-in browser session; the permission table snapshot updated.
+- [x] Server: `my_role` on orgs and projects, invite routes, `PATCH /users/{user}`, the rule try route, audit filters, `/invite` reserved; `just openapi`, `just ui-types`.
+- [x] UI: `my_role` in queries and role helpers (`lib/access.ts`); disabled actions with reasons; the settings, project settings, account and admin pages; `/invite`; signed-out public projects.
+- [x] Tests (`tests/it/auth.rs`, `sign_in.rs`): invites (accept, used up, expired, revoked, never lowering a role, disabled users, tokens can't accept), `my_role` for every principal in the role matrix, audit filters, disabling users and its refusals, the rule try route with and without claims.
+- [x] Playwright, with the fake OIDC provider (`testing/idp.rs`) configured in `examples/ui_e2e.rs`: sign-in through a provider; an invite link joined by a new user; a token made on `/account`; a viewer's read-only screens (disabled Rerun with its reason, no Settings tab, ⌘K without actions, "not allowed" on a direct URL); a public project signed out, a private one sending to `/login`.
+- [x] Docs: rest-api.md (the new routes and fields), docs/content/self-hosting/users.md (invites, the rule tester, disabling users), ui.md (the pages), ARCHITECTURE.md if the layout changes.
+
+As built (2026-12-02):
+- **Needs and freshness.** `kiln-auth` gained `Need::Anyone` (`ServerInfo`: `GET /server` is public, so the footer's source link reaches signed-out readers), `Need::User` (a user, through a session or a token: not the admin token) and `Freshness::Browser` (no token, any age). `InviteAccept` and `OwnAccount` (`GET /tokens`, your tokens across orgs) are `User` + `Browser`. `Whoami` (`GET /sessions/current`, `GET /tokens/current`) keeps needing a sign-in: those routes used `ServerInfo` for it before.
+- **The role rule's tester** reads `ui_sessions.claims`, written after the session is made at sign-in; sessions from codes and the admin token have none (`no_claims`).
+- **Reserved names:** `account`, `admin`, `cli-login` and `invite` joined `RESERVED_ORG_NAMES`, and `UI_PAGES` lists the reserved names the UI serves.
+- **Signed out:** `/$org` no longer needs `GET /server`; the session, server and runners queries carry `meta.signedOutOk`, so their 401 doesn't send the browser to `/login`. A project page whose project isn't in the (public-only) list sends a signed-out visitor to `/login`.
+- **ui_e2e** sets a role rule (`olga` owner, `vic` viewer of acme) and makes `web` public; the fake provider's `POST /next` picks who signs in next.
+- Not done: a Playwright step-up round trip (it needs the server's test clock moved and the provider's `auth_time` with it; step-up stays covered by the server tests and `reauth.test.ts`), and the `kiln login` consent page in Playwright. A project manager who isn't an org owner can change the project's own members but can't add one, since only owners list the org's members (follow-up).
 
 ## 8. Not in these phases
 
@@ -334,4 +392,4 @@ Everything that works today keeps working.
 
 - Whether `viewer` sees org-level components and runner lists.
 - ~~The exact claims a GitHub role rule sees~~ Settled with the user on 2026-11-30: `id`, `login`, `name`, `email`, `orgs` and `org_roles` (active memberships from `/user/memberships/orgs`, `admin` or `member`), and `teams` (`org/slug`). The first plan read orgs from `/user/installations`, which the review found lists an org to an outside collaborator on one of its repositories, so it was changed the same day. Teams are read only when a rule names `teams`. All of these are read at every sign-in.
-- Whether disabling a user is a server-admin route, or waits for A4's UI. A2 added `Store::set_user_disabled` without a route.
+- ~~Whether disabling a user is a server-admin route, or waits for A4's UI.~~ Decided 2026-12-02: `PATCH /users/{user}` and `/admin/users` in A4.

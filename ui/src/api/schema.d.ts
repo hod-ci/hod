@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+  '/api/v1/invites/accept': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Join an org through an invite link.
+     * @description Only from a signed-in browser session: a personal token or the admin
+     *     token can't. A member keeps any higher role they had. An invite that
+     *     doesn't exist, is used up, has expired or was revoked gets one answer,
+     *     404 with the code `invite_invalid`.
+     */
+    post: operations['accept_invite']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/orgs/{org}': {
     parameters: {
       query?: never
@@ -103,6 +126,49 @@ export interface paths {
     put?: never
     post?: never
     delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/invites': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List an org's invite links, newest first, used and revoked ones
+     *     included. Never their secrets.
+     */
+    get: operations['list_invites']
+    put?: never
+    /**
+     * Make an invite link.
+     * @description The answer holds the link, with its secret after `#`, this once. Send
+     *     it to the people to invite: whoever opens it and signs in joins the org
+     *     with its role, as many times as it allows, until it expires.
+     */
+    post: operations['create_invite']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/invites/{id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /** Revoke an invite link: nobody else joins with it. Those who joined stay. */
+    delete: operations['revoke_invite']
     options?: never
     head?: never
     patch?: never
@@ -765,6 +831,29 @@ export interface paths {
     patch: operations['update_project_secret']
     trace?: never
   }
+  '/api/v1/orgs/{org}/role-rule/try': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Try a role rule on the claims of your own sign-in, without saving it.
+     * @description The claims are those the provider gave at the sign-in that made the
+     *     caller's browser session; sessions from sign-in codes or the admin
+     *     token have none. GitHub teams are only fetched at sign-in once a saved
+     *     rule names `teams`.
+     */
+    post: operations['try_role_rule']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/orgs/{org}/runner-tokens': {
     parameters: {
       query?: never
@@ -1168,7 +1257,11 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    /** The server's version, where its source is, and its default org. */
+    /**
+     * The server's version, where its source is, and its default org.
+     * @description Anyone may read it, signed in or not: the web UI's footer links to the
+     *     source for everyone who uses the server (AGPL-3.0, section 13).
+     */
     get: operations['server_info']
     put?: never
     post?: never
@@ -1260,6 +1353,27 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/tokens': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List your personal tokens in every org you belong to, newest first.
+     *     Never their secrets. Only from a browser session: a token works in one
+     *     org and doesn't see the others.
+     */
+    get: operations['list_my_tokens']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/tokens/current': {
     parameters: {
       query?: never
@@ -1320,10 +1434,45 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/users/{user}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    /**
+     * Disable or enable a user, or make them a server admin.
+     * @description A disabled user is treated as signed out everywhere: their sessions and
+     *     personal tokens stop working and their open streams end. Nobody may
+     *     disable themselves, and a server admin named in config is changed in
+     *     config.
+     */
+    patch: operations['update_user']
+    trace?: never
+  }
 }
 export type webhooks = Record<string, never>
 export interface components {
   schemas: {
+    /** @description `POST /api/v1/invites/accept`: join an org through an invite link. */
+    AcceptInvite: {
+      /** @description The secret after `/invite#`, starting with `kiln_inv_`. */
+      token: string
+    }
+    /** @description Where joining through an invite link left the caller. */
+    AcceptedInvite: {
+      /** @description The org joined. */
+      org: string
+      /** @description The caller's role there now: the invite's, or a higher one they had. */
+      role: components['schemas']['OrgRole']
+    }
     /** @description An entry in an org's audit log: who changed what. */
     AuditEvent: {
       /** @description What they did, such as `RunTrigger` or `OrgMembers`. */
@@ -1381,6 +1530,21 @@ export interface components {
       role?: components['schemas']['TokenRole'] | null
       /** @description The CLI's state, handed back to it unchanged. */
       state: string
+    }
+    /** @description `POST /api/v1/orgs/{org}/invites`: make an invite link. */
+    CreateInvite: {
+      /**
+       * Format: int32
+       * @description How many days it works [default: 7, at most 30].
+       */
+      days?: number | null
+      /**
+       * Format: int32
+       * @description How many people may join with it [default: 1, at most 1000].
+       */
+      max_uses?: number | null
+      /** @description The role it gives. */
+      role: components['schemas']['OrgRole']
     }
     /**
      * @description Create a registration token, which runners register with
@@ -1448,6 +1612,13 @@ export interface components {
       name: string
       /** @description Make the user a server admin. */
       server_admin?: boolean
+    }
+    /** @description A new invite link, with its secret: shown this once. */
+    CreatedInvite: {
+      /** @description What it is. */
+      info: components['schemas']['Invite']
+      /** @description The link to send: the server's `/invite#` and the secret. */
+      url: string
     }
     /** @description A new personal token, shown this once. */
     CreatedToken: {
@@ -1652,6 +1823,59 @@ export interface components {
       /** @description Where it is. */
       status: components['schemas']['RunStatus']
     }
+    /** @description One of a user's identities at a sign-in provider. */
+    Identity: {
+      /** @description The user's login there; empty if the provider gives none. */
+      login: string
+      /**
+       * @description The provider's name in the server's config (`github` for GitHub),
+       *     or its issuer URL when no configured provider has it.
+       */
+      provider: string
+    }
+    /** @description An invite link, without its secret (design/auth.md, phase A4). */
+    Invite: {
+      /**
+       * Format: date-time
+       * @description When it was made.
+       */
+      created_at: string
+      /** @description Who made it: a user's ID, or `admin` for the admin token. */
+      created_by: string
+      /** @description Their name, if a user made it and still exists. */
+      created_by_name?: string | null
+      /**
+       * Format: date-time
+       * @description When it stops working.
+       */
+      expires_at: string
+      /** @description Invite ID (a UUID). */
+      id: string
+      /**
+       * Format: int32
+       * @description How many people may join with it.
+       */
+      max_uses: number
+      /** @description The role it gives. */
+      role: components['schemas']['OrgRole']
+      /** @description Where it stands. */
+      state: components['schemas']['InviteState']
+      /**
+       * Format: int32
+       * @description How many have.
+       */
+      uses: number
+    }
+    /** @description `GET /api/v1/orgs/{org}/invites`: an org's invite links, newest first. */
+    InviteList: {
+      /** @description The invites. */
+      invites: components['schemas']['Invite'][]
+    }
+    /**
+     * @description Where an invite link stands.
+     * @enum {string}
+     */
+    InviteState: 'live' | 'used_up' | 'expired' | 'revoked'
     /** @description A job of a run. */
     Job: {
       /**
@@ -2163,6 +2387,7 @@ export interface components {
     Org: {
       /** @description The project role every member gets. */
       default_project_role: components['schemas']['ProjectRole']
+      my_role?: components['schemas']['OrgRole'] | null
       /** @description Org name. */
       name: string
       /**
@@ -2183,10 +2408,20 @@ export interface components {
        * @description When the membership was created.
        */
       created_at: string
+      /** @description The user's email, for display. */
+      email?: string | null
+      /** @description The user's identities at the server's providers. */
+      identities?: components['schemas']['Identity'][]
+      /**
+       * Format: date-time
+       * @description When the user last signed in through a provider.
+       */
+      last_sign_in_at?: string | null
       /** @description The user's name. */
       name: string
       /** @description The user's role in the org. */
       role: components['schemas']['OrgRole']
+      rule_role?: components['schemas']['OrgRole'] | null
       /** @description `manual`, granted by a person, or `rule`, by the org's role rule. */
       source: string
       /** @description The user's ID. */
@@ -2281,6 +2516,7 @@ export interface components {
        *     first.
        */
       history?: components['schemas']['HistoryRun'][] | null
+      my_role?: components['schemas']['ProjectRole'] | null
       /** @description Project name, unique in its org. */
       name: string
       /** @description Anyone, signed in or not, may read its runs, logs and files. */
@@ -2296,6 +2532,8 @@ export interface components {
     }
     /** @description A member's own role on a project, raising what the org gives them. */
     ProjectMember: {
+      /** @description The user's identities at the server's providers. */
+      identities?: components['schemas']['Identity'][]
       /** @description The user's name. */
       name: string
       /** @description The role on the project. */
@@ -2403,6 +2641,15 @@ export interface components {
     ResolvedComponents: {
       /** @description In the order asked. */
       components: components['schemas']['ResolvedComponent'][]
+    }
+    /** @description What a role rule gives the caller. */
+    RoleRuleTrial: {
+      /**
+       * @description The claims it was tried on: those of the sign-in that made the
+       *     caller's session.
+       */
+      claims: Record<string, never>
+      role?: components['schemas']['OrgRole'] | null
     }
     /** @description A run: one execution of a project's pipeline for an event. */
     Run: {
@@ -2956,6 +3203,14 @@ export interface components {
        */
       sha?: string
     }
+    /**
+     * @description `POST /api/v1/orgs/{org}/role-rule/try`: a role rule to try on the
+     *     claims of the caller's own sign-in, without saving it.
+     */
+    TryRoleRule: {
+      /** @description The rule: CEL over `claims`. */
+      rule: string
+    }
     /** @description `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay. */
     UpdateOrg: {
       default_project_role?: components['schemas']['ProjectRole'] | null
@@ -3008,6 +3263,16 @@ export interface components {
       /** @description The rule, as in [`Secret::rule`]; empty for none. */
       rule: string
     }
+    /**
+     * @description `PATCH /api/v1/users/{user}`: disable or enable a user, or make them a
+     *     server admin. Absent fields stay.
+     */
+    UpdateUser: {
+      /** @description Treat the user as signed out everywhere, and refuse their sign-ins. */
+      disabled?: boolean | null
+      /** @description May do anything in every org. */
+      server_admin?: boolean | null
+    }
     /** @description A user. Users are server-wide; orgs give them roles. */
     User: {
       /**
@@ -3026,6 +3291,13 @@ export interface components {
       email?: string | null
       /** @description User ID (a UUID). */
       id: string
+      /** @description The user's identities at the server's providers. */
+      identities?: components['schemas']['Identity'][]
+      /**
+       * Format: date-time
+       * @description When the user last signed in through a provider.
+       */
+      last_sign_in_at?: string | null
       /** @description Display name. */
       name: string
       /** @description May do anything in every org: granted through the API. */
@@ -3045,6 +3317,47 @@ export interface components {
 }
 export type $defs = Record<string, never>
 export interface operations {
+  accept_invite: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AcceptInvite']
+      }
+    }
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AcceptedInvite']
+        }
+      }
+      /** @description Not a user's browser session */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No live invite with that secret (`invite_invalid`) */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   get_org: {
     parameters: {
       query?: never
@@ -3136,6 +3449,19 @@ export interface operations {
         limit?: number
         /** @description `next_cursor` from the previous page. */
         cursor?: string
+        /**
+         * @description Only events done by this user (an ID), or by the admin token
+         *     (`admin`).
+         */
+        actor?: string
+        /** @description Only these actions, comma-separated, such as `OrgMembers,Runners`. */
+        action?: string
+        /** @description Only events whose target starts with this, such as `app/`. */
+        target?: string
+        /** @description Only events at or after this time (RFC 3339). */
+        after?: string
+        /** @description Only events before this time (RFC 3339). */
+        before?: string
       }
       header?: never
       path: {
@@ -3297,6 +3623,140 @@ export interface operations {
         }
       }
       /** @description No such org, project or run */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  list_invites: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['InviteList']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  create_invite: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateInvite']
+      }
+    }
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CreatedInvite']
+        }
+      }
+      /** @description Uses or days out of range */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  revoke_invite: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description Invite ID */
+        id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Revoked */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org, or no live invite with that ID */
       404: {
         headers: {
           [name: string]: unknown
@@ -5210,6 +5670,59 @@ export interface operations {
       }
     }
   }
+  try_role_rule: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['TryRoleRule']
+      }
+    }
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RoleRuleTrial']
+        }
+      }
+      /** @description A rule that doesn't check, or a session without sign-in claims (`no_claims`) */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   list_runner_tokens: {
     parameters: {
       query?: never
@@ -6340,15 +6853,6 @@ export interface operations {
           'application/json': components['schemas']['ServerInfo']
         }
       }
-      /** @description No token */
-      401: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/problem+json': components['schemas']['Problem']
-        }
-      }
       /** @description Wrong token */
       403: {
         headers: {
@@ -6493,6 +6997,34 @@ export interface operations {
       }
     }
   }
+  list_my_tokens: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PersonalTokenList']
+        }
+      }
+      /** @description A personal token or the admin token: sign in with a browser */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   current_token: {
     parameters: {
       query?: never
@@ -6614,6 +7146,59 @@ export interface operations {
       }
       /** @description Not a server admin */
       403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  update_user: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description User ID */
+        user: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateUser']
+      }
+    }
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['User']
+        }
+      }
+      /** @description Not a server admin */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such user */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Yourself, or a server admin from config */
+      409: {
         headers: {
           [name: string]: unknown
         }
