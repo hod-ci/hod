@@ -9,6 +9,7 @@ import { projectsQuery, runListQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
 import { HistoryCard } from '~/components/HistoryCard'
 import { Kbd } from '~/components/Kbd'
+import { PageTitle } from '~/components/PageHeader'
 import { ErrorPanel } from '~/components/Panels'
 import { RunsBrowser } from '~/components/RunsBrowser'
 import { historyStats } from '~/lib/history'
@@ -67,7 +68,7 @@ function ProjectPage() {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h1 className="font-semibold text-[22px] tracking-tight">{name}</h1>
+        <PageTitle kind="project" name={name} />
         {project && (
           <p className="min-w-0 truncate text-[13px] text-secondary">
             {project.repo_url.replace(/^https?:\/\//, '')}

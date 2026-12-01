@@ -1,8 +1,9 @@
 // Run lists end to end (design/ui.md, section 5): a project's page with
 // its history, filters that live in the URL, the list keys, a run that
-// appears by itself, and a rerun from the keyboard. ui_e2e seeds `web`
-// (three runs on trunk, one on renovate/tokio, one on itay/log-sse) and
-// `api` (its newest run on trunk fails).
+// appears by itself, a rerun from the keyboard, and what kind of page
+// each one is. ui_e2e seeds `web` (three runs on trunk, one on
+// renovate/tokio, one on itay/log-sse) and `api` (its newest run on trunk
+// fails).
 import { readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 import { infoFile } from '../playwright.config'
@@ -93,6 +94,23 @@ test('the org home shows projects with their history and the latest runs', async
   await page.getByRole('menuitemradio', { name: 'api' }).click()
   await expect(page).toHaveURL(/project=api/)
   await expect(rows(page).first()).toContainText('api')
+})
+
+test('each page says what it is, and org tabs mark the current one', async ({ page }) => {
+  await signIn(page)
+  const tabs = page.getByRole('navigation', { name: 'Sections' })
+  await expect(page.getByRole('heading', { name: 'acme', exact: true })).toBeVisible()
+  await expect(page.getByText('Organization', { exact: true })).toBeVisible()
+  await expect(tabs.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
+  await tabs.getByRole('link', { name: 'Runs' }).click()
+  await expect(page).toHaveURL(/\/acme\/runs$/)
+  await expect(tabs.getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
+  await expect(tabs.getByRole('link', { name: 'Overview' })).not.toHaveAttribute('aria-current')
+
+  await page.goto('/acme/web')
+  await expect(page.getByRole('heading', { name: 'web', exact: true })).toBeVisible()
+  await expect(page.getByText('Project', { exact: true })).toBeVisible()
+  await expect(tabs).toHaveCount(0)
 })
 
 test('r reruns the failed jobs of the selected run', async ({ page }) => {

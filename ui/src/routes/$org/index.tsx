@@ -1,11 +1,12 @@
-// An org's home (design/ui.md, section 5): its counts and runners, a card
-// per project with its default branch's history, and the latest runs, all
-// live.
+// An org's home, its Overview tab (design/ui.md, section 5): the org's
+// header, a card per project with its default branch's history, and the
+// latest runs, all live.
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import type { Schemas } from '~/api/client'
-import { projectsQuery, recentRunsQuery, runnersQuery } from '~/api/queries'
+import { projectsQuery, recentRunsQuery } from '~/api/queries'
 import { HistoryBars } from '~/components/HistoryBars'
+import { OrgHeader } from '~/components/OrgHeader'
 import { EmptyState, ErrorPanel } from '~/components/Panels'
 import { RunList } from '~/components/RunList'
 import { type Look, StatusBadge } from '~/components/StatusBadge'
@@ -35,46 +36,16 @@ function OrgHome() {
   const { org } = Route.useParams()
   const projects = useQuery(projectsQuery(org))
   const runs = useQuery(recentRunsQuery(org))
-  const runners = useQuery(runnersQuery(org))
   if (projects.error) return <ErrorPanel error={projects.error} />
 
   const list = projects.data?.projects ?? []
   const recent = runs.data?.runs ?? []
   const latest = new Map<string, Schemas['Run']>()
   for (const r of recent) if (!latest.has(r.project)) latest.set(r.project, r)
-  const running = recent.filter((r) => r.status === 'running').length
-  const waiting = recent.filter((r) => r.status === 'queued' || r.status === 'waiting').length
-  const failing = list.filter((p) => projectState(p.history) === 'failing').length
-  const online = runners.data?.runners.filter((r) => r.status === 'online') ?? []
-  const busy = online.filter((r) => (r.busy ?? 0) > 0).length
 
   return (
     <div className="space-y-8">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h1 className="font-semibold text-[22px] tracking-tight">{org}</h1>
-        <p className="text-[13px] text-secondary">
-          {list.length} project{list.length === 1 ? '' : 's'}
-          {(running > 0 || waiting > 0) && ` · ${running} running, ${waiting} waiting`}
-          {failing > 0 && (
-            <span className="text-failed">
-              {' · '}
-              {failing} failing on {failing === 1 ? 'its' : 'their'} default branch
-            </span>
-          )}
-        </p>
-        {runners.data && (
-          <span className="ml-auto inline-flex h-7 items-center gap-2 rounded-full border border-subtle px-3 text-[12px] text-secondary">
-            <span
-              aria-hidden
-              className={
-                online.length ? 'size-1.5 rounded-full bg-passed' : 'size-1.5 rounded-full bg-faint'
-              }
-            />
-            {online.length} runner{online.length === 1 ? '' : 's'} online
-            {busy > 0 && <span className="text-faint">· {busy} busy</span>}
-          </span>
-        )}
-      </header>
+      <OrgHeader org={org} />
 
       <section aria-labelledby="projects">
         <div className="mb-3 flex items-baseline gap-2">

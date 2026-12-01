@@ -1,6 +1,7 @@
-// The frame around every signed-in page: the top bar (where you are, the
-// stream's state, the account menu), the page, and the footer the AGPL
-// asks for (design/ui.md, section 1).
+// The frame around every signed-in page: the top bar (the Kiln mark, then
+// where you are: org / project / run; the stream's state, the account
+// menu), the page, and the footer the AGPL asks for (design/ui.md,
+// section 1).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { CircleUser, LogOut, Search } from 'lucide-react'
@@ -31,18 +32,9 @@ export function AppShell({
   return (
     <div className="flex min-h-full flex-col">
       <header className="sticky top-0 z-30 flex h-12 items-center gap-3 border-subtle border-b bg-base/90 px-4 backdrop-blur">
-        <Link
-          to="/$org"
-          params={{ org }}
-          className="flex items-center gap-2"
-          aria-label="Kiln home"
-        >
+        <Link to="/$org" params={{ org }} className="flex items-center" aria-label="Kiln home">
           <KilnMark className="size-6" />
-          <span className="font-semibold text-[15px] text-primary tracking-tight">kiln</span>
         </Link>
-        <span aria-hidden className="text-faint">
-          /
-        </span>
         <nav aria-label="Breadcrumbs" className="flex min-w-0 items-center gap-1.5 text-[13px]">
           <Link
             to="/$org"
