@@ -67,6 +67,18 @@ export function RunList({
   )
 }
 
+/** When the run last went back to the queue: a rerun re-queues its jobs, so
+ * the newest `queued_at` among unfinished jobs, else when it was created. */
+export function queuedSince(run: Run): string {
+  let since = run.created_at
+  for (const j of run.jobs ?? []) {
+    if (j.status !== 'ended' && j.queued_at && Date.parse(j.queued_at) > Date.parse(since)) {
+      since = j.queued_at
+    }
+  }
+  return since
+}
+
 function RunRow({
   org,
   run,
@@ -135,7 +147,7 @@ function RunRow({
           {run.status === 'running'
             ? 'running'
             : queued
-              ? `queued ${duration(between(run.created_at, null, now))}`
+              ? `queued ${duration(between(queuedSince(run), null, now))}`
               : ago(run.finished_at ?? run.created_at, now)}
         </span>
       </Link>
