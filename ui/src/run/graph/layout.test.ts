@@ -5,6 +5,8 @@ import {
   blockHeight,
   blockWidth,
   COLLAPSE_AT,
+  GAP_Y,
+  LANE_H,
   layout,
   NODE_H,
   NODE_W,
@@ -51,6 +53,9 @@ test('an edge that skips a column goes around the cards in it, not behind', () =
   expect(route[1]?.y).toBe(y)
   expect(y < test.y || y > test.y + NODE_H).toBe(true)
   expect(y >= 0 && y <= height).toBe(true)
+  // The lane counts in its column's height, which is still centred.
+  const column = NODE_H + GAP_Y + LANE_H
+  expect(Math.min(test.y, y - LANE_H / 2)).toBe((height - column) / 2)
   // Edges between neighbouring columns need no route.
   expect(routes.has('test->package')).toBe(false)
   expect(routes.has('build->test')).toBe(false)
