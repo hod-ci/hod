@@ -1,4 +1,5 @@
-// A run's URL without a job: open the job worth looking at (run/pick.ts).
+// A run's URL without a job: open the job worth looking at (run/pick.ts),
+// following the run while it's live (design/ui.md, section 3).
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { runQuery } from '~/api/queries'
@@ -15,6 +16,7 @@ export const Route = createFileRoute('/$org/$project/runs/$number/')({
       throw redirect({
         to: '/$org/$project/runs/$number/jobs/$job',
         params: { ...params, job: job.name },
+        search: run.status === 'ended' ? {} : { follow: true },
         hash: (h) => h ?? '',
         replace: true,
       })

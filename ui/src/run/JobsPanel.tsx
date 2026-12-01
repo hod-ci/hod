@@ -1,6 +1,8 @@
 // The run's jobs, above the selected job's steps and log. `j` and `k`
-// move to the next and previous job from anywhere on the page.
+// move to the next and previous job from anywhere on the page. While the
+// run is live, Follow keeps the job shown on the one running (or failed).
 import { useNavigate } from '@tanstack/react-router'
+import { LocateFixed } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Schemas } from '~/api/client'
 import { cn } from '~/lib/cn'
@@ -19,8 +21,29 @@ const savedView = (): View => {
 
 type Run = Schemas['Run']
 
-export function JobsPanel({ org, run, selected }: { org: string; run: Run; selected?: string }) {
+export function JobsPanel({
+  org,
+  run,
+  selected,
+  follow,
+}: {
+  org: string
+  run: Run
+  selected?: string
+  follow: boolean
+}) {
   useJobKeys(org, run, selected)
+  const navigate = useNavigate()
+  const live = run.status !== 'ended'
+  const setFollow = (on: boolean) =>
+    void navigate({
+      to: '.',
+      search: (s: Record<string, unknown>) => {
+        const { follow: _, ...rest } = s
+        return on ? { ...rest, follow: true } : rest
+      },
+      replace: true,
+    })
   const [view, setView] = useState<View>(savedView)
   const pick = (v: View) => {
     try {
@@ -34,27 +57,44 @@ export function JobsPanel({ org, run, selected }: { org: string; run: Run; selec
       aria-label="Jobs"
       className="relative overflow-hidden rounded-xl border border-subtle bg-canvas"
     >
-      <fieldset className="absolute top-2 right-2 z-10 flex rounded-md border border-subtle bg-surface p-0.5 text-[12px]">
-        <legend className="sr-only">Show jobs as</legend>
-        {(['graph', 'list'] as const).map((v) => (
+      <div className="absolute top-2 right-2 z-10 flex items-center gap-2 text-[12px]">
+        {live && (
           <button
-            key={v}
             type="button"
-            aria-pressed={view === v}
-            onClick={() => pick(v)}
+            aria-pressed={follow}
+            onClick={() => setFollow(!follow)}
+            title="Show the running job, or the failed one, as the run goes on"
             className={cn(
-              'rounded px-2 py-0.5 text-secondary capitalize hover:text-primary',
-              view === v && 'bg-raised text-primary',
+              'inline-flex h-[26px] items-center gap-1 rounded-md border border-subtle bg-surface px-2 text-secondary hover:text-primary',
+              follow && 'bg-raised text-running hover:text-running',
             )}
           >
-            {v}
+            <LocateFixed size={12} aria-hidden />
+            Follow
           </button>
-        ))}
-      </fieldset>
+        )}
+        <fieldset className="flex rounded-md border border-subtle bg-surface p-0.5">
+          <legend className="sr-only">Show jobs as</legend>
+          {(['graph', 'list'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => pick(v)}
+              className={cn(
+                'rounded px-2 py-0.5 text-secondary capitalize hover:text-primary',
+                view === v && 'bg-raised text-primary',
+              )}
+            >
+              {v}
+            </button>
+          ))}
+        </fieldset>
+      </div>
       {view === 'graph' ? (
         <JobGraph org={org} run={run} {...sel} />
       ) : (
-        <div className="p-2 pr-28">
+        <div className={cn('p-2', live ? 'pr-48' : 'pr-28')}>
           <JobList org={org} run={run} {...sel} />
         </div>
       )}

@@ -1,5 +1,5 @@
 // The run page end to end, on the demo run the ui_e2e server triggers and
-// its fake runner plays: the graph, the job list, the log viewer (opening
+// its fake runner plays: the graph, the job list, follow mode, the log viewer (opening
 // at the first error, #L links, find, live following, a 200,000-row log),
 // the first screen's data in the page, and link previews.
 import { readFileSync } from 'node:fs'
@@ -57,7 +57,7 @@ test('a failed run opens on its failed job, at its first error', async ({ page, 
   await waitJob(request, i, 'it', ended)
   await signIn(page, request, i)
   await page.goto(runPath(i))
-  await expect(page).toHaveURL(/\/jobs\/it$/)
+  await expect(page).toHaveURL(/\/jobs\/it\?follow=true$/)
   await expect(page.getByRole('heading', { name: 'it', exact: true })).toBeVisible()
   const error = page.locator('.log-error').filter({ hasText: 'assertion `left == right` failed' })
   await expect(error).toBeInViewport()
@@ -67,6 +67,34 @@ test('a failed run opens on its failed job, at its first error', async ({ page, 
   await page.keyboard.press('e')
   await expect(page).toHaveURL(/#L\d+$/)
   await expect(page.locator('.log-sel')).toContainText('test run failed (exit 101)')
+})
+
+test('a live run’s page follows its failure until a job is opened by hand', async ({
+  page,
+  request,
+}) => {
+  const i = info()
+  // `it` has failed and `test (3)` runs on, so the run is still live.
+  await waitJob(request, i, 'it', ended)
+  await waitJob(request, i, 'test (3)', (j) => j.status === 'running')
+  await signIn(page, request, i)
+  await page.goto(runPath(i))
+  await expect(page).toHaveURL(/\/jobs\/it\?follow=true$/)
+  const follow = page.getByRole('button', { name: 'Follow' })
+  await expect(follow).toHaveAttribute('aria-pressed', 'true')
+  const depth = await page.evaluate(() => history.length)
+
+  // Opening a job by hand stops following, and the page stays on it.
+  await page.getByRole('link', { name: /^lint: / }).click()
+  await expect(page).toHaveURL(/\/jobs\/lint$/)
+  await expect(follow).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('heading', { name: 'lint', exact: true })).toBeVisible()
+
+  // Following again goes back to the failure, replacing history entries.
+  await follow.click()
+  await expect(page).toHaveURL(/\/jobs\/it\?follow=true$/)
+  await expect(follow).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => history.length)).toBe(depth + 1)
 })
 
 test('#L links open folded groups, and Find searches inside them', async ({ page, request }) => {
