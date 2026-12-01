@@ -69,14 +69,29 @@ const dashed = (j: Job) =>
   j.status === 'queued' ||
   (j.status === 'ended' && (j.result === 'skipped' || j.result === 'cancelled'))
 
+// The open job: a tone border, a 3px halo and a tinted fill, whatever its
+// state, so it reads as the one shown below.
 const ring: Record<Look['tone'], string> = {
-  failed: 'border-failed shadow-[0_0_0_3px] shadow-failed/20 bg-failed-bg',
-  running: 'border-running shadow-[0_0_0_3px] shadow-running/20 bg-running-bg',
-  passed: 'border-passed',
-  waiting: 'border-waiting',
-  skipped: 'border-strong',
-  flaky: 'border-flaky',
+  failed: 'border-failed shadow-[0_0_0_3px] shadow-failed/25 bg-failed-bg',
+  running: 'border-running shadow-[0_0_0_3px] shadow-running/25 bg-running-bg',
+  passed: 'border-passed shadow-[0_0_0_3px] shadow-passed/25 bg-raised',
+  waiting: 'border-waiting shadow-[0_0_0_3px] shadow-waiting/25 bg-raised',
+  skipped: 'border-faint shadow-[0_0_0_3px] shadow-strong bg-raised',
+  flaky: 'border-flaky shadow-[0_0_0_3px] shadow-flaky/25 bg-raised',
 }
+
+/** The open job's detail line, in its tone. */
+const toneText: Record<Look['tone'], string> = {
+  failed: 'text-failed',
+  running: 'text-running',
+  passed: 'text-passed',
+  waiting: 'text-waiting',
+  skipped: 'text-secondary',
+  flaky: 'text-flaky',
+}
+
+/** Cards other than the open job's step back, until pointed at. */
+const dim = 'opacity-70 hover:opacity-100 focus-visible:opacity-100'
 
 const Ends = () => (
   <>
@@ -96,24 +111,21 @@ function JobCard({ job, inBlock }: { job: Job; inBlock?: boolean }) {
       aria-current={on ? 'page' : undefined}
       aria-label={`${job.name}: ${look.label}`}
       className={cn(
-        'nodrag nopan flex h-full w-full flex-col justify-center gap-0.5 rounded-lg border bg-surface px-3 text-left transition-colors hover:border-strong',
+        'nodrag nopan flex h-full w-full flex-col justify-center gap-0.5 rounded-lg border bg-surface px-3 text-left transition-[border-color,opacity] hover:border-strong',
         dashed(job) ? 'border-dashed border-strong bg-transparent' : 'border-subtle',
         on && ring[look.tone],
         on && !dashed(job) && 'border-solid',
         inBlock && !on && 'bg-raised',
+        selected && !on && dim,
       )}
       style={{ width: NODE_W, height: NODE_H }}
     >
       <span className="flex items-center gap-2 text-[13px]">
         <StatusIcon look={look} size={12} />
-        <span className="min-w-0 truncate">{job.name}</span>
+        <span className={cn('min-w-0 truncate', on && 'font-medium')}>{job.name}</span>
       </span>
       <span
-        className={cn(
-          'truncate pl-5 font-mono text-[11px] text-faint',
-          on && look.tone === 'failed' && 'text-failed',
-          on && look.tone === 'running' && 'text-running',
-        )}
+        className={cn('truncate pl-5 font-mono text-[11px] text-faint', on && toneText[look.tone])}
       >
         {jobDetail(job, now)}
       </span>
@@ -150,6 +162,7 @@ function MatrixNode({ data }: NodeProps<Node<MatrixData>>) {
           'nodrag nopan flex h-full w-full flex-col justify-center gap-0.5 rounded-lg border border-subtle bg-surface px-3 text-left hover:border-strong',
           'shadow-[3px_3px_0_-1px] shadow-strong',
           on && ring[look.tone],
+          selected && !on && dim,
         )}
         style={{ width: NODE_W, height: NODE_H }}
       >

@@ -4,12 +4,22 @@
 import { Link } from '@tanstack/react-router'
 import type { KeyboardEvent } from 'react'
 import type { Schemas } from '~/api/client'
-import { jobLook, StatusIcon } from '~/components/StatusBadge'
+import { jobLook, type Look, StatusIcon } from '~/components/StatusBadge'
 import { useNow } from '~/lib/clock'
 import { cn } from '~/lib/cn'
 import { isLive, jobDetail } from './jobs'
 
 type Run = Schemas['Run']
+
+/** The open job's bar on the row's left edge, in its tone. */
+const toneBar: Record<Look['tone'], string> = {
+  failed: 'shadow-failed',
+  running: 'shadow-running',
+  passed: 'shadow-passed',
+  waiting: 'shadow-waiting',
+  skipped: 'shadow-strong',
+  flaky: 'shadow-flaky',
+}
 
 export function JobList({ org, run, selected }: { org: string; run: Run; selected?: string }) {
   const jobs = run.jobs ?? []
@@ -50,7 +60,7 @@ export function JobList({ org, run, selected }: { org: string; run: Run; selecte
               tabIndex={on || (!selected && j === jobs[0]) ? 0 : -1}
               className={cn(
                 'flex h-9 items-center gap-2 rounded-md px-2 text-[13px] hover:bg-hover',
-                on && 'bg-raised',
+                on && `bg-raised shadow-[inset_2px_0_0] ${toneBar[look.tone]}`,
               )}
             >
               <StatusIcon look={look} />
