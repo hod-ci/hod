@@ -72,6 +72,7 @@ pub(super) async fn search(
     let scope = q.project.as_deref().filter(|p| !p.is_empty());
 
     let needle = q.q.trim().to_lowercase();
+    let own = access.own_project_roles(&app).await?;
     let projects: Vec<Project> = app
         .store
         .list_projects(access.org(), access.visible())
@@ -82,13 +83,9 @@ pub(super) async fn search(
             p.name.to_lowercase().contains(&needle) || p.repo_url.to_lowercase().contains(&needle)
         })
         .take(limit as usize)
-        .map(|p| Project {
-            name: p.name,
-            repo_url: p.repo_url,
-            default_branch: p.default_branch,
-            public: p.public,
-            history: None,
-            slowest_job: None,
+        .map(|p| {
+            let role = access.project_role(p.public, own.get(&p.id).copied());
+            super::members::project_to_api(p, role)
         })
         .collect();
 

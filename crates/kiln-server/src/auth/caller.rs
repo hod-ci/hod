@@ -19,7 +19,9 @@ use std::sync::Arc;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
-use kiln_auth::{Action, Denied, Freshness, Grants, Principal, UserId, authorize, freshness};
+use kiln_auth::{
+    Action, Denied, Grants, Principal, ProjectRole, Role, UserId, authorize, freshness,
+};
 use kiln_store::{AuditActor, NewAuditEvent, OrgId, Project, Visible};
 
 use super::admin::{AuthError, bearer, cookie, same_origin, session_cookie_name};
@@ -56,9 +58,43 @@ pub(crate) struct Caller {
 pub(crate) struct OrgAccess {
     org: OrgId,
     visible: Visible,
+    principal: Principal,
+    grants: Grants,
 }
 
 impl OrgAccess {
+    /// The caller's role in the org (owner for server admins).
+    pub(crate) fn my_role(&self) -> Option<Role> {
+        kiln_auth::org_role(self.principal, &self.grants)
+    }
+
+    /// The caller's role on a project of the org that is `public` or not,
+    /// on which they were given `own` (from
+    /// [`Store::user_project_roles`](kiln_store::Store::user_project_roles)).
+    pub(crate) fn project_role(
+        &self,
+        public: bool,
+        own: Option<ProjectRole>,
+    ) -> Option<ProjectRole> {
+        let grants = Grants {
+            project_role: own,
+            public,
+            ..self.grants
+        };
+        kiln_auth::project_role(self.principal, &grants)
+    }
+
+    /// The projects of the org the caller was given a role on themselves.
+    pub(crate) async fn own_project_roles(
+        &self,
+        app: &App,
+    ) -> Result<std::collections::HashMap<uuid::Uuid, ProjectRole>, ApiError> {
+        Ok(match self.principal.user() {
+            Some(u) => app.store.user_project_roles(self.org, u).await?,
+            None => Default::default(),
+        })
+    }
+
     /// The org.
     pub(crate) fn org(&self) -> OrgId {
         self.org
@@ -75,12 +111,18 @@ impl OrgAccess {
 pub(crate) struct ProjectAccess {
     org: OrgId,
     project: Project,
+    role: Option<ProjectRole>,
 }
 
 impl ProjectAccess {
     /// The project's org.
     pub(crate) fn org(&self) -> OrgId {
         self.org
+    }
+
+    /// The caller's role on the project.
+    pub(crate) fn my_role(&self) -> Option<ProjectRole> {
+        self.role
     }
 
     /// The project.
@@ -227,6 +269,15 @@ impl Caller {
         self.provider.as_deref()
     }
 
+    /// The hash of the browser session the caller authenticated with, if
+    /// one (not a personal token, nor the admin token as a bearer).
+    pub(crate) fn session_hash(&self) -> Option<&[u8]> {
+        match (&self.session, self.token) {
+            (Some(s), None) => Some(&s.hash),
+            _ => None,
+        }
+    }
+
     /// The personal token the caller authenticated with: its org and ID.
     pub(crate) fn token(&self) -> Option<(OrgId, uuid::Uuid)> {
         self.token
@@ -285,7 +336,12 @@ impl Caller {
         } else {
             Visible::Projects(app.store.public_projects(org).await?)
         };
-        Ok(OrgAccess { org, visible })
+        Ok(OrgAccess {
+            org,
+            visible,
+            principal: self.principal,
+            grants,
+        })
     }
 
     /// Project `project` of the org named `org`, if the caller may do
@@ -315,6 +371,7 @@ impl Caller {
         Ok(ProjectAccess {
             org: org_id,
             project: p,
+            role: kiln_auth::project_role(self.principal, &grants),
         })
     }
 
@@ -337,6 +394,7 @@ impl Caller {
         Ok(Some(ProjectAccess {
             org: org.org,
             project: p,
+            role: kiln_auth::project_role(self.principal, &grants),
         }))
     }
 
@@ -433,7 +491,7 @@ impl Caller {
                 "a token can't do this: sign in with a browser",
             ),
         })?;
-        if self.writes && self.stale_sign_in && freshness(action) != Freshness::Any {
+        if self.writes && self.stale_sign_in && freshness(action).needs_recent() {
             return Err(reauth());
         }
         Ok(())

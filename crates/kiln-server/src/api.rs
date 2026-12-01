@@ -9,6 +9,7 @@
 
 mod components;
 mod events;
+mod invites;
 mod logs;
 mod members;
 mod rows;
@@ -106,6 +107,11 @@ fn routes() -> OpenApiRouter<Arc<App>> {
             members::remove_project_member
         ))
         .routes(routes!(members::list_audit))
+        .routes(routes!(members::update_user))
+        .routes(routes!(members::try_role_rule))
+        .routes(routes!(invites::list_invites, invites::create_invite))
+        .routes(routes!(invites::revoke_invite))
+        .routes(routes!(invites::accept_invite))
         .routes(routes!(sessions::create_login_code))
         .routes(routes!(sessions::sign_in))
         .routes(routes!(sessions::sign_out))
@@ -114,6 +120,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(tokens::create_token, tokens::list_tokens))
         .routes(routes!(tokens::revoke_token))
         .routes(routes!(tokens::current_token))
+        .routes(routes!(tokens::list_my_tokens))
         .routes(routes!(tokens::create_cli_code))
         .routes(routes!(tokens::exchange_cli_code))
         .routes(routes!(runs::trigger_run, runs::list_runs))
@@ -367,13 +374,16 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
 // ---- Handlers -----------------------------------------------------------
 
 /// The server's version, where its source is, and its default org.
+///
+/// Anyone may read it, signed in or not: the web UI's footer links to the
+/// source for everyone who uses the server (AGPL-3.0, section 13).
 #[utoipa::path(
     get,
     path = "/server",
     tag = "server",
+    security(()),
     responses(
         (status = OK, body = ServerInfo),
-        (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json", description = "No token"),
         (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Wrong token"),
     )
 )]

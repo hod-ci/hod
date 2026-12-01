@@ -595,6 +595,10 @@ pub struct Project {
     /// runs, if any of them ran a job to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slowest_job: Option<SlowJob>,
+    /// The caller's role on it (`read` for anyone on a public project),
+    /// so a UI shows only what the caller may do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub my_role: Option<ProjectRole>,
 }
 
 /// One run of a project's history: enough for a bar in the UI's history
@@ -1837,6 +1841,42 @@ pub struct User {
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub created_at: OffsetDateTime,
+    /// When the user last signed in through a provider.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub last_sign_in_at: Option<OffsetDateTime>,
+    /// The user's identities at the server's providers.
+    #[serde(default)]
+    pub identities: Vec<Identity>,
+}
+
+/// One of a user's identities at a sign-in provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Identity {
+    /// The provider's name in the server's config (`github` for GitHub),
+    /// or its issuer URL when no configured provider has it.
+    pub provider: String,
+    /// The user's login there; empty if the provider gives none.
+    pub login: String,
+}
+
+/// `PATCH /api/v1/users/{user}`: disable or enable a user, or make them a
+/// server admin. Absent fields stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UpdateUser {
+    /// Treat the user as signed out everywhere, and refuse their sign-ins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    /// May do anything in every org.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_admin: Option<bool>,
 }
 
 /// `GET /api/v1/users`: every user, oldest first.
@@ -1876,10 +1916,28 @@ pub struct OrgMember {
     pub role: OrgRole,
     /// `manual`, granted by a person, or `rule`, by the org's role rule.
     pub source: String,
+    /// The role the rule gives a member who also has a manual grant; they
+    /// get the higher of the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_role: Option<OrgRole>,
     /// When the membership was created.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub created_at: OffsetDateTime,
+    /// The user's email, for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// When the user last signed in through a provider.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub last_sign_in_at: Option<OffsetDateTime>,
+    /// The user's identities at the server's providers.
+    #[serde(default)]
+    pub identities: Vec<Identity>,
 }
 
 /// `GET /api/v1/orgs/{org}/members`: an org's members, by name.
@@ -1909,6 +1967,9 @@ pub struct ProjectMember {
     pub name: String,
     /// The role on the project.
     pub role: ProjectRole,
+    /// The user's identities at the server's providers.
+    #[serde(default)]
+    pub identities: Vec<Identity>,
 }
 
 /// `GET /api/v1/orgs/{org}/projects/{project}/members`: the roles granted
@@ -1944,6 +2005,10 @@ pub struct Org {
     pub role_rule: Option<String>,
     /// The longest a personal token may last, in days.
     pub token_max_days: u32,
+    /// The caller's role in the org: `owner` for server admins, absent for
+    /// someone who isn't a member (reading its public projects).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub my_role: Option<OrgRole>,
 }
 
 /// `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay.
@@ -1973,6 +2038,125 @@ pub struct UpdateProject {
     /// Let anyone, signed in or not, read its runs, logs and files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public: Option<bool>,
+}
+
+/// `POST /api/v1/orgs/{org}/role-rule/try`: a role rule to try on the
+/// claims of the caller's own sign-in, without saving it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TryRoleRule {
+    /// The rule: CEL over `claims`.
+    pub rule: String,
+}
+
+/// What a role rule gives the caller.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RoleRuleTrial {
+    /// The role the rule gives; absent for none (`""`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<OrgRole>,
+    /// The claims it was tried on: those of the sign-in that made the
+    /// caller's session.
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub claims: serde_json::Value,
+}
+
+/// Where an invite link stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InviteState {
+    /// Works.
+    Live,
+    /// As many people joined as it allows.
+    UsedUp,
+    /// Past its expiry.
+    Expired,
+    /// Revoked.
+    Revoked,
+}
+
+/// An invite link, without its secret (design/auth.md, phase A4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Invite {
+    /// Invite ID (a UUID).
+    pub id: String,
+    /// The role it gives.
+    pub role: OrgRole,
+    /// How many people may join with it.
+    pub max_uses: u32,
+    /// How many have.
+    pub uses: u32,
+    /// Where it stands.
+    pub state: InviteState,
+    /// When it stops working.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub expires_at: OffsetDateTime,
+    /// Who made it: a user's ID, or `admin` for the admin token.
+    pub created_by: String,
+    /// Their name, if a user made it and still exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by_name: Option<String>,
+    /// When it was made.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+}
+
+/// `GET /api/v1/orgs/{org}/invites`: an org's invite links, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct InviteList {
+    /// The invites.
+    pub invites: Vec<Invite>,
+}
+
+/// `POST /api/v1/orgs/{org}/invites`: make an invite link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateInvite {
+    /// The role it gives.
+    pub role: OrgRole,
+    /// How many people may join with it [default: 1, at most 1000].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+    /// How many days it works [default: 7, at most 30].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+}
+
+/// A new invite link, with its secret: shown this once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreatedInvite {
+    /// What it is.
+    pub info: Invite,
+    /// The link to send: the server's `/invite#` and the secret.
+    pub url: String,
+}
+
+/// `POST /api/v1/invites/accept`: join an org through an invite link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AcceptInvite {
+    /// The secret after `/invite#`, starting with `kiln_inv_`.
+    pub token: String,
+}
+
+/// Where joining through an invite link left the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AcceptedInvite {
+    /// The org joined.
+    pub org: String,
+    /// The caller's role there now: the invite's, or a higher one they had.
+    pub role: OrgRole,
 }
 
 /// An entry in an org's audit log: who changed what.

@@ -317,7 +317,7 @@ async fn roles_give_what_the_table_says() {
         ),
     ];
     let trigger = t.trigger_body();
-    let checks: [(Method, &str, Option<Value>, Action); 10] = [
+    let checks: [(Method, &str, Option<Value>, Action); 13] = [
         (
             Method::GET,
             "/orgs/acme/projects/APP/runs",
@@ -368,6 +368,9 @@ async fn roles_give_what_the_table_says() {
             Some(json!({"name": "matrix"})),
             Action::TokenCreate,
         ),
+        (Method::GET, "/orgs/acme/invites", None, Action::OrgMembers),
+        (Method::GET, "/tokens", None, Action::OwnAccount),
+        (Method::GET, "/server", None, Action::ServerInfo),
     ];
     for (name, principal, g, who) in &callers {
         for (method, path, body, action) in &checks {
@@ -382,7 +385,401 @@ async fn roles_give_what_the_table_says() {
                 ),
             }
         }
+        // `my_role` says what the table gives, on the org and on the project.
+        let r = t.send(Method::GET, "/orgs/acme/projects", who, None).await;
+        if expected(*principal, g, Action::OrgBrowse).is_none() {
+            let list: ProjectList = r.json().await.unwrap();
+            let app = list.projects.iter().find(|p| p.name == t.project).unwrap();
+            let want = kiln_auth::project_role(*principal, g).map(|r| r.as_str());
+            let got = app.my_role.map(|r| serde_json::to_value(r).unwrap());
+            assert_eq!(
+                got.as_ref().and_then(Value::as_str),
+                want,
+                "{name}: project my_role"
+            );
+        }
+        let r = t.send(Method::GET, "/orgs/acme", who, None).await;
+        if expected(*principal, g, Action::OrgRead).is_none() {
+            let org: kiln_api::Org = r.json().await.unwrap();
+            let want = kiln_auth::org_role(*principal, g).map(|r| r.as_str());
+            let got = org.my_role.map(|r| serde_json::to_value(r).unwrap());
+            assert_eq!(
+                got.as_ref().and_then(Value::as_str),
+                want,
+                "{name}: org my_role"
+            );
+        }
     }
+}
+
+#[tokio::test]
+async fn invite_links_let_people_join_once_each() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (_, owner) = t.user("olive", Some("owner")).await;
+    let (_, member) = t.user("max", Some("member")).await;
+    let (alice_id, alice) = t.user("alice", None).await;
+    let (_, bob) = t.user("bob", None).await;
+
+    // Only owners make invites.
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/invites",
+            &member,
+            Some(json!({"role": "viewer"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    for bad in [
+        json!({"role": "viewer", "days": 31}),
+        json!({"role": "viewer", "max_uses": 0}),
+    ] {
+        let r = t
+            .send(Method::POST, "/orgs/acme/invites", &owner, Some(bad))
+            .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    }
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/invites",
+            &owner,
+            Some(json!({"role": "member"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let created: kiln_api::CreatedInvite = r.json().await.unwrap();
+    assert_eq!(created.info.state, kiln_api::InviteState::Live);
+    assert_eq!((created.info.uses, created.info.max_uses), (0, 1));
+    let (base, token) = created.url.split_once("/invite#").unwrap();
+    assert_eq!(base, t.s.url.trim_end_matches('/'));
+    assert!(token.starts_with("kiln_inv_"), "{token}");
+
+    // Tokens and the admin token can't accept; anonymous callers sign in.
+    let accept = |token: &str| json!({ "token": token });
+    let owner_token = t.token(&owner, "owner").await;
+    for (who, want) in [
+        (&As::Admin, StatusCode::FORBIDDEN),
+        (&owner_token, StatusCode::FORBIDDEN),
+        (&As::Nobody, StatusCode::UNAUTHORIZED),
+    ] {
+        let r = t
+            .send(Method::POST, "/invites/accept", who, Some(accept(token)))
+            .await;
+        assert_eq!(r.status(), want);
+    }
+
+    let r = t
+        .send(Method::POST, "/invites/accept", &alice, Some(accept(token)))
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let joined: kiln_api::AcceptedInvite = r.json().await.unwrap();
+    assert_eq!(
+        (joined.org.as_str(), joined.role),
+        ("acme", kiln_api::OrgRole::Member)
+    );
+    // Alice is a member now.
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/runs",
+            &alice,
+            Some(t.trigger_body()),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+
+    // Used up, malformed and made-up secrets all get the same answer.
+    let made_up = format!(
+        "kiln_inv_{}",
+        token["kiln_inv_".len()..].chars().rev().collect::<String>()
+    );
+    for tok in [token, "nonsense", made_up.as_str()] {
+        let r = t
+            .send(Method::POST, "/invites/accept", &bob, Some(accept(tok)))
+            .await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        let p: kiln_api::Problem = r.json().await.unwrap();
+        assert_eq!(p.code.as_deref(), Some("invite_invalid"));
+    }
+
+    // The list shows it used up; revoking a used one still works once.
+    let r = t
+        .send(Method::GET, "/orgs/acme/invites", &owner, None)
+        .await;
+    let list: kiln_api::InviteList = r.json().await.unwrap();
+    assert_eq!(list.invites[0].state, kiln_api::InviteState::UsedUp);
+    assert_eq!(list.invites[0].created_by_name.as_deref(), Some("olive"));
+    let path = format!("/orgs/acme/invites/{}", list.invites[0].id);
+    assert_eq!(
+        t.send(Method::DELETE, &path, &owner, None).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        t.send(Method::DELETE, &path, &owner, None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // A revoked invite lets nobody in.
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/invites",
+            &owner,
+            Some(json!({"role": "viewer", "max_uses": 5})),
+        )
+        .await;
+    let created: kiln_api::CreatedInvite = r.json().await.unwrap();
+    let token = created.url.split_once('#').unwrap().1.to_string();
+    let path = format!("/orgs/acme/invites/{}", created.info.id);
+    assert_eq!(
+        t.send(Method::DELETE, &path, &owner, None).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let r = t
+        .send(Method::POST, "/invites/accept", &bob, Some(accept(&token)))
+        .await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+    // A viewer invite leaves a member a member.
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/invites",
+            &owner,
+            Some(json!({"role": "viewer", "max_uses": 5})),
+        )
+        .await;
+    let created: kiln_api::CreatedInvite = r.json().await.unwrap();
+    let token = created.url.split_once('#').unwrap().1.to_string();
+    let r = t
+        .send(
+            Method::POST,
+            "/invites/accept",
+            &alice,
+            Some(accept(&token)),
+        )
+        .await;
+    let joined: kiln_api::AcceptedInvite = r.json().await.unwrap();
+    assert_eq!(joined.role, kiln_api::OrgRole::Member);
+
+    // Every step is in the audit log.
+    let r = t
+        .send(
+            Method::GET,
+            "/orgs/acme/audit?target=invites/",
+            &As::Admin,
+            None,
+        )
+        .await;
+    let page: AuditPage = r.json().await.unwrap();
+    let actions: Vec<&str> = page.events.iter().map(|e| e.action.as_str()).collect();
+    assert!(
+        actions.contains(&"InviteAccept") && actions.contains(&"OrgMembers"),
+        "{actions:?}"
+    );
+    assert!(
+        page.events
+            .iter()
+            .any(|e| e.action == "InviteAccept" && e.actor == alice_id.to_string())
+    );
+}
+
+#[tokio::test]
+async fn the_audit_log_filters_by_actor_action_target_and_time() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (olive_id, owner) = t.user("olive", Some("owner")).await;
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/projects/APP/runs/1/cancel",
+            &owner,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    async fn audit_actions(t: &Setup, q: String) -> Vec<String> {
+        let r = t
+            .send(
+                Method::GET,
+                &format!("/orgs/acme/audit?{q}"),
+                &As::Admin,
+                None,
+            )
+            .await;
+        let status = r.status();
+        let text = r.text().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{q}: {text}");
+        let page: AuditPage = serde_json::from_str(&text).unwrap();
+        page.events.into_iter().map(|e| e.action).collect()
+    }
+    let audit = |q: String| audit_actions(&t, q);
+    // The admin token triggered the first run and gave olive her role.
+    assert_eq!(
+        audit("actor=admin&action=RunTrigger".to_string()).await,
+        ["RunTrigger"]
+    );
+    assert_eq!(audit(format!("actor={olive_id}")).await, ["RunCancel"]);
+    assert_eq!(
+        audit("action=RunCancel,OrgMembers".to_string()).await,
+        ["RunCancel", "OrgMembers"]
+    );
+    assert_eq!(audit("target=members/".to_string()).await, ["OrgMembers"]);
+    assert!(
+        audit("after=2999-01-01T00:00:00Z".to_string())
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        audit("before=2999-01-01T00:00:00Z".to_string()).await.len(),
+        3
+    );
+    for bad in ["actor=nobody", "action=Nope", "after=yesterday"] {
+        let r = t
+            .send(
+                Method::GET,
+                &format!("/orgs/acme/audit?{bad}"),
+                &As::Admin,
+                None,
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn server_admins_disable_users_and_make_admins() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (alice_id, alice) = t.user("alice", Some("member")).await;
+    let (bob_id, _) = t.user("bob", Some("member")).await;
+    let alice_token = t.token(&alice, "run").await;
+
+    // Only server admins.
+    let r = t
+        .send(
+            Method::PATCH,
+            &format!("/users/{bob_id}"),
+            &alice,
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+
+    // Making alice an admin lets her disable bob, but not herself.
+    let r = t
+        .send(
+            Method::PATCH,
+            &format!("/users/{alice_id}"),
+            &As::Admin,
+            Some(json!({"server_admin": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let u: User = r.json().await.unwrap();
+    assert!(u.server_admin);
+    let r = t
+        .send(
+            Method::PATCH,
+            &format!("/users/{alice_id}"),
+            &alice,
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    let r = t
+        .send(
+            Method::PATCH,
+            &format!("/users/{alice_id}"),
+            &alice,
+            Some(json!({"server_admin": false})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+
+    // Disabling alice ends her session and token.
+    let r = t
+        .send(
+            Method::PATCH,
+            &format!("/users/{alice_id}"),
+            &As::Admin,
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let u: User = r.json().await.unwrap();
+    assert!(u.disabled);
+    for who in [&alice, &alice_token] {
+        let r = t.send(Method::GET, "/orgs/acme/projects", who, None).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+    let r = t
+        .send(
+            Method::PATCH,
+            &format!("/users/{alice_id}"),
+            &As::Admin,
+            Some(json!({"disabled": false})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let r = t
+        .send(Method::GET, "/orgs/acme/projects", &alice_token, None)
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+
+    let r = t
+        .send(
+            Method::PATCH,
+            "/users/0190a0a0-0000-7000-8000-000000000000",
+            &As::Admin,
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn your_tokens_across_orgs_need_a_browser() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (_, alice) = t.user("alice", Some("member")).await;
+    let tok = t.token(&alice, "run").await;
+    let r = t.send(Method::GET, "/tokens", &alice, None).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let list: kiln_api::PersonalTokenList = r.json().await.unwrap();
+    assert_eq!(list.tokens.len(), 1);
+    assert_eq!(list.tokens[0].org, "acme");
+    let r = t.send(Method::GET, "/tokens", &tok, None).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    let r = t.send(Method::GET, "/tokens", &As::Admin, None).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn members_carry_identities_and_the_rules_role() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (alice_id, _) = t.user("alice", Some("viewer")).await;
+    let r = t
+        .send(Method::GET, "/orgs/acme/members", &As::Admin, None)
+        .await;
+    let list: OrgMemberList = r.json().await.unwrap();
+    let alice = list
+        .members
+        .iter()
+        .find(|m| m.user == alice_id.to_string())
+        .unwrap();
+    // Made through the API: no identities, never signed in, no rule.
+    assert!(alice.identities.is_empty());
+    assert_eq!((alice.last_sign_in_at, alice.rule_role), (None, None));
+    assert_eq!(alice.source, "manual");
 }
 
 #[tokio::test]

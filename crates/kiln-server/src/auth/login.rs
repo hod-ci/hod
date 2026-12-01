@@ -101,6 +101,25 @@ impl SignIn {
             .collect()
     }
 
+    /// The name of the configured provider with `issuer`, for showing an
+    /// identity: `github` for GitHub's, else the OIDC provider's name, else
+    /// the issuer itself (a provider since taken out of config). Trailing
+    /// slashes don't count.
+    pub fn provider_name(&self, issuer: &str) -> String {
+        let issuer = issuer.trim_end_matches('/');
+        if self
+            .github
+            .as_ref()
+            .is_some_and(|(_, i)| i.trim_end_matches('/') == issuer)
+        {
+            return GITHUB_PROVIDER.to_string();
+        }
+        self.oidc
+            .iter()
+            .find(|c| c.issuer().trim_end_matches('/') == issuer)
+            .map_or_else(|| issuer.to_string(), |c| c.name().to_string())
+    }
+
     /// The server admins config names, as (issuer, subject).
     pub fn config_admins(&self) -> Vec<(String, String)> {
         self.admins.iter().cloned().collect()
@@ -456,6 +475,18 @@ async fn callback_inner(
             tracing::error!(error = %e, "starting a session");
             Fail("server_error")
         })?;
+    // Kept so the user can try a role rule on them (phase A4); they go with
+    // the session.
+    if let Err(e) = app
+        .store
+        .set_session_claims(&tokens::hash(&session), &who.claims)
+        .await
+    {
+        tracing::error!(error = %e, "keeping the sign-in's claims");
+        // The browser never gets the session: don't leave it behind.
+        let _ = app.store.delete_session(&tokens::hash(&session)).await;
+        return Err(Fail("server_error"));
+    }
     tracing::info!(user = %user.id, provider, "signed in");
     Ok(onward(app, &session_name, &session, &attempt.return_to))
 }

@@ -486,9 +486,13 @@ pub(super) async fn list_projects(
         Some(_) => slowest_jobs(&app, access.org(), &history).await?,
     };
     let with_history = q.history.is_some_and(|n| n > 0);
+    let own = access.own_project_roles(&app).await?;
     let projects = projects
         .into_iter()
         .map(|p| Project {
+            my_role: access
+                .project_role(p.public, own.get(&p.id).copied())
+                .map(super::members::project_role_to_api),
             history: with_history.then(|| {
                 history
                     .remove(&p.id)

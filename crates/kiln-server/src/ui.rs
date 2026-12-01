@@ -241,7 +241,9 @@ pub fn serve(assets: &Assets, method: &Method, uri: &Uri, headers: &HeaderMap) -
     // The server's own paths never fall back to the page: a wrong API
     // URL should say 404, not return HTML.
     let first = path.split('/').next().unwrap_or_default();
-    if crate::config::RESERVED_ORG_NAMES.contains(&first) && first != "login" {
+    if crate::config::RESERVED_ORG_NAMES.contains(&first)
+        && !crate::config::UI_PAGES.contains(&first)
+    {
         if first == "assets"
             && let Some(r) = file(assets, path, headers, true)
         {

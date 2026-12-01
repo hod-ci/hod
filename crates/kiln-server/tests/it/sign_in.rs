@@ -700,3 +700,69 @@ async fn step_up_signs_in_again_through_the_provider() {
     let r = runner_token(&silent).await;
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn owners_try_a_role_rule_on_their_own_sign_in() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    assert_eq!(
+        set_rule(&s, r#""admins" in claims.groups ? "owner" : """#)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    idp.next(json!({"sub": "olga", "name": "Olga", "preferred_username": "olga", "groups": ["admins", "eng"]}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+
+    // The sign-in is recorded on the user, with the provider's name.
+    let me = current(&s, &cookie).await;
+    let user = me.user.unwrap();
+    assert!(user.last_sign_in_at.is_some());
+    assert_eq!(user.identities.len(), 1);
+    assert_eq!(
+        (
+            user.identities[0].provider.as_str(),
+            user.identities[0].login.as_str()
+        ),
+        ("idp", "olga")
+    );
+
+    let try_rule = |cookie: String, rule: &'static str| {
+        let s = &s;
+        async move {
+            client()
+                .post(format!("{}/api/v1/orgs/acme/role-rule/try", s.url))
+                .header(COOKIE, cookie)
+                .header("sec-fetch-site", "same-origin")
+                .json(&json!({ "rule": rule }))
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let r = try_rule(cookie.clone(), r#""eng" in claims.groups ? "member" : """#).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let trial: kiln_api::RoleRuleTrial = r.json().await.unwrap();
+    assert_eq!(trial.role, Some(kiln_api::OrgRole::Member));
+    assert_eq!(trial.claims["groups"], json!(["admins", "eng"]));
+    let r = try_rule(cookie.clone(), r#""ops" in claims.groups ? "member" : """#).await;
+    let trial: kiln_api::RoleRuleTrial = r.json().await.unwrap();
+    assert_eq!(trial.role, None);
+    // A rule that doesn't check is refused, as when saving it.
+    let r = try_rule(cookie.clone(), "claims.groups +").await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+
+    // A session that didn't come from a provider has no claims to try.
+    let owner = me_id(&user.id);
+    let plain = s.session_for(owner).await;
+    let r = try_rule(plain, r#""""#).await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let p: kiln_api::Problem = r.json().await.unwrap();
+    assert_eq!(p.code.as_deref(), Some("no_claims"));
+}
+
+fn me_id(id: &str) -> kiln_auth::UserId {
+    kiln_auth::UserId::from_uuid(id.parse().unwrap())
+}

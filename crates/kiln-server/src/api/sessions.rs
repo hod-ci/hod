@@ -174,7 +174,7 @@ pub(super) async fn current(
     State(app): State<Arc<App>>,
     caller: Caller,
 ) -> Result<Json<CurrentSession>, ApiError> {
-    caller.server(&app, kiln_auth::Action::ServerInfo).await?;
+    caller.server(&app, kiln_auth::Action::Whoami).await?;
     let Some(id) = caller.user() else {
         return Ok(Json(CurrentSession {
             user: None,
@@ -202,9 +202,15 @@ pub(super) async fn current(
             role: super::members::org_role_to_api(role),
         })
         .collect();
+    let identities = app
+        .store
+        .identities(&[user.id.as_uuid()])
+        .await?
+        .remove(&user.id.as_uuid())
+        .unwrap_or_default();
     Ok(Json(CurrentSession {
         server_admin: user.is_server_admin(),
-        user: Some(super::members::user_to_api(user)),
+        user: Some(super::members::user_to_api(&app, user, identities)),
         orgs,
         provider: caller.provider().map(str::to_string),
     }))

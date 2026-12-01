@@ -7,12 +7,12 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use kiln_api::{
-    AuditEvent, AuditPage, CreateUser, Org, OrgMember, OrgMemberList, OrgRole, Problem, Project,
-    ProjectMember, ProjectMemberList, ProjectRole, SetOrgMember, SetProjectMember, UpdateOrg,
-    UpdateProject, User, UserList,
+    AuditEvent, AuditPage, CreateUser, Identity, Org, OrgMember, OrgMemberList, OrgRole, Problem,
+    Project, ProjectMember, ProjectMemberList, ProjectRole, RoleRuleTrial, SetOrgMember,
+    SetProjectMember, TryRoleRule, UpdateOrg, UpdateProject, UpdateUser, User, UserList,
 };
 use kiln_auth::{Action, UserId};
-use kiln_store::{AuditActor, OrgId};
+use kiln_store::{AuditActor, AuditFilter};
 use serde::Deserialize;
 use serde_json::json;
 use utoipa::IntoParams;
@@ -24,7 +24,7 @@ use crate::App;
 /// The most an org may set `token_max_days` to: ten years.
 const MAX_TOKEN_DAYS: u32 = 3650;
 
-fn org_role(r: OrgRole) -> kiln_auth::Role {
+pub(super) fn org_role(r: OrgRole) -> kiln_auth::Role {
     match r {
         OrgRole::Viewer => kiln_auth::Role::Viewer,
         OrgRole::Member => kiln_auth::Role::Member,
@@ -48,7 +48,7 @@ fn project_role(r: ProjectRole) -> kiln_auth::ProjectRole {
     }
 }
 
-fn project_role_to_api(r: kiln_auth::ProjectRole) -> ProjectRole {
+pub(super) fn project_role_to_api(r: kiln_auth::ProjectRole) -> ProjectRole {
     match r {
         kiln_auth::ProjectRole::Read => ProjectRole::Read,
         kiln_auth::ProjectRole::Run => ProjectRole::Run,
@@ -56,7 +56,7 @@ fn project_role_to_api(r: kiln_auth::ProjectRole) -> ProjectRole {
     }
 }
 
-pub(super) fn user_to_api(u: kiln_store::User) -> User {
+pub(super) fn user_to_api(app: &App, u: kiln_store::User, ids: Vec<kiln_store::Identity>) -> User {
     User {
         id: u.id.to_string(),
         name: u.name,
@@ -65,6 +65,35 @@ pub(super) fn user_to_api(u: kiln_store::User) -> User {
         config_admin: u.config_admin,
         disabled: u.disabled,
         created_at: u.created_at,
+        last_sign_in_at: u.last_sign_in_at,
+        identities: identities_to_api(app, ids),
+    }
+}
+
+/// A user's identities, each with its provider's configured name.
+fn identities_to_api(app: &App, ids: Vec<kiln_store::Identity>) -> Vec<Identity> {
+    ids.into_iter()
+        .map(|i| Identity {
+            provider: app.sign_in.provider_name(&i.issuer),
+            login: i.login,
+        })
+        .collect()
+}
+
+/// A project as the API shows it, without history, to a caller with
+/// `my_role` on it.
+pub(super) fn project_to_api(
+    p: kiln_store::Project,
+    my_role: Option<kiln_auth::ProjectRole>,
+) -> Project {
+    Project {
+        name: p.name,
+        repo_url: p.repo_url,
+        default_branch: p.default_branch,
+        public: p.public,
+        history: None,
+        slowest_job: None,
+        my_role: my_role.map(project_role_to_api),
     }
 }
 
@@ -109,14 +138,80 @@ pub(super) async fn list_users(
     caller: Caller,
 ) -> Result<Json<UserList>, ApiError> {
     caller.server(&app, Action::Users).await?;
-    let users = app
-        .store
-        .list_users()
-        .await?
+    let users = app.store.list_users().await?;
+    let ids: Vec<Uuid> = users.iter().map(|u| u.id.as_uuid()).collect();
+    let mut identities = app.store.identities(&ids).await?;
+    let users = users
         .into_iter()
-        .map(user_to_api)
+        .map(|u| {
+            let ids = identities.remove(&u.id.as_uuid()).unwrap_or_default();
+            user_to_api(&app, u, ids)
+        })
         .collect();
     Ok(Json(UserList { users }))
+}
+
+/// Disable or enable a user, or make them a server admin.
+///
+/// A disabled user is treated as signed out everywhere: their sessions and
+/// personal tokens stop working and their open streams end. Nobody may
+/// disable themselves, and a server admin named in config is changed in
+/// config.
+#[utoipa::path(
+    patch,
+    path = "/users/{user}",
+    tag = "users",
+    params(("user" = String, Path, description = "User ID")),
+    request_body = UpdateUser,
+    responses(
+        (status = OK, body = User),
+        (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Not a server admin"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such user"),
+        (status = CONFLICT, body = Problem, content_type = "application/problem+json", description = "Yourself, or a server admin from config"),
+    )
+)]
+pub(super) async fn update_user(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    ApiPath(user): ApiPath<String>,
+    ApiJson(req): ApiJson<UpdateUser>,
+) -> Result<Json<User>, ApiError> {
+    caller.server(&app, Action::Users).await?;
+    let user = find_user(&app, &user).await?;
+    let changes_self = caller.user() == Some(user.id);
+    if req.disabled == Some(true) && changes_self {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "you can't disable yourself",
+        ));
+    }
+    if req.server_admin == Some(false) && changes_self {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "you can't stop being a server admin yourself: ask another one",
+        ));
+    }
+    if user.config_admin && (req.disabled == Some(true) || req.server_admin == Some(false)) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "the server's config makes this user a server admin: take them out of [auth] server_admins first",
+        ));
+    }
+    if let Some(admin) = req.server_admin {
+        app.store.set_user_server_admin(user.id, admin).await?;
+    }
+    if let Some(disabled) = req.disabled {
+        app.store.set_user_disabled(user.id, disabled).await?;
+    }
+    tracing::info!(user = %user.id, disabled = ?req.disabled, server_admin = ?req.server_admin, "user changed");
+    let user = find_user(&app, &user.id.to_string()).await?;
+    let ids = app
+        .store
+        .identities(&[user.id.as_uuid()])
+        .await?
+        .remove(&user.id.as_uuid())
+        .unwrap_or_default();
+    Ok(Json(user_to_api(&app, user, ids)))
 }
 
 /// Create a user.
@@ -151,7 +246,10 @@ pub(super) async fn create_user(
         .filter(|e| !e.is_empty());
     let user = app.store.create_user(name, email, req.server_admin).await?;
     tracing::info!(user = %user.id, server_admin = user.server_admin, "user created");
-    Ok((StatusCode::CREATED, Json(user_to_api(user))))
+    Ok((
+        StatusCode::CREATED,
+        Json(user_to_api(&app, user, Vec::new())),
+    ))
 }
 
 /// Get an org's settings.
@@ -170,8 +268,8 @@ pub(super) async fn get_org(
     caller: Caller,
     ApiPath(org): ApiPath<String>,
 ) -> Result<Json<Org>, ApiError> {
-    let org_id = caller.org(&app, &org, Action::OrgRead).await?.org();
-    org_to_api(&app, org, org_id).await.map(Json)
+    let access = caller.org(&app, &org, Action::OrgRead).await?;
+    org_to_api(&app, org, &access).await.map(Json)
 }
 
 /// Change an org's settings.
@@ -194,7 +292,8 @@ pub(super) async fn update_org(
     ApiPath(org): ApiPath<String>,
     ApiJson(req): ApiJson<UpdateOrg>,
 ) -> Result<Json<Org>, ApiError> {
-    let org_id = caller.org(&app, &org, Action::OrgSettings).await?.org();
+    let access = caller.org(&app, &org, Action::OrgSettings).await?;
+    let org_id = access.org();
     // Checked before anything is saved, so a bad rule changes nothing.
     let role_rule = req.role_rule.map(|r| (!r.trim().is_empty()).then_some(r));
     if let Some(Some(r)) = &role_rule {
@@ -232,16 +331,74 @@ pub(super) async fn update_org(
             .audit(&app, org_id, Action::OrgSettings, "settings", details)
             .await?;
     }
-    org_to_api(&app, org, org_id).await.map(Json)
+    org_to_api(&app, org, &access).await.map(Json)
 }
 
-async fn org_to_api(app: &App, name: String, org: OrgId) -> Result<Org, ApiError> {
+async fn org_to_api(
+    app: &App,
+    name: String,
+    access: &crate::auth::OrgAccess,
+) -> Result<Org, ApiError> {
+    let org = access.org();
     Ok(Org {
         name,
         default_project_role: project_role_to_api(app.store.default_project_role(org).await?),
         role_rule: app.store.role_rule(org).await?,
         token_max_days: app.store.token_max_days(org).await?,
+        my_role: access.my_role().map(org_role_to_api),
     })
+}
+
+/// Try a role rule on the claims of your own sign-in, without saving it.
+///
+/// The claims are those the provider gave at the sign-in that made the
+/// caller's browser session; sessions from sign-in codes or the admin
+/// token have none. GitHub teams are only fetched at sign-in once a saved
+/// rule names `teams`.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/role-rule/try",
+    tag = "members",
+    params(("org" = String, Path, description = "Org name")),
+    request_body = TryRoleRule,
+    responses(
+        (status = OK, body = RoleRuleTrial),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "A rule that doesn't check, or a session without sign-in claims (`no_claims`)"),
+        (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Not an owner of the org"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+    )
+)]
+pub(super) async fn try_role_rule(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    ApiPath(org): ApiPath<String>,
+    ApiJson(req): ApiJson<TryRoleRule>,
+) -> Result<Json<RoleRuleTrial>, ApiError> {
+    caller.org(&app, &org, Action::OrgSettings).await?;
+    crate::auth::rule::check(&req.rule)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("rule: {e}")))?;
+    let no_claims = || {
+        ApiError::bad_request(
+            "this session has no sign-in claims: sign in through a provider to try a rule",
+        )
+        .with_code("no_claims")
+    };
+    let hash = caller.session_hash().ok_or_else(no_claims)?;
+    let claims = app
+        .store
+        .session_claims(hash)
+        .await?
+        .ok_or_else(no_claims)?;
+    let (rule, c) = (req.rule, claims.clone());
+    let role = tokio::task::spawn_blocking(move || crate::auth::rule::eval(&rule, &c))
+        .await
+        .map_err(|e| ApiError::internal(format!("trying the rule: {e}")))?
+        .map_err(|e| ApiError::bad_request(format!("rule: {e}")))?;
+    Ok(Json(RoleRuleTrial {
+        role: role.map(org_role_to_api),
+        claims,
+    }))
 }
 
 /// Change a project's settings, such as whether it is public.
@@ -286,14 +443,7 @@ pub(super) async fn update_project(
             )
             .await?;
     }
-    Ok(Json(Project {
-        name: p.name,
-        repo_url: p.repo_url,
-        default_branch: p.default_branch,
-        public: p.public,
-        history: None,
-        slowest_job: None,
-    }))
+    Ok(Json(project_to_api(p, access.my_role())))
 }
 
 /// List an org's members.
@@ -324,7 +474,11 @@ pub(super) async fn list_org_members(
             name: m.name,
             role: org_role_to_api(m.role),
             source: m.source,
+            rule_role: m.rule_role.map(org_role_to_api),
             created_at: m.created_at,
+            email: m.email,
+            last_sign_in_at: m.last_sign_in_at,
+            identities: identities_to_api(&app, m.identities),
         })
         .collect();
     Ok(Json(OrgMemberList { members }))
@@ -449,6 +603,7 @@ pub(super) async fn list_project_members(
             user: m.user.to_string(),
             name: m.name,
             role: project_role_to_api(m.role),
+            identities: identities_to_api(&app, m.identities),
         })
         .collect();
     Ok(Json(ProjectMemberList { members }))
@@ -557,6 +712,21 @@ pub(super) struct AuditQuery {
     limit: Option<u32>,
     /// `next_cursor` from the previous page.
     cursor: Option<String>,
+    /// Only events done by this user (an ID), or by the admin token
+    /// (`admin`).
+    actor: Option<String>,
+    /// Only these actions, comma-separated, such as `OrgMembers,Runners`.
+    action: Option<String>,
+    /// Only events whose target starts with this, such as `app/`.
+    target: Option<String>,
+    /// Only events at or after this time (RFC 3339).
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[param(value_type = Option<String>, format = DateTime)]
+    after: Option<time::OffsetDateTime>,
+    /// Only events before this time (RFC 3339).
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[param(value_type = Option<String>, format = DateTime)]
+    before: Option<time::OffsetDateTime>,
 }
 
 /// Read an org's audit log, newest first.
@@ -588,9 +758,38 @@ pub(super) async fn list_audit(
         None => None,
         Some(c) => Some(Uuid::parse_str(c).map_err(|_| ApiError::bad_request("bad cursor"))?),
     };
+    let actor = match q.actor.as_deref().filter(|a| !a.is_empty()) {
+        None => None,
+        Some("admin") => Some(AuditActor::AdminToken),
+        Some(a) => Some(AuditActor::User(UserId::from_uuid(
+            Uuid::parse_str(a).map_err(|_| ApiError::bad_request("actor: a user ID or `admin`"))?,
+        ))),
+    };
+    let actions = q
+        .action
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            kiln_auth::Action::ALL
+                .iter()
+                .find(|x| x.as_str() == a)
+                .map(|x| x.as_str().to_string())
+                .ok_or_else(|| ApiError::bad_request(format!("action: no action {a:?}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let filter = AuditFilter {
+        actor,
+        actions,
+        target_prefix: q.target.filter(|t| !t.is_empty()),
+        after: q.after,
+        before: q.before,
+    };
     let events = app
         .store
-        .audit_events(org_id, before, i64::from(limit))
+        .audit_events(org_id, &filter, before, i64::from(limit))
         .await?;
     let next_cursor = (events.len() == limit as usize)
         .then(|| events.last().map(|e| e.id.to_string()))

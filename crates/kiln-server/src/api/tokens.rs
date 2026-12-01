@@ -295,6 +295,38 @@ pub(super) async fn revoke_token(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// List your personal tokens in every org you belong to, newest first.
+/// Never their secrets. Only from a browser session: a token works in one
+/// org and doesn't see the others.
+#[utoipa::path(
+    get,
+    path = "/tokens",
+    tag = "tokens",
+    responses(
+        (status = OK, body = PersonalTokenList),
+        (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "A personal token or the admin token: sign in with a browser"),
+    )
+)]
+pub(super) async fn list_my_tokens(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+) -> Result<Json<PersonalTokenList>, ApiError> {
+    caller.server(&app, Action::OwnAccount).await?;
+    let Some(user) = caller.user() else {
+        return Err(ApiError::internal(
+            "OwnAccount allowed a caller who isn't a user",
+        ));
+    };
+    let tokens = app
+        .store
+        .list_user_tokens(user)
+        .await?
+        .into_iter()
+        .map(|(org, t)| token_to_api(&org, t))
+        .collect();
+    Ok(Json(PersonalTokenList { tokens }))
+}
+
 /// The personal token this request was sent with: its org, cap and expiry.
 #[utoipa::path(
     get,
@@ -309,7 +341,7 @@ pub(super) async fn current_token(
     State(app): State<Arc<App>>,
     caller: Caller,
 ) -> Result<Json<PersonalToken>, ApiError> {
-    caller.server(&app, Action::ServerInfo).await?;
+    caller.server(&app, Action::Whoami).await?;
     let missing = || ApiError::not_found("not sent with a personal token");
     let (org, id) = caller.token().ok_or_else(missing)?;
     let t = app.store.token(org, id, None).await?.ok_or_else(missing)?;

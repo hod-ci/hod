@@ -6,6 +6,57 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/invites/accept": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Join an org through an invite link.",
+        "description": "Only from a signed-in browser session: a personal token or the admin\ntoken can't. A member keeps any higher role they had. An invite that\ndoesn't exist, is used up, has expired or was revoked gets one answer,\n404 with the code `invite_invalid`.",
+        "operationId": "accept_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedInvite"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a user's browser session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live invite with that secret (`invite_invalid`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}": {
       "get": {
         "tags": [
@@ -151,6 +202,53 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Only events done by this user (an ID), or by the admin token\n(`admin`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "Only these actions, comma-separated, such as `OrgMembers,Runners`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Only events whose target starts with this, such as `app/`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only events at or after this time (RFC 3339).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only events before this time (RFC 3339).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
             }
           }
         ],
@@ -385,6 +483,181 @@
           }
         ],
         "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/orgs/{org}/invites": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "List an org's invite links, newest first, used and revoked ones\nincluded. Never their secrets.",
+        "operationId": "list_invites",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Make an invite link.",
+        "description": "The answer holds the link, with its secret after `#`, this once. Send\nit to the people to invite: whoever opens it and signs in joins the org\nwith its role, as many times as it allows, until it expires.",
+        "operationId": "create_invite",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedInvite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Uses or days out of range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/invites/{id}": {
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Revoke an invite link: nobody else joins with it. Those who joined stay.",
+        "operationId": "revoke_invite",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Invite ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, or no live invite with that ID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/orgs/{org}/members": {
@@ -4013,6 +4286,78 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/role-rule/try": {
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Try a role rule on the claims of your own sign-in, without saving it.",
+        "description": "The claims are those the provider gave at the sign-in that made the\ncaller's browser session; sessions from sign-in codes or the admin\ntoken have none. GitHub teams are only fetched at sign-in once a saved\nrule names `teams`.",
+        "operationId": "try_role_rule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TryRoleRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRuleTrial"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A rule that doesn't check, or a session without sign-in claims (`no_claims`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/runner-tokens": {
       "get": {
         "tags": [
@@ -5696,6 +6041,7 @@
           "server"
         ],
         "summary": "The server's version, where its source is, and its default org.",
+        "description": "Anyone may read it, signed in or not: the web UI's footer links to the\nsource for everyone who uses the server (AGPL-3.0, section 13).",
         "operationId": "server_info",
         "responses": {
           "200": {
@@ -5703,16 +6049,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ServerInfo"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No token",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -5727,7 +6063,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/sessions": {
@@ -5878,6 +6217,36 @@
           {}
         ],
         "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/tokens": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "List your personal tokens in every org you belong to, newest first.\nNever their secrets. Only from a browser session: a token works in one\norg and doesn't see the others.",
+        "operationId": "list_my_tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalTokenList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A personal token or the admin token: sign in with a browser",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/tokens/current": {
@@ -6033,10 +6402,114 @@
           }
         }
       }
+    },
+    "/api/v1/users/{user}": {
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Disable or enable a user, or make them a server admin.",
+        "description": "A disabled user is treated as signed out everywhere: their sessions and\npersonal tokens stop working and their open streams end. Nobody may\ndisable themselves, and a server admin named in config is changed in\nconfig.",
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a server admin",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Yourself, or a server admin from config",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AcceptInvite": {
+        "type": "object",
+        "description": "`POST /api/v1/invites/accept`: join an org through an invite link.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The secret after `/invite#`, starting with `kiln_inv_`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AcceptedInvite": {
+        "type": "object",
+        "description": "Where joining through an invite link left the caller.",
+        "required": [
+          "org",
+          "role"
+        ],
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "The org joined."
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The caller's role there now: the invite's, or a higher one they had."
+          }
+        }
+      },
       "AuditEvent": {
         "type": "object",
         "description": "An entry in an org's audit log: who changed what.",
@@ -6170,6 +6643,38 @@
         },
         "additionalProperties": false
       },
+      "CreateInvite": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/invites`: make an invite link.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many days it works [default: 7, at most 30].",
+            "minimum": 0
+          },
+          "max_uses": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many people may join with it [default: 1, at most 1000].",
+            "minimum": 0
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The role it gives."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateRunnerToken": {
         "type": "object",
         "description": "Create a registration token, which runners register with\n(runner-protocol.md, section 2).",
@@ -6293,6 +6798,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "CreatedInvite": {
+        "type": "object",
+        "description": "A new invite link, with its secret: shown this once.",
+        "required": [
+          "info",
+          "url"
+        ],
+        "properties": {
+          "info": {
+            "$ref": "#/components/schemas/Invite",
+            "description": "What it is."
+          },
+          "url": {
+            "type": "string",
+            "description": "The link to send: the server's `/invite#` and the secret."
+          }
+        }
       },
       "CreatedToken": {
         "type": "object",
@@ -6698,6 +7221,111 @@
             "description": "Where it is."
           }
         }
+      },
+      "Identity": {
+        "type": "object",
+        "description": "One of a user's identities at a sign-in provider.",
+        "required": [
+          "provider",
+          "login"
+        ],
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "The user's login there; empty if the provider gives none."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider's name in the server's config (`github` for GitHub),\nor its issuer URL when no configured provider has it."
+          }
+        }
+      },
+      "Invite": {
+        "type": "object",
+        "description": "An invite link, without its secret (design/auth.md, phase A4).",
+        "required": [
+          "id",
+          "role",
+          "max_uses",
+          "uses",
+          "state",
+          "expires_at",
+          "created_by",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was made."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Who made it: a user's ID, or `admin` for the admin token."
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name, if a user made it and still exists."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it stops working."
+          },
+          "id": {
+            "type": "string",
+            "description": "Invite ID (a UUID)."
+          },
+          "max_uses": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many people may join with it.",
+            "minimum": 0
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The role it gives."
+          },
+          "state": {
+            "$ref": "#/components/schemas/InviteState",
+            "description": "Where it stands."
+          },
+          "uses": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many have.",
+            "minimum": 0
+          }
+        }
+      },
+      "InviteList": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/invites`: an org's invite links, newest first.",
+        "required": [
+          "invites"
+        ],
+        "properties": {
+          "invites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invite"
+            },
+            "description": "The invites."
+          }
+        }
+      },
+      "InviteState": {
+        "type": "string",
+        "description": "Where an invite link stands.",
+        "enum": [
+          "live",
+          "used_up",
+          "expired",
+          "revoked"
+        ]
       },
       "Job": {
         "type": "object",
@@ -7687,6 +8315,17 @@
             "$ref": "#/components/schemas/ProjectRole",
             "description": "The project role every member gets."
           },
+          "my_role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole",
+                "description": "The caller's role in the org: `owner` for server admins, absent for\nsomeone who isn't a member (reading its public projects)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "Org name."
@@ -7722,6 +8361,28 @@
             "format": "date-time",
             "description": "When the membership was created."
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user's email, for display."
+          },
+          "identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identity"
+            },
+            "description": "The user's identities at the server's providers."
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the user last signed in through a provider."
+          },
           "name": {
             "type": "string",
             "description": "The user's name."
@@ -7729,6 +8390,17 @@
           "role": {
             "$ref": "#/components/schemas/OrgRole",
             "description": "The user's role in the org."
+          },
+          "rule_role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole",
+                "description": "The role the rule gives a member who also has a manual grant; they\nget the higher of the two."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source": {
             "type": "string",
@@ -7910,6 +8582,17 @@
             },
             "description": "With `history=N`: its last N runs on the default branch, newest\nfirst."
           },
+          "my_role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole",
+                "description": "The caller's role on it (`read` for anyone on a public project),\nso a UI shows only what the caller may do."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "Project name, unique in its org."
@@ -7960,6 +8643,13 @@
           "role"
         ],
         "properties": {
+          "identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identity"
+            },
+            "description": "The user's identities at the server's providers."
+          },
           "name": {
             "type": "string",
             "description": "The user's name."
@@ -8151,6 +8841,30 @@
               "$ref": "#/components/schemas/ResolvedComponent"
             },
             "description": "In the order asked."
+          }
+        }
+      },
+      "RoleRuleTrial": {
+        "type": "object",
+        "description": "What a role rule gives the caller.",
+        "required": [
+          "claims"
+        ],
+        "properties": {
+          "claims": {
+            "type": "object",
+            "description": "The claims it was tried on: those of the sign-in that made the\ncaller's session."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole",
+                "description": "The role the rule gives; absent for none (`\"\"`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9188,6 +9902,20 @@
         },
         "additionalProperties": false
       },
+      "TryRoleRule": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/role-rule/try`: a role rule to try on the\nclaims of the caller's own sign-in, without saving it.",
+        "required": [
+          "rule"
+        ],
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "The rule: CEL over `claims`."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateOrg": {
         "type": "object",
         "description": "`PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay.",
@@ -9305,6 +10033,27 @@
         },
         "additionalProperties": false
       },
+      "UpdateUser": {
+        "type": "object",
+        "description": "`PATCH /api/v1/users/{user}`: disable or enable a user, or make them a\nserver admin. Absent fields stay.",
+        "properties": {
+          "disabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Treat the user as signed out everywhere, and refuse their sign-ins."
+          },
+          "server_admin": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "May do anything in every org."
+          }
+        },
+        "additionalProperties": false
+      },
       "User": {
         "type": "object",
         "description": "A user. Users are server-wide; orgs give them roles.",
@@ -9339,6 +10088,21 @@
           "id": {
             "type": "string",
             "description": "User ID (a UUID)."
+          },
+          "identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identity"
+            },
+            "description": "The user's identities at the server's providers."
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the user last signed in through a provider."
           },
           "name": {
             "type": "string",

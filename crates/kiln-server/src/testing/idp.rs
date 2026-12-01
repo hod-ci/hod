@@ -122,6 +122,8 @@ impl FakeIdp {
             .route("/authorize", get(authorize))
             .route("/token", post(token))
             .route("/userinfo", get(userinfo))
+            // Who signs in next, for tests outside the process (Playwright).
+            .route("/next", post(set_next))
             .with_state(inner.clone());
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -190,6 +192,16 @@ async fn discovery(State(s): St) -> Response {
         "token_endpoint_auth_methods_supported": ["client_secret_basic"],
     }))
     .into_response()
+}
+
+async fn set_next(State(s): St, axum::Json(claims): axum::Json<Value>) -> Response {
+    match claims.as_object() {
+        Some(c) if c.contains_key("sub") => {
+            s.lock().unwrap().next = c.clone();
+            StatusCode::NO_CONTENT.into_response()
+        }
+        _ => (StatusCode::BAD_REQUEST, "claims with a sub").into_response(),
+    }
 }
 
 async fn jwks(State(s): St) -> Response {

@@ -212,16 +212,24 @@ struct File {
 /// Names the server's own top-level paths use, which the web UI's
 /// `/<org>` pages would collide with (ui.md, section 3).
 pub const RESERVED_ORG_NAMES: &[&str] = &[
+    "account",
+    "admin",
     "api",
     "assets",
     "blobs",
+    "cli-login",
     "git",
     "healthz",
+    "invite",
     "kiln.runner.v1.RunnerService",
     "login",
     "oidc",
     "readyz",
 ];
+
+/// The reserved names that are the web UI's own pages, not the server's:
+/// they fall back to the UI's page like an org's.
+pub const UI_PAGES: &[&str] = &["account", "admin", "cli-login", "invite", "login"];
 
 /// The web UI's files at the top of ui/dist (ui/public), which ui.rs serves
 /// before any `/<org>` page: an org named after one would never show.

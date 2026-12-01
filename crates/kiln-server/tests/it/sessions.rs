@@ -53,9 +53,10 @@ async fn sign_in(s: &TestServer, body: serde_json::Value) -> (u16, Option<String
 }
 
 /// `GET /server` with `cookie`.
-async fn server_info(s: &TestServer, cookie: &str) -> u16 {
+/// The status of a request that needs signing in, sent with `cookie`.
+async fn signed_in(s: &TestServer, cookie: &str) -> u16 {
     kiln_tls::client()
-        .get(format!("{}/api/v1/server", s.url))
+        .get(format!("{}/api/v1/sessions/current", s.url))
         .header(COOKIE, cookie)
         .send()
         .await
@@ -78,14 +79,11 @@ async fn a_login_code_signs_a_browser_in_once() {
         cookie.starts_with(&format!("{name}=kiln_sess_")),
         "{cookie}"
     );
-    assert_eq!(server_info(&s, &cookie).await, 200);
-    assert_eq!(
-        server_info(&s, &format!("{name}=kiln_sess_nope")).await,
-        401
-    );
+    assert_eq!(signed_in(&s, &cookie).await, 200);
+    assert_eq!(signed_in(&s, &format!("{name}=kiln_sess_nope")).await, 401);
     // Another server's cookie on the same host isn't this one's.
     let elsewhere = cookie.replacen(&name, "kiln_session_1", 1);
-    assert_eq!(server_info(&s, &elsewhere).await, 401);
+    assert_eq!(signed_in(&s, &elsewhere).await, 401);
 
     // Once only.
     assert_eq!(sign_in(&s, json!({ "code": code })).await, (403, None));
@@ -102,7 +100,7 @@ async fn the_admin_token_signs_a_browser_in() {
     };
     let (status, cookie) = sign_in(&s, json!({ "token": TEST_TOKEN })).await;
     assert_eq!(status, 204);
-    assert_eq!(server_info(&s, &cookie.unwrap()).await, 200);
+    assert_eq!(signed_in(&s, &cookie.unwrap()).await, 200);
     assert_eq!(sign_in(&s, json!({ "token": "wrong" })).await, (403, None));
     assert_eq!(sign_in(&s, json!({})).await, (400, None));
     let both = json!({ "token": TEST_TOKEN, "code": "kiln_login_x" });
@@ -180,17 +178,17 @@ async fn sessions_end() {
     // Used now and then, until the longest a session lasts.
     let used = sign_in(&s, json!({ "token": TEST_TOKEN })).await.1.unwrap();
     s.advance(limits.idle - Duration::from_secs(3600));
-    assert_eq!(server_info(&s, &used).await, 200);
+    assert_eq!(signed_in(&s, &used).await, 200);
     s.advance(Duration::from_secs(7200));
-    assert_eq!(server_info(&s, &idle).await, 401);
-    assert_eq!(server_info(&s, &used).await, 200);
+    assert_eq!(signed_in(&s, &idle).await, 401);
+    assert_eq!(signed_in(&s, &used).await, 200);
     let mut left = limits.max - limits.idle;
     while left > Duration::ZERO {
         let step = left.min(limits.idle / 2);
         s.advance(step);
         left -= step;
         assert_eq!(
-            server_info(&s, &used).await,
+            signed_in(&s, &used).await,
             if left > Duration::ZERO { 200 } else { 401 }
         );
     }
@@ -210,7 +208,7 @@ async fn sessions_end() {
         )
         .await
         .unwrap();
-    assert_eq!(server_info(&s, other).await, 401);
+    assert_eq!(signed_in(&s, other).await, 401);
 
     // Signing out.
     let mine = sign_in(&s, json!({ "token": TEST_TOKEN })).await.1.unwrap();
@@ -227,7 +225,7 @@ async fn sessions_end() {
         cleared.starts_with(&format!("{}=;", cookie_name(&s))) && cleared.contains("Max-Age=0"),
         "{cleared}"
     );
-    assert_eq!(server_info(&s, &mine).await, 401);
+    assert_eq!(signed_in(&s, &mine).await, 401);
 }
 
 #[tokio::test]

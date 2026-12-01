@@ -64,7 +64,7 @@ async fn serves_https_with_its_certificate() {
 }
 
 #[tokio::test]
-async fn server_info_needs_the_admin_token() {
+async fn server_info_is_open_to_anyone_but_a_wrong_token() {
     let Some(s) = start().await else { return };
     let c = kiln_tls::client();
     let call = |token: Option<&str>| {
@@ -74,7 +74,9 @@ async fn server_info_needs_the_admin_token() {
         }
         r.send()
     };
-    assert_eq!(call(None).await.unwrap().status(), 401);
+    // Signed out too: the web UI links to the source for everyone
+    // (AGPL-3.0, section 13).
+    assert_eq!(call(None).await.unwrap().status(), 200);
     assert_eq!(call(Some("not-the-token")).await.unwrap().status(), 403);
     let ok = call(Some(TOKEN)).await.unwrap();
     assert_eq!(ok.status(), 200);
