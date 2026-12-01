@@ -204,6 +204,7 @@ lint: runner-deps
     cargo clippy --workspace --all-targets -- -D warnings
     sh .hod/no-string-errors.sh
     sh .hod/no-git-cli.sh
+    sh .hod/no-old-name.sh
 
 # Fail if hod-runner links the CEL checker (wasmtime): jobs arrive compiled,
 # so the runner only evaluates. Build it on its own (-p hod-runner) to get

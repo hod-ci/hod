@@ -153,6 +153,8 @@ jobs:
     steps:
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
+      - name: nothing uses the old name
+        run: sh .hod/no-old-name.sh
       - name: the runner links no CEL checker
         run: sh .hod/runner-deps.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings && sh .hod/trim-target.sh target/debug

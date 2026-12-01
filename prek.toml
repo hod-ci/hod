@@ -32,6 +32,8 @@ hooks = [
 [[repos]]
 repo = "local"
 hooks = [
+  # The old name is gone (tools/rename-hod.py); delete this with the script.
+  { id = "no-old-name", name = "nothing uses the old name", language = "system", entry = "sh .hod/no-old-name.sh", pass_filenames = false, always_run = true },
   { id = "cargo-fmt", name = "cargo fmt", language = "system", entry = "cargo fmt --all --check", types = ["rust"], pass_filenames = false },
   { id = "cargo-clippy", name = "cargo clippy", language = "system", entry = "cargo clippy --workspace --all-targets -- -D warnings", types = ["rust"], pass_filenames = false, stages = ["pre-push"] },
 ]
