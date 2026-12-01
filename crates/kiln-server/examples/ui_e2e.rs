@@ -20,7 +20,9 @@ use connectrpc::client::{ClientConfig, HttpClient};
 use kiln_pipeline::ir;
 use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceClient;
 use kiln_runner_proto::kiln::runner::v1 as rp;
-use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer};
+use kiln_server::testing::{
+    FakeIdp, GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer,
+};
 use rp::__buffa::oneof::{job_event, log_chunk, runner_action};
 
 const PIPELINE: &str = r#"version: 0
@@ -85,8 +87,15 @@ async fn main() {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(0);
+    // People sign in through a fake OIDC provider named `idp`; Playwright
+    // picks who with its `/next` (design/auth.md, phase A4).
+    let idp = FakeIdp::start().await;
     let Some(server) = TestServer::start_opts(TestOptions {
         port,
+        auth: kiln_server::config::AuthConfig {
+            providers: vec![idp.provider("idp")],
+            server_admins: Vec::new(),
+        },
         ..Default::default()
     })
     .await
@@ -122,7 +131,30 @@ async fn main() {
         .await
         .expect("the run");
 
+    // olga owns acme and vic views it, by the role rule; anyone else signs
+    // in with no role (and can join through an invite). `web` is public.
+    let http = kiln_tls::client();
+    let r = http
+        .patch(format!("{}/api/v1/orgs/acme", server.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({
+            "role_rule": r#"claims.sub == "olga" ? "owner" : claims.sub == "vic" ? "viewer" : """#
+        }))
+        .send()
+        .await
+        .expect("setting the role rule");
+    assert!(r.status().is_success(), "the role rule: {}", r.status());
+    let r = http
+        .patch(format!("{}/api/v1/orgs/acme/projects/web", server.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({ "public": true }))
+        .send()
+        .await
+        .expect("making web public");
+    assert!(r.status().is_success(), "making web public: {}", r.status());
+
     let info = serde_json::json!({
+        "idp": idp.issuer(),
         "url": server.url,
         "token": TEST_TOKEN,
         "repo_url": repo.url(),
@@ -140,7 +172,7 @@ async fn main() {
     println!("{info}");
     // Serves until killed; the repository and the database go with it.
     std::future::pending::<()>().await;
-    drop((server, repo, demo, seeded));
+    drop((server, repo, demo, seeded, idp));
 }
 
 /// A small pipeline the fake runner plays: `build` and `lint` pass, `it`
