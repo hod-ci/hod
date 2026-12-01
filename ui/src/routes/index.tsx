@@ -6,6 +6,7 @@ import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { api, isUnauthorized } from '~/api/client'
 import { currentSessionQuery, serverQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
+import { KilnMark } from '~/components/KilnMark'
 import { Centered } from './__root'
 
 export const Route = createFileRoute('/')({
@@ -41,7 +42,7 @@ function NoOrg() {
   return (
     <Centered>
       <div className="mb-4 flex items-center gap-2">
-        <img src="/favicon.svg" alt="" className="size-6" />
+        <KilnMark className="size-6" />
         <h1 className="font-semibold text-[17px]">
           {name ? `Welcome, ${name}` : 'Welcome to Kiln'}
         </h1>

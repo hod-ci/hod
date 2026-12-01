@@ -9,6 +9,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { ApiError, api, call } from '~/api/client'
 import { providersQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
+import { KilnMark } from '~/components/KilnMark'
 import { ErrorPanel } from '~/components/Panels'
 import { safeNext } from '~/lib/time'
 import { Centered } from './__root'
@@ -148,7 +149,7 @@ function Login() {
   return (
     <Centered>
       <div className="mb-4 flex items-center gap-2">
-        <img src="/favicon.svg" alt="" className="size-6" />
+        <KilnMark className="size-6" />
         <h1 className="font-semibold text-[17px]">Sign in to Kiln</h1>
       </div>
       {failure && !error && <ErrorPanel title={failure.title} error={failure.text} />}

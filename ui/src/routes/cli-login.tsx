@@ -10,6 +10,7 @@ import { api, call, isUnauthorized, type Schemas } from '~/api/client'
 import { currentSessionQuery } from '~/api/queries'
 import { isReauth } from '~/api/reauth'
 import { Button } from '~/components/Button'
+import { KilnMark } from '~/components/KilnMark'
 import { ErrorPanel } from '~/components/Panels'
 import { Centered } from './__root'
 
@@ -120,7 +121,7 @@ function CliLogin() {
   return (
     <Centered>
       <div className="mb-4 flex items-center gap-2">
-        <img src="/favicon.svg" alt="" className="size-6" />
+        <KilnMark className="size-6" />
         <h1 className="font-semibold text-[17px]">Log in to the Kiln CLI?</h1>
       </div>
       <p className="text-secondary">

@@ -11,6 +11,7 @@ import { getTheme, setTheme, type Theme } from '~/lib/theme'
 import { useOpenPalette } from '~/palette/Palette'
 import { IconButton } from './Button'
 import { Kbd } from './Kbd'
+import { KilnMark } from './KilnMark'
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from './Menu'
 
 export function AppShell({
@@ -36,7 +37,7 @@ export function AppShell({
           className="flex items-center gap-2"
           aria-label="Kiln home"
         >
-          <img src="/favicon.svg" alt="" className="size-6" />
+          <KilnMark className="size-6" />
           <span className="font-semibold text-[15px] text-primary tracking-tight">kiln</span>
         </Link>
         <span aria-hidden className="text-faint">
