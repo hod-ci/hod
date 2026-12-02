@@ -681,3 +681,64 @@ scopes = ["groups", "openid"]
     .unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn trusted_proxies_and_the_client_ip_header() {
+    use crate::client_ip::{ClientIpConfig, Source};
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut vars = base.to_vec();
+        vars.extend_from_slice(extra);
+        Config::load(None, env(&vars))
+    };
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+
+    let c = with(&[]).unwrap();
+    assert_eq!(c.client_ip, ClientIpConfig::default(), "nothing trusted");
+
+    let c = with(&[("HOD_TRUSTED_PROXIES", "10.0.0.1, 192.168.0.0/16,")]).unwrap();
+    assert!(c.client_ip.proxies.contains(ip("10.0.0.1")));
+    assert!(c.client_ip.proxies.contains(ip("192.168.7.7")));
+    assert!(!c.client_ip.proxies.contains(ip("10.0.0.2")));
+    assert_eq!(c.client_ip.source, Source::XForwardedFor);
+
+    let c = with(&[
+        ("HOD_TRUSTED_PROXIES", "private_ranges"),
+        ("HOD_CLIENT_IP_HEADER", "CF-Connecting-IP"),
+    ])
+    .unwrap();
+    assert!(c.client_ip.proxies.contains(ip("172.17.0.2")));
+    assert_eq!(c.client_ip.source.name(), "cf-connecting-ip");
+
+    let err = with(&[("HOD_TRUSTED_PROXIES", "10.0.0.1,proxy.internal")]).unwrap_err();
+    assert!(
+        err.contains("HOD_TRUSTED_PROXIES") && err.contains("proxy.internal"),
+        "{err}"
+    );
+    let err = with(&[("HOD_CLIENT_IP_HEADER", "X-Real-IP")]).unwrap_err();
+    assert!(err.contains("no proxy is trusted"), "{err}");
+    let err = with(&[
+        ("HOD_TRUSTED_PROXIES", "10.0.0.1"),
+        ("HOD_CLIENT_IP_HEADER", "bad header"),
+    ])
+    .unwrap_err();
+    assert!(err.contains("HOD_CLIENT_IP_HEADER"), "{err}");
+
+    let dir = std::env::temp_dir().join(format!("hod-config-client-ip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hod-server.toml");
+    std::fs::write(
+        &file,
+        "trusted_proxies = [\"10.0.0.0/8\"]\nclient_ip_header = \"X-Real-IP\"\n",
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&base)).unwrap();
+    assert!(c.client_ip.proxies.contains(ip("10.9.9.9")));
+    assert_eq!(c.client_ip.source.name(), "x-real-ip");
+    // The variable wins over the file.
+    let mut vars = base.to_vec();
+    vars.push(("HOD_TRUSTED_PROXIES", "127.0.0.1"));
+    let c = Config::load(Some(&file), env(&vars)).unwrap();
+    assert!(!c.client_ip.proxies.contains(ip("10.9.9.9")));
+    let _ = std::fs::remove_dir_all(dir);
+}

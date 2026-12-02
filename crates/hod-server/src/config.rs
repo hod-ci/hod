@@ -95,6 +95,9 @@ pub struct Config {
     pub component_registries: Vec<crate::components::RegistryFile>,
     /// Sign-in providers and server admins (design/auth.md, section 5).
     pub auth: AuthConfig,
+    /// Trusted proxies and the header they report the client in
+    /// (design/public-exposure.md, section 1).
+    pub client_ip: crate::client_ip::ClientIpConfig,
 }
 
 /// Where the image puts the hod-runner builds.
@@ -207,6 +210,8 @@ struct File {
     runner_downloads: Option<std::path::PathBuf>,
     components: Option<crate::components::Policy>,
     auth: Option<auth::AuthFile>,
+    trusted_proxies: Option<Vec<String>>,
+    client_ip_header: Option<String>,
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -256,8 +261,9 @@ impl Config {
     /// `HOD_TLS_CERT` and `HOD_TLS_KEY` (PEM files, both or neither), and
     /// `HOD_SECRETS_KEY_FILE` and `HOD_SECRETS_OLD_KEY_FILES`
     /// (comma-separated paths), `HOD_OIDC_ISSUER_URL`,
-    /// `HOD_RUNNER_DOWNLOADS` (a directory), and `HOD_AUTH_SERVER_ADMINS`
-    /// (comma-separated).
+    /// `HOD_RUNNER_DOWNLOADS` (a directory), `HOD_AUTH_SERVER_ADMINS`
+    /// (comma-separated), `HOD_TRUSTED_PROXIES` (comma-separated addresses
+    /// and CIDRs, or `private_ranges`) and `HOD_CLIENT_IP_HEADER`.
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -502,6 +508,11 @@ impl Config {
                 .map(|g| g.url.as_str()),
         )
         .map_err(|e| e.to_string())?;
+        let client_ip = client_ip(
+            env("HOD_TRUSTED_PROXIES"),
+            f.trusted_proxies,
+            env("HOD_CLIENT_IP_HEADER").or(f.client_ip_header),
+        )?;
         Ok(Config {
             listen,
             public_url,
@@ -531,8 +542,43 @@ impl Config {
             components,
             component_registries,
             auth,
+            client_ip,
         })
     }
+}
+
+/// The trusted proxies, from `HOD_TRUSTED_PROXIES` (comma-separated) or
+/// the file's list, and the header they set. A header with no proxies
+/// would do nothing, so it's refused.
+fn client_ip(
+    env_proxies: Option<String>,
+    file_proxies: Option<Vec<String>>,
+    header: Option<String>,
+) -> Result<crate::client_ip::ClientIpConfig, String> {
+    use crate::client_ip::{ClientIpConfig, Source, TrustedProxies};
+    let proxies = match env_proxies {
+        Some(v) => v
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect(),
+        None => file_proxies.unwrap_or_default(),
+    };
+    let proxies = TrustedProxies::parse(&proxies)
+        .map_err(|e| format!("HOD_TRUSTED_PROXIES (trusted_proxies): {e}"))?;
+    let source = match header {
+        Some(h) if proxies.is_empty() => {
+            return Err(format!(
+                "HOD_CLIENT_IP_HEADER (client_ip_header) is {h:?} but no proxy is trusted: \
+                 set HOD_TRUSTED_PROXIES (trusted_proxies) to the proxies that set it"
+            ));
+        }
+        Some(h) => Source::parse(&h)
+            .map_err(|e| format!("HOD_CLIENT_IP_HEADER (client_ip_header): {e}"))?,
+        None => Source::default(),
+    };
+    Ok(ClientIpConfig { proxies, source })
 }
 
 /// The OIDC issuer base: `public_url` unless set. It is compared byte for
