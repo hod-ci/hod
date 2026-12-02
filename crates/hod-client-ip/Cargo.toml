@@ -1,0 +1,17 @@
+[package]
+name = "hod-client-ip"
+description = "The client's IP address behind trusted proxies (design/public-exposure.md, section 1)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "AGPL-3.0-only"
+
+[dependencies]
+http.workspace = true
+ipnet.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

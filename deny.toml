@@ -42,7 +42,8 @@ ignore = true
 multiple-versions = "allow"
 wildcards = "allow"
 # The CLI and hod-runner are Apache-2.0 and must never link the AGPL server
-# crates (LICENSE): only hod-server may depend on hod-store and hod-forge
+# crates (LICENSE): only hod-server may depend on hod-store, hod-forge and
+# hod-client-ip
 # (and hod-store on hod-auth),
 # and nothing depends on hod-server. Its own name as its only wrapper means no
 # crate may depend on it, while the workspace root itself passes; cargo-deny
@@ -51,6 +52,7 @@ deny = [
     { crate = "hod-server", wrappers = ["hod-server"] },
     { crate = "hod-store", wrappers = ["hod-server"] },
     { crate = "hod-forge", wrappers = ["hod-server"] },
+    { crate = "hod-client-ip", wrappers = ["hod-server"] },
     { crate = "hod-auth", wrappers = ["hod-server", "hod-store"] },
     # One crypto library, aws-lc-rs (KIL-140): object_store, sigstore and
     # OIDC key generation need it, so ring would only be a second one.

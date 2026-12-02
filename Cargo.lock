@@ -3130,6 +3130,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hod-client-ip"
+version = "0.0.0"
+dependencies = [
+ "http",
+ "ipnet",
+ "proptest",
+]
+
+[[package]]
 name = "hod-egress-guard"
 version = "0.0.0"
 dependencies = [
@@ -3346,6 +3355,7 @@ dependencies = [
  "hod-api",
  "hod-auth",
  "hod-cel",
+ "hod-client-ip",
  "hod-executor",
  "hod-forge",
  "hod-git",
@@ -3357,7 +3367,6 @@ dependencies = [
  "hod-server",
  "hod-store",
  "hod-tls",
- "ipnet",
  "jiff 0.2.39",
  "jsonwebtoken",
  "libc",

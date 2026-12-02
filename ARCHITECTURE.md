@@ -254,6 +254,7 @@ crates/
   hod-api/             # REST API types (serde, utoipa), shared by the server and CLI
   hod-engine/          # runs pipelines: job DAG, workspaces, files, step cache, run events
   hod-store/           # sqlx queries, migrations
+  hod-client-ip/       # the client's IP behind trusted proxies (X-Forwarded-For, one-address headers)
   hod-log/             # the log hub's terminal model: raw output → numbered rows, groups, marks (vte)
   hod-cel/             # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
   hod-pipeline/        # YAML → IR compiler, expression checks, evaluation, `hod plan`
