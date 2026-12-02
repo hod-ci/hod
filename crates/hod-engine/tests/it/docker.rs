@@ -1441,6 +1441,15 @@ fn the_egress_guard_blocks_and_audits() {
         EGRESS_GUARD,
     ]);
     let block = "    guards: [{uses: ./.hod/components/egress, with: {mode: block, allow: [allowed.test, shared-a.test]}}]\n";
+    // The block job's allow: leaves allowed.test out: a component's
+    // network: names it through its url input (`inputs.url`).
+    let block_job = "    guards: [{uses: ./.hod/components/egress, with: {mode: block, allow: [shared-a.test]}}]\n";
+    fs::create_dir_all(dir.join("src/.hod/components/reach")).unwrap();
+    fs::write(
+        dir.join("src/.hod/components/reach/component.yaml"),
+        format!("name: reach\nimage: {IMAGE}\nentrypoint: /bin/true\ninputs: {{url: string}}\nneeds: {{network: [inputs.url]}}\n"),
+    )
+    .unwrap();
     let get = |url: &str| format!("wget -q -T 5 -O /dev/null {url}");
     let pipeline = format!(
         r#"version: 0
@@ -1448,7 +1457,9 @@ on: [push]
 jobs:
   block:
     image: {IMAGE}
-{block}    steps:
+{block_job}    steps:
+      - uses: ./.hod/components/reach
+        with: {{url: "http://allowed.test/"}}
       - run: {} && echo ok-allowed
       - run: if {}; then exit 1; fi; echo no-blocked
       - run: |
@@ -1519,10 +1530,11 @@ jobs:
             h.step == step && h.name == name && h.protocol == proto && h.verdict == verdict
         })
     };
-    assert!(seen(1, "allowed.test", "tcp", "allowed"), "{g:#?}");
-    assert!(seen(2, "blocked.test", "dns", "blocked"), "{g:#?}");
-    assert!(seen(3, "shared-b.test", "tcp", "blocked"), "{g:#?}");
-    assert!(seen(4, "data.evil.test", "dns", "blocked"), "{g:#?}");
+    // Step 1 is the component that names allowed.test.
+    assert!(seen(2, "allowed.test", "tcp", "allowed"), "{g:#?}");
+    assert!(seen(3, "blocked.test", "dns", "blocked"), "{g:#?}");
+    assert!(seen(4, "shared-b.test", "tcp", "blocked"), "{g:#?}");
+    assert!(seen(5, "data.evil.test", "dns", "blocked"), "{g:#?}");
     let g = report.job("audit").unwrap().guard.clone().unwrap();
     assert_eq!(g.mode, "audit");
     assert!(

@@ -269,7 +269,58 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
         &[],
         &[r#"job a: step 2: if: must be bool, but "steps.t.outputs.version" is string"#],
     ),
+    (
+        "destinations are string inputs; network inputs name string inputs",
+        "      - uses: ./.hod/components/bad\n",
+        &[(
+            ".hod/components/bad/component.yaml",
+            "name: bad\nruns: container\nimage: alpine:3.22\nentrypoint: /x\ninputs:\n  n: {type: int, default: 1, destination: true}\n  l: {type: list(string), default: []}\nneeds: {network: [inputs.l, inputs.registy, inputs.n]}\n",
+            false,
+        )],
+        &[
+            "inputs: n: destination: only a step component's string input can be a destination",
+            "needs: network: inputs.l: input l is a list(string); a host comes from a string input",
+            r#"needs: network: inputs.registy: the component has no input "registy""#,
+            "needs: network: inputs.n: input n is a int",
+        ],
+    ),
+    (
+        "a network input is known when the job starts",
+        "      - id: v\n        run: x\n        outputs: {url: string}\n      - uses: ./.hod/components/publish\n        with: {registry: \"${{ steps.v.outputs.url }}\"}\n        secrets: [NPM_TOKEN]\n",
+        &[(".hod/components/publish/component.yaml", PUBLISH, false)],
+        &[
+            "job a: step 2: with: registry: steps.v: ./.hod/components/publish talks to this input's host, which the egress guard must know when the job starts",
+        ],
+    ),
 ];
+
+/// A publish component: its registry input is where it sends the token,
+/// and the host it talks to.
+const PUBLISH: &str = r#"name: publish
+runs: container
+image: alpine:3.22
+entrypoint: /publish
+inputs:
+  registry: {type: string, default: "https://registry.npmjs.org/", destination: true}
+  tag: {type: string, default: latest}
+needs: {secrets: [NPM_TOKEN], network: [inputs.registry, telemetry.example.com]}
+"#;
+
+#[test]
+fn destinations_and_network_inputs_compile_into_the_component() {
+    let src = "version: 0\non: [push]\nvars: {domain: \"'acme.internal'\"}\njobs:\n  a:\n    steps:\n      - uses: ./.hod/components/publish\n        with: {registry: \"https://npm.${{ vars.domain }}/\"}\n        secrets: [NPM_TOKEN]\n";
+    let files = files(&[(".hod/components/publish/component.yaml", PUBLISH, false)]);
+    let p = compile(src, &files).unwrap();
+    let c = p.ir.jobs[0].steps[0].component.as_option().unwrap();
+    assert_eq!(c.network, ["telemetry.example.com"]);
+    assert_eq!(c.network_inputs, ["registry"]);
+    assert_eq!(c.destinations.len(), 1);
+    assert_eq!(c.destinations[0].name, "registry");
+    assert_eq!(
+        c.destinations[0].default.as_deref(),
+        Some("https://registry.npmjs.org/")
+    );
+}
 
 #[test]
 fn component_errors() {

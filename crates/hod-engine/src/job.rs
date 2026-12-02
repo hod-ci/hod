@@ -270,11 +270,34 @@ fn guard_work(
         inputs.push((i.name.clone(), i.r#type.clone(), value));
     }
     let mut hosts = Vec::new();
-    for s in &job.steps {
-        if let Some(sc) = s.component.as_option() {
-            for h in &sc.network {
-                hosts.push((h.clone(), sc.origin.clone()));
-            }
+    for (i, s) in job.steps.iter().enumerate() {
+        let Some(sc) = s.component.as_option() else {
+            continue;
+        };
+        for h in &sc.network {
+            hosts.push((h.clone(), sc.origin.clone()));
+        }
+        // Known when the job starts: the pipeline compiler refused a with:
+        // for these that reads earlier steps.
+        for name in &sc.network_inputs {
+            let Some(t) = s.with.get(name) else {
+                continue;
+            };
+            let what = || format!("step {} ({}): with: {name}", i + 1, s.name);
+            let value = eval
+                .input(t, "string", &BTreeMap::new())
+                .map_err(|e| (ReasonCode::Expression, format!("{}: {e}", what())))?;
+            let host = hod_pipeline::input_host(&value).map_err(|e| {
+                (
+                    ReasonCode::Expression,
+                    format!(
+                        "{}: {} talks to this input's host, but {e}",
+                        what(),
+                        sc.origin
+                    ),
+                )
+            })?;
+            hosts.push((host, sc.origin.clone()));
         }
     }
     Ok(Some(crate::guard::GuardWork {

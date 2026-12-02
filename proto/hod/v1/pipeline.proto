@@ -394,7 +394,8 @@ message Component {
   // Commands the job's image must have (`runs: job`), checked before it
   // starts.
   repeated string requires = 11;
-  // Hosts it talks to (`needs.network`), for an egress guard (phase C3).
+  // Hosts it talks to (`needs.network`), for an egress guard (phase C3):
+  // the literal ones; see `network_inputs`.
   repeated string network = 12;
   // Its cache (`cache:`): unset means never cached.
   StepCache cache = 13;
@@ -408,6 +409,21 @@ message Component {
   // A guard that is the job's gateway: its only route out and its DNS
   // (`needs: {gateway: true}`).
   bool gateway = 17;
+  // Its inputs that say where it sends what it's given (`destination:
+  // true`): under the seal, a step's value must be one the secret pins, or
+  // else this default (design/components.md, section 8).
+  repeated Destination destinations = 18;
+  // Inputs whose values' hosts it talks to (`needs.network` entries
+  // `inputs.<name>`), added to `network` when the job starts.
+  repeated string network_inputs = 19;
+}
+
+// A component input marked `destination: true`.
+message Destination {
+  // The input's name.
+  string name = 1;
+  // Its default, as the manifest gives it; unset when it has none.
+  optional string default = 2;
 }
 
 // Where a published component's files come from, as `hod.lock` pins them.

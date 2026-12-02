@@ -107,6 +107,36 @@ pub fn job_key(job: &ir::Job) -> &str {
 /// machine of that OS (execution.md, section 3).
 pub const HOST_OS_LABELS: [&str; 2] = ["macos", "windows"];
 
+/// The host a component talks to, from the value of an input its
+/// `needs.network` names (`inputs.<name>`): a URL's host
+/// (`https://npm.acme.internal:8443/x` is `npm.acme.internal`), or a bare
+/// host name. Lowercased; a pattern (`*`) or an empty host is refused.
+pub fn input_host(value: &str) -> Result<String, String> {
+    let v = value.trim();
+    let rest = v.split_once("://").map_or(v, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match hostport.rsplit_once(':') {
+        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => hostport,
+    }
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
+    let ok = !host.is_empty()
+        && !host.starts_with(['.', '-'])
+        && !host.contains("..")
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    if ok {
+        Ok(host)
+    } else {
+        Err(format!(
+            "{value:?} has no host name in it, such as https://registry.example.com/ or registry.example.com"
+        ))
+    }
+}
+
 /// Whether `job` may run on the host executor rather than in a container:
 /// its `runs-on` names macOS or Windows and it has no image, or one that
 /// may evaluate to nothing. Host jobs share the runner's OS user, so the
@@ -269,6 +299,32 @@ pub fn compile_with_published(
 #[cfg(test)]
 mod tests {
     use super::{ir, may_run_on_host, path_name};
+
+    #[test]
+    fn input_hosts() {
+        use super::input_host;
+        for (v, want) in [
+            ("https://npm.acme.internal/", "npm.acme.internal"),
+            ("https://u:p@Reg.Example.com:8443/a?b#c", "reg.example.com"),
+            ("registry.example.com", "registry.example.com"),
+            ("registry.example.com:5000", "registry.example.com"),
+            ("http://10.0.0.1:80/x", "10.0.0.1"),
+            ("ghcr.io/acme/app", "ghcr.io"),
+        ] {
+            assert_eq!(input_host(v).as_deref(), Ok(want), "{v}");
+        }
+        for v in [
+            "",
+            "https://",
+            "*.example.com",
+            "https://*.x.com/",
+            "a b",
+            "https://[::1]/",
+            ".x.com",
+        ] {
+            assert!(input_host(v).is_err(), "{v}");
+        }
+    }
 
     #[test]
     fn host_jobs_name_macos_or_windows_and_have_no_literal_image() {

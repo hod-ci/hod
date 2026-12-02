@@ -321,6 +321,8 @@ pub(super) struct Input {
     pub default: Option<String>,
     /// A `steps` input's default: the steps (a template's only).
     pub steps_default: Option<Vec<Node>>,
+    /// `destination: true`: where the component sends what it's given.
+    pub destination: bool,
 }
 
 /// A component read from its `component.yaml`.
@@ -708,6 +710,15 @@ impl Compiler<'_> {
                 ..Default::default()
             })
             .collect();
+        c.destinations = inputs
+            .iter()
+            .filter(|i| i.destination)
+            .map(|i| ir::Destination {
+                name: i.name.clone(),
+                default: i.default.clone(),
+                ..Default::default()
+            })
+            .collect();
         if let Some(e) = get("outputs") {
             c.outputs = self.step_outputs(&e.value, what);
         }
@@ -749,7 +760,34 @@ impl Compiler<'_> {
                 match n.key.as_str() {
                     "secrets" => secrets = list,
                     "identity" => identities = list,
-                    _ => c.network = list,
+                    _ => {
+                        for host in list {
+                            let Some(name) = host.strip_prefix("inputs.") else {
+                                c.network.push(host);
+                                continue;
+                            };
+                            match inputs.iter().find(|i| i.name == name) {
+                                Some(i) if i.ty == "string" => {
+                                    c.network_inputs.push(name.to_string());
+                                }
+                                Some(i) => self.diags.add(
+                                    n.value.pos,
+                                    format!("needs: network: {host}: input {name} is a {}; a host comes from a string input", i.ty),
+                                ),
+                                None => {
+                                    let names: Vec<&str> =
+                                        inputs.iter().map(|i| i.name.as_str()).collect();
+                                    let hint = closest(name, &names)
+                                        .map(|s| format!(" (did you mean \"inputs.{s}\"?)"))
+                                        .unwrap_or_default();
+                                    self.diags.add(
+                                        n.value.pos,
+                                        format!("needs: network: {host}: the component has no input {name:?}{hint}"),
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1046,10 +1084,21 @@ impl Compiler<'_> {
                     ),
                 );
             }
+            let mut destination = false;
             let (ty_node, default) = match &e.value.kind {
                 Kind::Map(_) => {
                     let fields = self.mapping(&e.value, &what);
-                    self.check_keys(&fields, &["type", "default", "description"], &[], &what);
+                    self.check_keys(
+                        &fields,
+                        &["type", "default", "description", "destination"],
+                        &[],
+                        &what,
+                    );
+                    if let Some(f) = fields.iter().find(|f| f.key == "destination") {
+                        destination = self
+                            .boolean(&f.value, &format!("{what}: destination"))
+                            .unwrap_or_default();
+                    }
                     let ty = fields
                         .iter()
                         .find(|f| f.key == "type")
@@ -1094,11 +1143,18 @@ impl Compiler<'_> {
                         continue;
                     }
                 };
+                if destination {
+                    self.diags.add(
+                        e.key_pos,
+                        format!("{what}: destination: only a string input can be a destination"),
+                    );
+                }
                 out.push(Input {
                     name: e.key,
                     ty: "steps".into(),
                     default: None,
                     steps_default,
+                    destination: false,
                 });
                 continue;
             }
@@ -1114,11 +1170,21 @@ impl Compiler<'_> {
                 continue;
             };
             let default = default.and_then(|d| self.literal(&d, ty, &format!("{what}: default")));
+            if destination && (ty != "string" || template) {
+                self.diags.add(
+                    e.key_pos,
+                    format!(
+                        "{what}: destination: only a step component's string input can be a destination"
+                    ),
+                );
+                destination = false;
+            }
             out.push(Input {
                 name: e.key,
                 ty: ty.to_string(),
                 default,
                 steps_default: None,
+                destination,
             });
         }
         out
@@ -1272,6 +1338,17 @@ impl Compiler<'_> {
                 }
             };
             if let Some(t) = t {
+                if m.ir.network_inputs.contains(&input.name)
+                    && let Some(id) = reads_steps(&t)
+                {
+                    self.diags.add(
+                        given.map_or(at, |e| e.value.pos),
+                        format!(
+                            "{what}: {}: steps.{id}: {} talks to this input's host, which the egress guard must know when the job starts, before any step runs",
+                            input.name, m.ir.origin
+                        ),
+                    );
+                }
                 out.insert(input.name.clone(), t);
             }
         }
@@ -1374,6 +1451,15 @@ fn single_expr(s: &Scalar, pos: Pos) -> Option<Node> {
             verbatim_at: at,
         }),
         pos,
+    })
+}
+
+/// The first earlier step a template reads (`steps.<id>`), if any.
+pub(crate) fn reads_steps(t: &ir::Template) -> Option<String> {
+    use ir::__buffa::oneof::template_part::Part;
+    t.parts.iter().find_map(|p| match &p.part {
+        Some(Part::Expr(x)) => hod_cel::references(&x.source)?.steps.into_iter().next(),
+        _ => None,
     })
 }
 

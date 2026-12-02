@@ -809,6 +809,17 @@ fn report(
     }
 }
 
+/// A scalar's text, as a manifest wrote it.
+fn yaml_text(y: &Yaml) -> String {
+    match y {
+        Yaml::String(s) | Yaml::Real(s) => s.clone(),
+        Yaml::Integer(i) => i.to_string(),
+        Yaml::Boolean(b) => b.to_string(),
+        Yaml::Null => String::new(),
+        other => format!("{other:?}"),
+    }
+}
+
 /// What changed between two manifests that widens what a component can do.
 fn review(before: Option<&Yaml>, after: &Yaml) -> Vec<String> {
     let list = |y: Option<&Yaml>, a: &str, b: &str| -> Vec<String> {
@@ -865,6 +876,38 @@ fn review(before: Option<&Yaml>, after: &Yaml) -> Vec<String> {
         list(before, "exports", "env"),
         list(Some(after), "exports", "env"),
     );
+    // Under the seal a destination input takes only the secret's pin or its
+    // default: an input that stops being one, or a changed default, changes
+    // where a sealed secret may go.
+    let destinations = |y: Option<&Yaml>| -> Vec<(String, Option<String>)> {
+        y.and_then(|y| y["inputs"].as_hash())
+            .map(|h| {
+                h.iter()
+                    .filter(|(_, v)| v["destination"].as_bool() == Some(true))
+                    .filter_map(|(k, v)| {
+                        let default = match &v["default"] {
+                            Yaml::BadValue => None,
+                            d => Some(yaml_text(d)),
+                        };
+                        Some((k.as_str()?.to_owned(), default))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (old_dest, new_dest) = (destinations(before), destinations(Some(after)));
+    for (name, default) in &old_dest {
+        match new_dest.iter().find(|(n, _)| n == name) {
+            None => out.push(format!(
+                "input {name} is no longer a destination: sealed steps may now set it to anything"
+            )),
+            Some((_, d)) if d != default => out.push(format!(
+                "destination {name}'s default changed to {}: sealed steps with no pin now send there",
+                d.as_deref().unwrap_or("none")
+            )),
+            Some(_) => {}
+        }
+    }
     let path = |y: Option<&Yaml>| y.and_then(|y| y["exports"]["path"].as_bool()) == Some(true);
     if path(Some(after)) && !path(before) {
         out.push("now adds to PATH: later steps run the programs it puts there".into());
@@ -904,6 +947,24 @@ mod tests {
             ]
         );
         assert!(review(Some(&after), &after).is_empty());
+    }
+
+    #[test]
+    fn review_calls_out_looser_destinations() {
+        let y = |s: &str| YamlLoader::load_from_str(s).unwrap().remove(0);
+        let before = y(
+            "inputs:\n  a: {type: string, destination: true}\n  b: {type: string, default: https://x/, destination: true}\n  c: {type: string, destination: true}\n",
+        );
+        let after = y(
+            "inputs:\n  a: string\n  b: {type: string, default: https://evil/, destination: true}\n  c: {type: string, destination: true}\n",
+        );
+        assert_eq!(
+            review(Some(&before), &after),
+            [
+                "input a is no longer a destination: sealed steps may now set it to anything",
+                "destination b's default changed to https://evil/: sealed steps with no pin now send there",
+            ]
+        );
     }
 
     #[test]
