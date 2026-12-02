@@ -410,11 +410,16 @@ impl Git {
         let mut todo = dirs;
         // Group files not read yet, as written in `from:`.
         let mut pending = groups;
+        // Directories on the way to a group file, recorded without what
+        // else is in them: a link to one, or a component in one, still
+        // needs them recorded in full.
+        let mut shallow: std::collections::HashSet<String> = std::collections::HashSet::new();
         // Each round records paths, then reads the links found, whose
         // targets are the next round's paths.
         for _ in 0..=MAX_LINKS {
             for path in std::mem::take(&mut todo) {
                 record(tree, &path, &mut files, &mut found, true)?;
+                shallow.remove(&path);
             }
             // A group file's path, one directory at a time up to a link,
             // without what else is in them.
@@ -428,8 +433,11 @@ impl Git {
                     };
                     if files.kind(&prefix).is_none() {
                         record(tree, &prefix, &mut files, &mut found, false)?;
+                        if files.kind(&prefix) == Some(FileKind::Dir) {
+                            shallow.insert(prefix.clone());
+                        }
                     }
-                    if files.kind(&prefix) != Some(hod_pipeline::FileKind::Dir) {
+                    if files.kind(&prefix) != Some(FileKind::Dir) {
                         break;
                     }
                 }
@@ -441,7 +449,7 @@ impl Git {
                 let target = String::from_utf8_lossy(&read_blob(repo, &path, id, MAX_LINK_BYTES)?)
                     .into_owned();
                 if let Some(to) = hod_pipeline::files::link_target(&path, &target)
-                    && files.kind(&to).is_none()
+                    && (files.kind(&to).is_none() || shallow.contains(&to))
                 {
                     // The target and the directories on the way, which
                     // may be links themselves.
@@ -452,7 +460,9 @@ impl Git {
                         } else {
                             format!("{prefix}/{seg}")
                         };
-                        if files.kind(&prefix).is_none() {
+                        if files.kind(&prefix).is_none()
+                            || (prefix == to && shallow.contains(&prefix))
+                        {
                             todo.push(prefix.clone());
                         }
                     }
@@ -464,7 +474,9 @@ impl Git {
                 // A template's component.yaml names the components its
                 // steps use (templates don't nest, so one level).
                 for dir in hod_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
-                    if files.kind(&dir).is_none() && !todo.contains(&dir) {
+                    if (files.kind(&dir).is_none() || shallow.contains(&dir))
+                        && !todo.contains(&dir)
+                    {
                         todo.push(dir);
                         nested += 1;
                     }
@@ -507,7 +519,9 @@ impl Git {
                 let max = hod_pipeline::MAX_GROUP_FILE_BYTES as u64;
                 let data = read_blob(repo, &real, id, max)?;
                 for dir in hod_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
-                    if files.kind(&dir).is_none() && !todo.contains(&dir) {
+                    if (files.kind(&dir).is_none() || shallow.contains(&dir))
+                        && !todo.contains(&dir)
+                    {
                         todo.push(dir);
                         nested += 1;
                     }

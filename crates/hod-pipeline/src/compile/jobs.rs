@@ -354,7 +354,7 @@ impl Compiler<'_> {
                                     index += 1;
                                     let scope = Scope::Job(&needs, keys, Some(&prior));
                                     let step = self.own_step(s, &what, index, scope, t);
-                                    declare_step(&mut prior, &step);
+                                    declare_step(&mut prior, &step, self.unread_step);
                                     j.steps.push(step);
                                     continue;
                                 };
@@ -396,7 +396,7 @@ impl Compiler<'_> {
                                     // steps, in its file.
                                     if !from_caller {
                                         let step = self.own_step(node, &what, index, scope, t);
-                                        declare_step(&mut prior, &step);
+                                        declare_step(&mut prior, &step, self.unread_step);
                                         j.steps.push(step);
                                         continue;
                                     }
@@ -407,7 +407,7 @@ impl Compiler<'_> {
                                         |c| c.step(node, &what, index, scope),
                                     );
                                     tmpl.in_caller_steps.set(false);
-                                    declare_step(&mut prior, &step);
+                                    declare_step(&mut prior, &step, self.unread_step);
                                     j.steps.push(step);
                                 }
                             }
@@ -647,7 +647,7 @@ impl Compiler<'_> {
 }
 
 /// Records `step` for the steps after it, if it has an id.
-fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step) {
+fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step, unread: bool) {
     if step.id.is_empty() || prior.iter().any(|p| p.id == step.id) {
         return;
     }
@@ -657,8 +657,7 @@ fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step) {
         None => &step.outputs,
     };
     prior.push(StepDecl {
-        // A step has run: or uses:; with neither, its uses: failed.
-        unknown: !step.component.is_set() && step.run.is_empty(),
+        unknown: unread,
         id: step.id.clone(),
         outputs: outputs
             .iter()

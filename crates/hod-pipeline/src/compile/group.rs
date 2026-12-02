@@ -116,7 +116,11 @@ pub fn group_path(written: &str) -> Result<String, GroupPathError> {
     if !path.starts_with(GROUP_DIR) || parts.len() < 3 {
         return Err(GroupPathError::OutsideJobs(written.to_string()));
     }
-    if !(path.ends_with(".yaml") || path.ends_with(".yml")) {
+    let name = parts.last().copied().unwrap_or_default();
+    let stem = name
+        .strip_suffix(".yaml")
+        .or_else(|| name.strip_suffix(".yml"));
+    if stem.is_none_or(str::is_empty) {
         return Err(GroupPathError::NotYaml(written.to_string()));
     }
     Ok(path)
@@ -382,7 +386,7 @@ impl Compiler<'_> {
         let needs = match get("needs") {
             Some(f) => {
                 let list = self.string_list(&f.value, &format!("{what}: needs"));
-                self.check_caller_needs(&list, &siblings, &e.key, &what, f.value.pos);
+                let list = self.check_caller_needs(list, &siblings, &e.key, &what, f.value.pos);
                 self.expand_needs(list)
             }
             None => Vec::new(),
@@ -422,19 +426,23 @@ impl Compiler<'_> {
     }
 
     /// Reports a caller's `needs:` that its own jobs' short names would
-    /// hide: inside, `jobs.<name>` means the sibling.
+    /// hide: inside, `jobs.<name>` means the sibling. Returns `needs`
+    /// without the caller itself, reported here once rather than again for
+    /// each of its jobs.
     pub(super) fn check_caller_needs(
         &mut self,
-        needs: &[String],
+        mut needs: Vec<String>,
         siblings: &HashMap<String, String>,
         key: &str,
         what: &str,
         pos: Pos,
-    ) {
-        for n in needs {
-            if n == key {
-                self.diags.add(pos, format!("{what}: needs itself"));
-            } else if let Some(full) = siblings.get(n) {
+    ) -> Vec<String> {
+        if needs.iter().any(|n| n == key) {
+            self.diags.add(pos, format!("{what}: needs itself"));
+            needs.retain(|n| n != key);
+        }
+        for n in &needs {
+            if let Some(full) = siblings.get(n) {
                 self.diags.add(
                     pos,
                     format!(
@@ -443,5 +451,6 @@ impl Compiler<'_> {
                 );
             }
         }
+        needs
     }
 }

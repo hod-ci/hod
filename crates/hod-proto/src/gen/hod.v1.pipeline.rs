@@ -3058,9 +3058,8 @@ pub const __GUARD_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct JobTemplate {
-    /// The pipeline's job key that uses the template, or the group's key. A
-    /// group's jobs are named "\<key\>/\<job\>"; a template with one job names it
-    /// after the key, with several each is "\<key\>/\<job\>".
+    /// The pipeline's job key that uses the template, or the group's key.
+    /// Each of its jobs is named "\<key\>/\<job\>".
     ///
     /// Field 1: `key`
     #[serde(

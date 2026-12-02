@@ -164,6 +164,7 @@ pub fn compile(
         group_files: HashMap::new(),
         siblings: None,
         tmpl: None,
+        unread_step: false,
         evaluator: None,
     };
     let pipeline = c.pipeline();
@@ -215,6 +216,9 @@ struct Compiler<'a> {
     siblings: Option<Rc<HashMap<String, String>>>,
     /// While a template's job is compiled: what its expressions may read.
     tmpl: Option<Rc<template::Scope>>,
+    /// Whether the last step compiled has a `uses:` whose component
+    /// couldn't be read (reported), so its outputs aren't known.
+    unread_step: bool,
     /// Evaluates matrix jobs' `runs-on`, made when first needed.
     evaluator: Option<Evaluator>,
 }
@@ -270,7 +274,9 @@ impl Compiler<'_> {
         // makes.
         if let Some(e) = get("jobs") {
             for job in self.mapping(&e.value, "jobs") {
-                if self.group_names(&job) || self.template_names(&job) {
+                // An invalid key is reported when the job compiles.
+                let valid = names::is_job_name(&job.key);
+                if valid && (self.group_names(&job) || self.template_names(&job)) {
                     continue;
                 }
                 self.job_outputs

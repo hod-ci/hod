@@ -237,7 +237,7 @@ impl Compiler<'_> {
         let needs = match get("needs") {
             Some(f) => {
                 let list = self.string_list(&f.value, &format!("{what}: needs"));
-                self.check_caller_needs(&list, &siblings, &e.key, &what, f.value.pos);
+                let list = self.check_caller_needs(list, &siblings, &e.key, &what, f.value.pos);
                 self.expand_needs(list)
             }
             None => Vec::new(),

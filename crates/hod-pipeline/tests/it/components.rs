@@ -483,3 +483,14 @@ fn a_missing_component_reports_once() {
     assert_eq!(d.items.len(), 1, "{d}");
     assert!(d.items[0].message.contains("hod/hello@v1"), "{d}");
 }
+
+/// A step without a component still has its undeclared outputs reported.
+#[test]
+fn an_empty_run_step_has_no_unknown_outputs() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - id: s\n        run: ''\n      - run: x\n        if: steps.s.outputs.typo\n";
+    let mut checker = hod_cel::Checker::new(hod_proto::DESCRIPTOR_SET).unwrap();
+    let Err(d) = hod_pipeline::compile("p.yaml", src, &mut checker) else {
+        panic!("compiled");
+    };
+    assert!(d.to_string().contains("steps.s.outputs.typo"), "{d}");
+}

@@ -508,6 +508,7 @@ impl Compiler<'_> {
                 }
                 self.not_a_guard(&m, &what, e.value.pos).then_some(m)
             });
+        self.unread_step = manifest.is_none() && entries.iter().any(|e| e.key == "uses");
         for f in &entries {
             match f.key.as_str() {
                 "id" => {

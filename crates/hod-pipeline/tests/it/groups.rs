@@ -473,6 +473,12 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
         &["a group file is a .yaml or .yml file"],
     ),
     (
+        "a file named only .yaml",
+        "  t:\n    from: ./.hod/jobs/.yaml\n",
+        &[],
+        &["a group file is a .yaml or .yml file"],
+    ),
+    (
         "a path listed twice, once unnormalised",
         "  t:\n    from: [./.hod/jobs/test.yaml, ./.hod//jobs/./test.yaml]\n",
         &[],

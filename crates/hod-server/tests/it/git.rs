@@ -389,3 +389,31 @@ async fn refuses_too_many_group_files() {
         "{err}"
     );
 }
+
+/// A link to a directory on the way to a group file (`.hod/jobs/ci -> .`)
+/// still brings the file it leads to.
+#[tokio::test]
+async fn fetches_a_group_file_through_a_link_to_its_own_directory() {
+    let pipeline = "version: 0\non: [push]\njobs:\n  t:\n    from: ./.hod/jobs/ci/test.yaml\n";
+    let test = "jobs:\n  unit:\n    steps: [{run: x}]\n";
+    let repo = Fixture::new(
+        "group-self-link",
+        &[
+            (".hod/pipeline.yaml", pipeline),
+            (".hod/jobs/test.yaml", test),
+        ],
+    );
+    std::os::unix::fs::symlink(".", repo.dir.join(".hod/jobs/ci")).unwrap();
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "--quiet", "-m", "link"]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let f = Git::new(&["file".into()])
+        .fetch_pipeline(&repo.url(), &sha, "")
+        .await
+        .unwrap();
+    use hod_pipeline::Files;
+    assert_eq!(
+        f.components.read(".hod/jobs/test.yaml").unwrap(),
+        Some(test.as_bytes().to_vec())
+    );
+}

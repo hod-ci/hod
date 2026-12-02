@@ -294,9 +294,6 @@ impl LogStream {
     }
 }
 
-/// Complete lines of `text`, after what is left in `partial`, each prefixed
-/// with the job's name padded to `width`. An unfinished last line stays in
-/// `partial`.
 /// Whether `--job wanted` picks the job `name`: the job itself, a matrix
 /// by its key (all its instances), or a job group or template by its key
 /// (all its jobs, `<key>/<job>`).
@@ -308,6 +305,9 @@ fn picks(wanted: &str, name: &str, matrix_of: Option<&str>) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Complete lines of `text`, after what is left in `partial`, each prefixed
+/// with the job's name padded to `width`. An unfinished last line stays in
+/// `partial`.
 pub(crate) fn prefix(job: &str, width: usize, text: &str, partial: &mut String) -> String {
     partial.push_str(text);
     let mut out = String::new();

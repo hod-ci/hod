@@ -4514,9 +4514,8 @@ impl ::serde::Serialize for GuardOwnedView {
 /// group's file (`from:`), comes from.
 #[derive(Clone, Debug, Default)]
 pub struct JobTemplateView<'a> {
-    /// The pipeline's job key that uses the template, or the group's key. A
-    /// group's jobs are named "\<key\>/\<job\>"; a template with one job names it
-    /// after the key, with several each is "\<key\>/\<job\>".
+    /// The pipeline's job key that uses the template, or the group's key.
+    /// Each of its jobs is named "\<key\>/\<job\>".
     ///
     /// Field 1: `key`
     pub key: &'a str,
@@ -4826,9 +4825,8 @@ impl JobTemplateOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// The pipeline's job key that uses the template, or the group's key. A
-    /// group's jobs are named "\<key\>/\<job\>"; a template with one job names it
-    /// after the key, with several each is "\<key\>/\<job\>".
+    /// The pipeline's job key that uses the template, or the group's key.
+    /// Each of its jobs is named "\<key\>/\<job\>".
     ///
     /// Field 1: `key`
     #[must_use]
