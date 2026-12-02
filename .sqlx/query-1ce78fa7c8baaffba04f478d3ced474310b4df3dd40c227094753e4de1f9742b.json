@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.project_id, p.name AS \"project?\", s.name, s.rule, s.version,\n                      s.created_by, s.updated_by, s.created_at, s.updated_at\n               FROM secrets s\n               LEFT JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id\n               WHERE s.org_id = $1 AND s.project_id IS NOT DISTINCT FROM $2 AND s.name = $3",
+  "query": "SELECT id, project_id, name, rule, components, pins::text AS \"pins!\", version, format,\n                      kek_id, wrapped_key, ciphertext\n               FROM secrets\n               WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
   "describe": {
     "columns": [
       {
@@ -27,17 +27,6 @@
       },
       {
         "ordinal": 2,
-        "name": "project?",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "projects",
-            "name": "name"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "rule",
         "type_info": "Text",
         "origin": {
@@ -59,7 +48,24 @@
         }
       },
       {
+        "ordinal": 4,
+        "name": "components",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "secrets",
+            "name": "components"
+          }
+        }
+      },
+      {
         "ordinal": 5,
+        "name": "pins!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -70,46 +76,46 @@
         }
       },
       {
-        "ordinal": 6,
-        "name": "created_by",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "secrets",
-            "name": "created_by"
-          }
-        }
-      },
-      {
         "ordinal": 7,
-        "name": "updated_by",
-        "type_info": "Text",
+        "name": "format",
+        "type_info": "Int2",
         "origin": {
           "Table": {
             "table": "secrets",
-            "name": "updated_by"
+            "name": "format"
           }
         }
       },
       {
         "ordinal": 8,
-        "name": "created_at",
-        "type_info": "Timestamptz",
+        "name": "kek_id",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "secrets",
-            "name": "created_at"
+            "name": "kek_id"
           }
         }
       },
       {
         "ordinal": 9,
-        "name": "updated_at",
-        "type_info": "Timestamptz",
+        "name": "wrapped_key",
+        "type_info": "Bytea",
         "origin": {
           "Table": {
             "table": "secrets",
-            "name": "updated_at"
+            "name": "wrapped_key"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "secrets",
+            "name": "ciphertext"
           }
         }
       }
@@ -124,9 +130,10 @@
     "nullable": [
       false,
       true,
-      true,
       false,
       false,
+      false,
+      null,
       false,
       false,
       false,
@@ -134,5 +141,5 @@
       false
     ]
   },
-  "hash": "5505f5dc2cc47acece69cb7d2ded02a9dc38c91c2d9e965de0a5599a7801625e"
+  "hash": "1ce78fa7c8baaffba04f478d3ced474310b4df3dd40c227094753e4de1f9742b"
 }

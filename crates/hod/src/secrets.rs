@@ -4,6 +4,7 @@
 //! argument, which shell history and `ps` would keep.
 
 use anyhow::Context as _;
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -105,6 +106,21 @@ pub(crate) struct SetArgs {
     /// Release it to any step granted it again
     #[arg(long)]
     no_components: bool,
+    /// With --component: steps get it only when their component's input
+    /// NAME is exactly VALUE (such as registry=https://npm.acme.internal/);
+    /// repeat for more inputs, or for more values of one. A component's
+    /// destination inputs with no pin take only their default [default:
+    /// the current pins]
+    #[arg(
+        long = "with",
+        value_name = "NAME=VALUE",
+        requires = "components",
+        conflicts_with = "no_with"
+    )]
+    with: Vec<String>,
+    /// Remove the input pins
+    #[arg(long)]
+    no_with: bool,
     #[command(flatten)]
     scope: ScopeArgs,
     #[command(flatten)]
@@ -161,10 +177,18 @@ pub(crate) fn run(cmd: SecretsCmd, server: &ServerArgs) -> Result<ExitCode> {
             } else {
                 Some(a.components)
             };
+            let pins = if a.no_with {
+                Some(BTreeMap::new())
+            } else if a.with.is_empty() {
+                None
+            } else {
+                Some(parse_pins(&a.with)?)
+            };
             let resp = api.request(api.put(&path).json(&SetSecret {
                 value,
                 rule: a.rule,
                 components,
+                pins,
             }))?;
             let created = resp.status() == reqwest::StatusCode::CREATED;
             let s: Secret = resp.json()?;
@@ -260,11 +284,38 @@ fn label(s: &Secret) -> String {
     }
 }
 
+/// `--with NAME=VALUE` pins, by input name.
+fn parse_pins(with: &[String]) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut pins: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for w in with {
+        let Some((name, value)) = w.split_once('=') else {
+            anyhow::bail!("--with {w}: NAME=VALUE, such as registry=https://npm.acme.internal/");
+        };
+        let values = pins.entry(name.to_string()).or_default();
+        if !values.iter().any(|v| v == value) {
+            values.push(value.to_string());
+        }
+    }
+    Ok(pins)
+}
+
+/// What a sealed secret is sealed to: its components, then its pins.
+fn sealed_to(s: &Secret) -> String {
+    if s.components.is_empty() {
+        return "-".into();
+    }
+    let mut out = s.components.join(", ");
+    for (input, values) in &s.pins {
+        out.push_str(&format!("; {input}={}", values.join("|")));
+    }
+    out
+}
+
 fn show_list(secrets: &[Secret], project: Option<&str>, now: OffsetDateTime) -> String {
     if secrets.is_empty() {
         return "no secrets\n".into();
     }
-    let rows: Vec<[String; 5]> = secrets
+    let rows: Vec<[String; 6]> = secrets
         .iter()
         .map(|s| {
             // An org-wide secret a project has its own of isn't what its
@@ -286,12 +337,16 @@ fn show_list(secrets: &[Secret], project: Option<&str>, now: OffsetDateTime) -> 
                 } else {
                     s.rule.clone()
                 },
+                sealed_to(s),
                 s.version.to_string(),
                 format!("{} ago", duration(now - s.updated_at)),
             ]
         })
         .collect();
-    table(["SECRET", "SCOPE", "RULE", "VERSION", "UPDATED"], &rows)
+    table(
+        ["SECRET", "SCOPE", "RULE", "SEALED TO", "VERSION", "UPDATED"],
+        &rows,
+    )
 }
 
 #[cfg(test)]

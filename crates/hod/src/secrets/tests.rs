@@ -5,6 +5,8 @@ fn secret(project: Option<&str>, name: &str, rule: &str) -> Secret {
         name: name.into(),
         project: project.map(Into::into),
         rule: rule.into(),
+        components: Vec::new(),
+        pins: BTreeMap::new(),
         version: 2,
         created_by: "admin".into(),
         updated_by: "admin".into(),
@@ -40,6 +42,40 @@ fn values_never_print() {
         value: v,
         rule: None,
         components: None,
+        pins: None,
     };
     assert!(!format!("{set:?}").contains("npm_"));
+}
+
+#[test]
+fn pins_parse_and_show() {
+    let pins = parse_pins(&[
+        "registry=https://a/".into(),
+        "registry=https://b/?x=1".into(),
+        "registry=https://a/".into(),
+        "scope=".into(),
+    ])
+    .unwrap();
+    assert_eq!(
+        pins,
+        BTreeMap::from([
+            (
+                "registry".to_string(),
+                vec!["https://a/".to_string(), "https://b/?x=1".to_string()]
+            ),
+            ("scope".to_string(), vec![String::new()]),
+        ])
+    );
+    assert!(parse_pins(&["registry".into()]).is_err());
+    let mut s = secret(None, "NPM_TOKEN", "");
+    assert_eq!(sealed_to(&s), "-");
+    s.components = vec!["hod/npm-publish".into()];
+    s.pins = BTreeMap::from([(
+        "registry".into(),
+        vec!["https://a/".into(), "https://b/".into()],
+    )]);
+    assert_eq!(
+        sealed_to(&s),
+        "hod/npm-publish; registry=https://a/|https://b/"
+    );
 }

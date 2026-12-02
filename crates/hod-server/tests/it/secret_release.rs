@@ -64,6 +64,7 @@ impl Fixture {
             sealed,
             rule: Some(rule.into()),
             components: None,
+            pins: None,
             by: "admin".into(),
         };
         let out = self.s.app.store.put_secret(org, put).await.unwrap();

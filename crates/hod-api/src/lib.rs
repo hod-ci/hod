@@ -1388,6 +1388,15 @@ pub struct Secret {
     /// A CEL rule over the run's `event` that must hold for the secret to
     /// be released, such as `event.is_default_branch`; empty for none.
     pub rule: String,
+    /// The published components whose steps alone get it, by name without
+    /// a version (`hod/deploy`): the seal (design/components.md,
+    /// section 8). Empty for any step granted it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<String>,
+    /// The values those steps may give their components' inputs, by input
+    /// name; a destination input with no pin takes only its default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pins: BTreeMap<String, Vec<String>>,
     /// Counts up with every new value.
     pub version: i32,
     /// Who created it.
@@ -1434,6 +1443,14 @@ pub struct SetSecret {
     /// a new secret).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<Vec<String>>,
+    /// The values steps running those components may give their inputs,
+    /// by input name (`{"registry": ["https://npm.acme.internal/"]}`); each
+    /// value exactly, several allowed. A component's destination inputs
+    /// with no pin take only their default. Empty for none; needs
+    /// `components` in the same request. Absent: the current ones stay
+    /// (none, for a new secret); setting `components` to none clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// `PATCH /api/v1/orgs/{org}/secrets/{name}` or

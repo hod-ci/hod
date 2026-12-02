@@ -9543,6 +9543,13 @@
           "updated_at"
         ],
         "properties": {
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The published components whose steps alone get it, by name without\na version (`hod/deploy`): the seal (design/components.md,\nsection 8). Empty for any step granted it."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -9555,6 +9562,19 @@
           "name": {
             "type": "string",
             "description": "Its name, as pipelines grant it (`secrets: [NAME]`)."
+          },
+          "pins": {
+            "type": "object",
+            "description": "The values those steps may give their components' inputs, by input\nname; a destination input with no pin takes only its default.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "project": {
             "type": [
@@ -9722,6 +9742,22 @@
               "type": "string"
             },
             "description": "The published components whose steps alone get it, by name without\na version (`hod/deploy`): the seal (design/components.md,\nsection 8). Empty for none. Absent: the current ones stay (none, for\na new secret)."
+          },
+          "pins": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The values steps running those components may give their inputs,\nby input name (`{\"registry\": [\"https://npm.acme.internal/\"]}`); each\nvalue exactly, several allowed. A component's destination inputs\nwith no pin take only their default. Empty for none; needs\n`components` in the same request. Absent: the current ones stay\n(none, for a new secret); setting `components` to none clears them.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "rule": {
             "type": [

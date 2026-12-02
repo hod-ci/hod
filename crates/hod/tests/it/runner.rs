@@ -1536,7 +1536,7 @@ async fn published_hello_and(
     std::fs::create_dir_all(dir.join("deploy")).unwrap();
     std::fs::write(
         dir.join("deploy/component.yaml"),
-        "name: deploy\nimage: alpine:3.22\nentrypoint: run.sh\nshell: sh\nneeds: {secrets: [DEPLOY]}\n",
+        "name: deploy\nimage: alpine:3.22\nentrypoint: run.sh\nshell: sh\ninputs:\n  target: {type: string, default: https://deploy.acme/, destination: true}\n  region: {type: string, default: eu, destination: true}\n  note: {type: string, default: \"\"}\nneeds: {secrets: [DEPLOY]}\n",
     )
     .unwrap();
     std::fs::write(dir.join("deploy/run.sh"), DEPLOY_SCRIPT).unwrap();
@@ -1799,7 +1799,13 @@ async fn a_sealed_secret_goes_only_to_its_component() {
     let r = hod_tls::client()
         .put(format!("{}/api/v1/orgs/acme/secrets/DEPLOY", s.url))
         .bearer_auth(TEST_TOKEN)
-        .json(&serde_json::json!({"value": "deploy-key-0123", "components": ["hod/deploy", "hod/hello"]}))
+        .json(&serde_json::json!({
+            "value": "deploy-key-0123",
+            "components": ["hod/deploy", "hod/hello"],
+            // The default and one more; region isn't pinned, so it takes
+            // only its default.
+            "pins": {"target": ["https://deploy.acme/", "https://alt.acme/"]},
+        }))
         .send()
         .await
         .unwrap();
@@ -1832,6 +1838,26 @@ async fn a_sealed_secret_goes_only_to_its_component() {
         ),
         (
             job("      - uses: hod/hello@v1\n        secrets: [DEPLOY]\n"),
+            Some(ReasonCode::Config),
+        ),
+        // The seal pins where the secret goes: a pinned value, or a
+        // destination's default when the secret pins none.
+        (
+            job(&format!("{deploy}        with: {{target: https://alt.acme/, note: anything}}\n")),
+            None,
+        ),
+        (
+            job(&format!("{deploy}        with: {{target: https://deploy.evil/}}\n")),
+            Some(ReasonCode::Secret),
+        ),
+        (
+            job(&format!("{deploy}        with: {{region: us}}\n")),
+            Some(ReasonCode::Secret),
+        ),
+        (
+            job(&format!(
+                "      - id: t\n        run: echo https://alt.acme/ >$HOD_OUTPUTS/t\n        outputs: {{t: string}}\n{deploy}        with: {{target: \"${{{{ steps.t.outputs.t }}}}\"}}\n"
+            )),
             Some(ReasonCode::Config),
         ),
     ]

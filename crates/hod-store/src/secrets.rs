@@ -29,6 +29,11 @@ pub struct Secret {
     /// The CEL rule over the run's event that must hold for the secret to
     /// be released; empty for none.
     pub rule: String,
+    /// The published components whose steps alone get it (the seal);
+    /// empty for any step granted it.
+    pub components: Vec<String>,
+    /// The values those steps may give their components' inputs.
+    pub pins: Pins,
     /// Counts up with every value.
     pub version: i32,
     /// Who created it.
@@ -91,6 +96,8 @@ pub struct SealedRow {
     /// the seal (design/components.md, section 8). Empty for any step
     /// granted it.
     pub components: Vec<String>,
+    /// The values those steps may give their components' inputs.
+    pub pins: Pins,
     /// The value.
     pub sealed: Sealed,
 }
@@ -112,8 +119,22 @@ pub struct PutSecret {
     /// New components it's sealed to; `None` keeps the current ones (none,
     /// when creating).
     pub components: Option<Vec<String>>,
+    /// New input pins; `None` keeps the current ones (none, when creating).
+    pub pins: Option<Pins>,
     /// Who sets it.
     pub by: String,
+}
+
+/// A sealed secret's input pins: an input's name to the values its steps
+/// may give it (design/components.md, section 8).
+pub type Pins = std::collections::BTreeMap<String, Vec<String>>;
+
+fn pins_from_db(text: &str) -> Pins {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+fn pins_to_db(pins: &Pins) -> String {
+    serde_json::to_string(pins).unwrap_or_else(|_| "{}".into())
 }
 
 /// The version a value is sealed for, after `expected`.
@@ -176,8 +197,9 @@ impl Store {
         let Some(expected) = p.expected else {
             let id = sqlx::query_scalar!(
                 r#"INSERT INTO secrets (org_id, project_id, name, rule, version, format, kek_id,
-                                        wrapped_key, ciphertext, created_by, updated_by, components)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
+                                        wrapped_key, ciphertext, created_by, updated_by, components,
+                                        pins)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12::text::jsonb)
                    ON CONFLICT (org_id, project_id, name) DO NOTHING
                    RETURNING id"#,
                 org.0,
@@ -190,7 +212,8 @@ impl Store {
                 p.sealed.wrapped_key,
                 p.sealed.ciphertext,
                 p.by,
-                &p.components.clone().unwrap_or_default()
+                &p.components.clone().unwrap_or_default(),
+                pins_to_db(&p.pins.clone().unwrap_or_default())
             )
             .fetch_optional(&self.pool)
             .await?;
@@ -203,7 +226,8 @@ impl Store {
             r#"UPDATE secrets
                SET version = $5, format = $6, kek_id = $7, wrapped_key = $8, ciphertext = $9,
                    rule = coalesce($10, rule), updated_by = $11, updated_at = hod_now(),
-                   components = coalesce($12, components)
+                   components = coalesce($12, components),
+                   pins = coalesce($13::text::jsonb, pins)
                WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3
                  AND version = $4"#,
             org.0,
@@ -217,7 +241,8 @@ impl Store {
             p.sealed.ciphertext,
             p.rule,
             p.by,
-            p.components.as_deref()
+            p.components.as_deref(),
+            p.pins.as_ref().map(pins_to_db)
         )
         .execute(&self.pool)
         .await?
@@ -284,8 +309,8 @@ impl Store {
         name: &str,
     ) -> Result<Option<Secret>> {
         let r = sqlx::query!(
-            r#"SELECT s.id, s.project_id, p.name AS "project?", s.name, s.rule, s.version,
-                      s.created_by, s.updated_by, s.created_at, s.updated_at
+            r#"SELECT s.id, s.project_id, p.name AS "project?", s.name, s.rule, s.components,
+                      s.pins::text AS "pins!", s.version, s.created_by, s.updated_by, s.created_at, s.updated_at
                FROM secrets s
                LEFT JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id
                WHERE s.org_id = $1 AND s.project_id IS NOT DISTINCT FROM $2 AND s.name = $3"#,
@@ -301,6 +326,8 @@ impl Store {
             project: r.project,
             name: r.name,
             rule: r.rule,
+            components: r.components,
+            pins: pins_from_db(&r.pins),
             version: r.version,
             created_by: r.created_by,
             updated_by: r.updated_by,
@@ -314,8 +341,8 @@ impl Store {
     /// by project and name.
     pub async fn list_secrets(&self, org: OrgId, project: Option<Uuid>) -> Result<Vec<Secret>> {
         let rows = sqlx::query!(
-            r#"SELECT s.id, s.project_id, p.name AS "project?", s.name, s.rule, s.version,
-                      s.created_by, s.updated_by, s.created_at, s.updated_at
+            r#"SELECT s.id, s.project_id, p.name AS "project?", s.name, s.rule, s.components,
+                      s.pins::text AS "pins!", s.version, s.created_by, s.updated_by, s.created_at, s.updated_at
                FROM secrets s
                LEFT JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id
                WHERE s.org_id = $1
@@ -334,6 +361,8 @@ impl Store {
                 project: r.project,
                 name: r.name,
                 rule: r.rule,
+                components: r.components,
+                pins: pins_from_db(&r.pins),
                 version: r.version,
                 created_by: r.created_by,
                 updated_by: r.updated_by,
@@ -351,9 +380,10 @@ impl Store {
         name: &str,
     ) -> Result<Option<SealedRow>> {
         let r = sqlx::query!(
-            "SELECT id, project_id, name, rule, components, version, format, kek_id, wrapped_key, ciphertext
-             FROM secrets
-             WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
+            r#"SELECT id, project_id, name, rule, components, pins::text AS "pins!", version, format,
+                      kek_id, wrapped_key, ciphertext
+               FROM secrets
+               WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3"#,
             org.0,
             project_id,
             name
@@ -367,6 +397,7 @@ impl Store {
             name: r.name,
             rule: r.rule,
             components: r.components,
+            pins: pins_from_db(&r.pins),
             version: r.version,
             sealed: Sealed {
                 format: r.format,
@@ -438,6 +469,7 @@ impl Store {
                 rule: r.rule,
                 // Rotation rewraps keys; it never releases the value.
                 components: Vec::new(),
+                pins: Pins::new(),
                 version: r.version,
                 sealed: Sealed {
                     format: r.format,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.project_id, p.name AS \"project?\", s.name, s.rule, s.version,\n                      s.created_by, s.updated_by, s.created_at, s.updated_at\n               FROM secrets s\n               LEFT JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id\n               WHERE s.org_id = $1\n                 AND ($2::uuid IS NULL OR s.project_id IS NULL OR s.project_id = $2)\n               ORDER BY p.name NULLS FIRST, s.name",
+  "query": "SELECT s.id, s.project_id, p.name AS \"project?\", s.name, s.rule, s.components,\n                      s.pins::text AS \"pins!\", s.version, s.created_by, s.updated_by, s.created_at, s.updated_at\n               FROM secrets s\n               LEFT JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id\n               WHERE s.org_id = $1\n                 AND ($2::uuid IS NULL OR s.project_id IS NULL OR s.project_id = $2)\n               ORDER BY p.name NULLS FIRST, s.name",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,23 @@
       },
       {
         "ordinal": 5,
+        "name": "components",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "secrets",
+            "name": "components"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "pins!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -70,7 +87,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "created_by",
         "type_info": "Text",
         "origin": {
@@ -81,7 +98,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "updated_by",
         "type_info": "Text",
         "origin": {
@@ -92,7 +109,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +120,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -127,11 +144,13 @@
       false,
       false,
       false,
+      null,
+      false,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "31f339269f3281312a4374d7f3f32e2b77b377fde46c4d022e5ffc0ccc4170dd"
+  "hash": "e1a64f9485d5e1fae9a67ddfc50282a7461673dc130b0e92d3ed8464c9e69684"
 }

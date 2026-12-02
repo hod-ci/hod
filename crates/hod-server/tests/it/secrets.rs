@@ -84,6 +84,7 @@ async fn store_values(store: &Store, keys: &Keyring, org: OrgId, project: Uuid) 
             sealed,
             rule: None,
             components: None,
+            pins: None,
             by: "admin".into(),
         };
         assert_eq!(
@@ -270,6 +271,7 @@ async fn a_value_moved_to_another_secret_does_not_open() {
                 sealed: decoy,
                 rule: None,
                 components: None,
+                pins: None,
                 by: "admin".into(),
             },
         )
@@ -591,4 +593,67 @@ async fn without_a_key_the_server_stores_no_secrets() {
     assert_eq!(r.status(), 503);
     assert!(r.text().await.unwrap().contains("hod-server generate-key"));
     task.abort();
+}
+
+/// Input pins come with the seal, are checked, show in the secret, stay
+/// when a new value names none, and go with the seal.
+#[tokio::test]
+async fn pins_come_and_go_with_the_seal() {
+    use reqwest::Method;
+    let Some(s) = hod_server::testing::TestServer::start().await else {
+        return;
+    };
+    let path = "/orgs/acme/secrets/NPM_TOKEN";
+    let value = "npm_s3cr3t-value-0123456789";
+    let put = async |body: serde_json::Value, status: u16| -> String {
+        let mut b = serde_json::json!({ "value": value });
+        for (k, v) in body.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        let (got, text) = call(&s, Method::PUT, path, Some(b)).await;
+        assert_eq!(got, status, "{text}");
+        text
+    };
+    let secret = |text: String| -> hod_api::Secret { serde_json::from_str(&text).unwrap() };
+    // Pins without components pin nothing.
+    let e = put(
+        serde_json::json!({"pins": {"registry": ["https://a/"]}}),
+        400,
+    )
+    .await;
+    assert!(e.contains("give components too"), "{e}");
+    for (pins, why) in [
+        (serde_json::json!({"1x": ["a"]}), "isn't an input name"),
+        (serde_json::json!({"registry": []}), "one to 32 values"),
+        (
+            serde_json::json!({"registry": [" https://a/"]}),
+            "compared exactly",
+        ),
+    ] {
+        let e = put(
+            serde_json::json!({"components": ["hod/npm-publish"], "pins": pins}),
+            400,
+        )
+        .await;
+        assert!(e.contains(why), "{e}");
+    }
+    let s1 = secret(
+        put(
+            serde_json::json!({
+                "components": ["hod/npm-publish"],
+                "pins": {"registry": ["https://npm.acme.internal/"], "scope": [""]},
+            }),
+            201,
+        )
+        .await,
+    );
+    assert_eq!(s1.components, ["hod/npm-publish"]);
+    assert_eq!(s1.pins["registry"], ["https://npm.acme.internal/"]);
+    assert_eq!(s1.pins["scope"], [""]);
+    // A new value alone keeps the seal and its pins.
+    let s2 = secret(put(serde_json::json!({}), 200).await);
+    assert_eq!((s2.components, s2.pins), (s1.components, s1.pins));
+    // No components: no seal, no pins.
+    let s3 = secret(put(serde_json::json!({"components": []}), 200).await);
+    assert!(s3.components.is_empty() && s3.pins.is_empty(), "{s3:?}");
 }

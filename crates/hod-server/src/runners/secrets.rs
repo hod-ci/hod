@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use hod_api::ReasonCode;
-use hod_pipeline::{Pipeline, Tri, VarValues, ir};
+use hod_pipeline::{Context, Pipeline, Tri, VarValues, ir};
 use hod_runner_proto::hod::runner::v1 as rp;
 use hod_store::OrgId;
 use hod_store::secrets::{Release, SealedRow};
@@ -47,7 +47,10 @@ pub(super) async fn release(
         code: ReasonCode::Expression,
         message: format!("vars: {e}"),
     })?;
-    let grants = granted(job, &vars);
+    let ctx = job
+        .pipeline
+        .context(Some(job.def), job.event, &vars, Some(job.results));
+    let grants = granted(job, &ctx);
     let Some((first, _)) = grants.iter().next() else {
         return Ok(Default::default());
     };
@@ -93,7 +96,7 @@ pub(super) async fn release(
             )));
         }
         if !row.components.is_empty() {
-            sealed(app, job, name, steps, &row.components).await?;
+            sealed(app, job, &ctx, &row, steps).await?;
         }
         // The context is what this lookup asked for: a row copied into
         // another secret fails to open.
@@ -149,15 +152,12 @@ pub(super) async fn record(app: &App, org: OrgId, releases: &[Release]) -> Resul
 /// earlier steps (`steps.<id>`) is unknown here and may run, so it gets its
 /// secrets and the job process decides. A step's `if:` that doesn't
 /// evaluate fails the job there, as `expression`.
-fn granted(job: &Job<'_>, vars: &VarValues) -> BTreeMap<String, Vec<usize>> {
-    let ctx = job
-        .pipeline
-        .context(Some(job.def), job.event, vars, Some(job.results));
+fn granted(job: &Job<'_>, ctx: &Context) -> BTreeMap<String, Vec<usize>> {
     let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, step) in job.def.steps.iter().enumerate() {
         if step.secrets.is_empty()
             || !matches!(
-                job.pipeline.condition(step.condition.as_option(), &ctx),
+                job.pipeline.condition(step.condition.as_option(), ctx),
                 Ok(Tri::True | Tri::Unknown)
             )
         {
@@ -220,10 +220,11 @@ fn granted_to(name: &str, steps: &[usize], def: &ir::Job) -> String {
 async fn sealed(
     app: &App,
     job: &Job<'_>,
-    name: &str,
+    ctx: &Context,
+    row: &SealedRow,
     steps: &[usize],
-    to: &[String],
 ) -> Result<(), Refusal> {
+    let (name, to) = (row.name.as_str(), row.components.as_slice());
     let policy = crate::components::policy(app, job.org)
         .await
         .map_err(|e| Refusal::setup(e.0))?;
@@ -271,6 +272,91 @@ async fn sealed(
                     to.join(" or ")
                 ),
             });
+        }
+        if let Some(c) = step.component.as_option() {
+            pinned(job, ctx, row, i, step, c)?;
+        }
+    }
+    Ok(())
+}
+
+/// A sealed step's inputs that say where its component sends things: each
+/// of the component's destinations, and every input the secret pins, must
+/// hold a value the secret pins, or else, for a destination with no pin,
+/// its default. Values must be known now, before the job runs: one that
+/// reads earlier steps is refused.
+fn pinned(
+    job: &Job<'_>,
+    ctx: &Context,
+    row: &SealedRow,
+    i: usize,
+    step: &ir::Step,
+    c: &ir::Component,
+) -> Result<(), Refusal> {
+    let name = &row.name;
+    let step_label = format!("step {} ({})", i + 1, step.name);
+    let mut inputs: Vec<(&str, Option<&str>)> = c
+        .destinations
+        .iter()
+        .map(|d| (d.name.as_str(), d.default.as_deref()))
+        .collect();
+    for input in row.pins.keys() {
+        if !inputs.iter().any(|(n, _)| n == input) && c.inputs.iter().any(|x| &x.name == input) {
+            inputs.push((input.as_str(), None));
+        }
+    }
+    for (input, default) in inputs {
+        let allowed: Vec<&str> = match (row.pins.get(input), default) {
+            (Some(pins), _) => pins.iter().map(String::as_str).collect(),
+            (None, Some(d)) => vec![d],
+            (None, None) => {
+                return Err(Refusal {
+                    code: ReasonCode::Config,
+                    message: format!(
+                        "{step_label} gets secret {name}, which is sealed to {}, and input {input} says where {} sends it, but the secret pins no value for it and the component has no default; pin it: hod secret set {name} --component {} --with {input}=<value>",
+                        c.origin,
+                        c.origin,
+                        row.components.join(" --component ")
+                    ),
+                });
+            }
+        };
+        let value = match step.with.get(input) {
+            Some(t) => match job.pipeline.template(Some(t), ctx) {
+                Ok((v, true)) => v,
+                Ok((_, false)) => {
+                    return Err(Refusal {
+                        code: ReasonCode::Config,
+                        message: format!(
+                            "{step_label} gets secret {name}, sealed to {}: its with: {input} reads earlier steps, so it can't be checked against the secret's pins before the job runs; give it a value known when the job starts",
+                            c.origin
+                        ),
+                    });
+                }
+                Err(e) => {
+                    return Err(Refusal {
+                        code: ReasonCode::Expression,
+                        message: format!("{step_label}: with: {input}: {e}"),
+                    });
+                }
+            },
+            None => String::new(),
+        };
+        if !allowed.contains(&value.as_str()) {
+            let what = if row.pins.contains_key(input) {
+                "pins it to"
+            } else {
+                "takes only the component's default"
+            };
+            return Err(denied(format!(
+                "secret {name} is released to {} only with {input} one of the values the secret allows ({what} {}), and {step_label} sets {value:?}",
+                c.origin,
+                allowed
+                    .iter()
+                    .map(|v| format!("{v:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
         }
     }
     Ok(())

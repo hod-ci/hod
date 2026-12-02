@@ -400,6 +400,41 @@ fn check_component(c: &str, prefixes: &hod_oci::Prefixes) -> Result<(), ApiError
     }
 }
 
+/// Input pins: input names, each with one or more exact values.
+fn check_pins(pins: &std::collections::BTreeMap<String, Vec<String>>) -> Result<(), ApiError> {
+    const MAX_INPUTS: usize = 32;
+    const MAX_VALUES: usize = 32;
+    const MAX_LEN: usize = 2048;
+    if pins.len() > MAX_INPUTS {
+        return Err(ApiError::bad_request(format!(
+            "pins: at most {MAX_INPUTS} inputs"
+        )));
+    }
+    for (input, values) in pins {
+        let ident = input.len() <= 64
+            && input.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && input.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !ident {
+            return Err(ApiError::bad_request(format!(
+                "pins: {input:?} isn't an input name: letters, digits and _, not starting with a digit"
+            )));
+        }
+        if values.is_empty() || values.len() > MAX_VALUES {
+            return Err(ApiError::bad_request(format!(
+                "pins: {input}: one to {MAX_VALUES} values"
+            )));
+        }
+        for v in values {
+            if v.len() > MAX_LEN || v.trim() != v || v.contains('\n') {
+                return Err(ApiError::bad_request(format!(
+                    "pins: {input}: {v:?}: a value is one line of at most {MAX_LEN} bytes, with no spaces around it; it's compared exactly"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Type-checks a rule: a bool over `event`, cheap enough to evaluate.
 async fn check_rule(rule: &str) -> Result<(), ApiError> {
     if rule.is_empty() {
@@ -478,6 +513,22 @@ async fn set(
             check_component(c, &prefixes)?;
         }
     }
+    // Pins without the seal would pin nothing: they come with components,
+    // and go when the seal does.
+    let pins = match (&req.components, req.pins) {
+        (Some(cs), _) if cs.is_empty() => Some(Default::default()),
+        (_, Some(p)) if p.is_empty() => Some(p),
+        (Some(_), Some(p)) => {
+            check_pins(&p)?;
+            Some(p)
+        }
+        (None, Some(_)) => {
+            return Err(ApiError::bad_request(
+                "pins come with the components they pin: give components too",
+            ));
+        }
+        (_, None) => None,
+    };
     for _ in 0..ATTEMPTS {
         let expected = app.store.secret_version(org, project, name).await?;
         let ctx = SecretContext {
@@ -497,6 +548,7 @@ async fn set(
             sealed,
             rule: rule.clone(),
             components: req.components.clone(),
+            pins: pins.clone(),
             by: w.by.clone(),
         };
         let status = match app.store.put_secret(org, put).await? {
@@ -546,6 +598,8 @@ fn to_api(s: hod_store::secrets::Secret) -> Secret {
         name: s.name,
         project: s.project,
         rule: s.rule,
+        components: s.components,
+        pins: s.pins,
         version: s.version,
         created_by: s.created_by,
         updated_by: s.updated_by,
