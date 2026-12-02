@@ -110,7 +110,7 @@ pub(crate) struct SetArgs {
     /// NAME is exactly VALUE (such as registry=https://npm.acme.internal/);
     /// repeat for more inputs, or for more values of one. A component's
     /// destination inputs with no pin take only their default [default:
-    /// the current pins]
+    /// none with --component, else the current pins]
     #[arg(
         long = "with",
         value_name = "NAME=VALUE",

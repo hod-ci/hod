@@ -9748,7 +9748,7 @@
               "object",
               "null"
             ],
-            "description": "The values steps running those components may give their inputs,\nby input name (`{\"registry\": [\"https://npm.acme.internal/\"]}`); each\nvalue exactly, several allowed. A component's destination inputs\nwith no pin take only their default. Empty for none; needs\n`components` in the same request. Absent: the current ones stay\n(none, for a new secret); setting `components` to none clears them.",
+            "description": "The values steps running those components may give their inputs,\nby input name (`{\"registry\": [\"https://npm.acme.internal/\"]}`); each\nvalue exactly, several allowed. A component's destination inputs\nwith no pin take only their default. Empty for none; needs\n`components` in the same request. Absent: with `components`, none;\nwithout, the current ones stay (none, for a new secret).",
             "additionalProperties": {
               "type": "array",
               "items": {

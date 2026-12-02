@@ -653,6 +653,10 @@ async fn pins_come_and_go_with_the_seal() {
     // A new value alone keeps the seal and its pins.
     let s2 = secret(put(serde_json::json!({}), 200).await);
     assert_eq!((s2.components, s2.pins), (s1.components, s1.pins));
+    // New components without pins: the old pins don't carry over.
+    let s4 = secret(put(serde_json::json!({"components": ["hod/deploy"]}), 200).await);
+    assert_eq!(s4.components, ["hod/deploy"]);
+    assert!(s4.pins.is_empty(), "{s4:?}");
     // No components: no seal, no pins.
     let s3 = secret(put(serde_json::json!({"components": []}), 200).await);
     assert!(s3.components.is_empty() && s3.pins.is_empty(), "{s3:?}");

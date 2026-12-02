@@ -514,7 +514,8 @@ async fn set(
         }
     }
     // Pins without the seal would pin nothing: they come with components,
-    // and go when the seal does.
+    // and new components without pins clear them, so pins set for one
+    // component's inputs never carry over to another's of the same name.
     let pins = match (&req.components, req.pins) {
         (Some(cs), _) if cs.is_empty() => Some(Default::default()),
         (_, Some(p)) if p.is_empty() => Some(p),
@@ -527,7 +528,8 @@ async fn set(
                 "pins come with the components they pin: give components too",
             ));
         }
-        (_, None) => None,
+        (Some(_), None) => Some(Default::default()),
+        (None, None) => None,
     };
     for _ in 0..ATTEMPTS {
         let expected = app.store.secret_version(org, project, name).await?;

@@ -129,8 +129,10 @@ pub struct PutSecret {
 /// may give it (design/components.md, section 8).
 pub type Pins = std::collections::BTreeMap<String, Vec<String>>;
 
-fn pins_from_db(text: &str) -> Pins {
-    serde_json::from_str(text).unwrap_or_default()
+/// Pins from their `jsonb` column. Ones that don't parse are an error, not
+/// "no pins", which would let sealed steps set those inputs freely.
+fn pins_from_db(text: &str) -> Result<Pins> {
+    serde_json::from_str(text).map_err(|e| crate::Error::Corrupt(format!("secret pins: {e}")))
 }
 
 fn pins_to_db(pins: &Pins) -> String {
@@ -320,14 +322,17 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(r.map(|r| Secret {
+        let Some(r) = r else {
+            return Ok(None);
+        };
+        Ok(Some(Secret {
             id: r.id,
             project_id: r.project_id,
             project: r.project,
             name: r.name,
             rule: r.rule,
             components: r.components,
-            pins: pins_from_db(&r.pins),
+            pins: pins_from_db(&r.pins)?,
             version: r.version,
             created_by: r.created_by,
             updated_by: r.updated_by,
@@ -353,23 +358,24 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| Secret {
-                id: r.id,
-                project_id: r.project_id,
-                project: r.project,
-                name: r.name,
-                rule: r.rule,
-                components: r.components,
-                pins: pins_from_db(&r.pins),
-                version: r.version,
-                created_by: r.created_by,
-                updated_by: r.updated_by,
-                created_at: r.created_at,
-                updated_at: r.updated_at,
+        rows.into_iter()
+            .map(|r| {
+                Ok(Secret {
+                    id: r.id,
+                    project_id: r.project_id,
+                    project: r.project,
+                    name: r.name,
+                    rule: r.rule,
+                    components: r.components,
+                    pins: pins_from_db(&r.pins)?,
+                    version: r.version,
+                    created_by: r.created_by,
+                    updated_by: r.updated_by,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// A secret's sealed value, to open.
@@ -390,14 +396,17 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(r.map(|r| SealedRow {
+        let Some(r) = r else {
+            return Ok(None);
+        };
+        Ok(Some(SealedRow {
             org,
             id: r.id,
             project_id: r.project_id,
             name: r.name,
             rule: r.rule,
             components: r.components,
-            pins: pins_from_db(&r.pins),
+            pins: pins_from_db(&r.pins)?,
             version: r.version,
             sealed: Sealed {
                 format: r.format,

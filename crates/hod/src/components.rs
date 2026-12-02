@@ -901,9 +901,9 @@ fn review(before: Option<&Yaml>, after: &Yaml) -> Vec<String> {
             None => out.push(format!(
                 "input {name} is no longer a destination: sealed steps may now set it to anything"
             )),
-            Some((_, d)) if d != default => out.push(format!(
-                "destination {name}'s default changed to {}: sealed steps with no pin now send there",
-                d.as_deref().unwrap_or("none")
+            // A default removed only narrows: with no pin, the seal refuses.
+            Some((_, Some(d))) if default.as_ref() != Some(d) => out.push(format!(
+                "destination {name}'s default changed to {d}: sealed steps with no pin now send there"
             )),
             Some(_) => {}
         }

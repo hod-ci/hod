@@ -287,6 +287,11 @@ fn guard_work(
             let value = eval
                 .input(t, "string", &BTreeMap::new())
                 .map_err(|e| (ReasonCode::Expression, format!("{}: {e}", what())))?;
+            // An optional input left empty names no host: the component
+            // talks to its own default, from its literal network: list.
+            if value.trim().is_empty() {
+                continue;
+            }
             let host = hod_pipeline::input_host(&value).map_err(|e| {
                 (
                     ReasonCode::Expression,

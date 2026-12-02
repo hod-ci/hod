@@ -3000,6 +3000,12 @@ export interface components {
      */
     Secret: {
       /**
+       * @description The published components whose steps alone get it, by name without
+       *     a version (`hod/deploy`): the seal (design/components.md,
+       *     section 8). Empty for any step granted it.
+       */
+      components?: string[]
+      /**
        * Format: date-time
        * @description When it was created.
        */
@@ -3008,6 +3014,13 @@ export interface components {
       created_by: string
       /** @description Its name, as pipelines grant it (`secrets: [NAME]`). */
       name: string
+      /**
+       * @description The values those steps may give their components' inputs, by input
+       *     name; a destination input with no pin takes only its default.
+       */
+      pins?: {
+        [key: string]: string[]
+      }
       /**
        * @description Its project; absent for an org-wide secret, which every project of
        *     the org sees unless the project has one of the same name.
@@ -3106,6 +3119,17 @@ export interface components {
        *     a new secret).
        */
       components?: string[] | null
+      /**
+       * @description The values steps running those components may give their inputs,
+       *     by input name (`{"registry": ["https://npm.acme.internal/"]}`); each
+       *     value exactly, several allowed. A component's destination inputs
+       *     with no pin take only their default. Empty for none; needs
+       *     `components` in the same request. Absent: with `components`, none;
+       *     without, the current ones stay (none, for a new secret).
+       */
+      pins?: {
+        [key: string]: string[]
+      } | null
       /**
        * @description A new rule, as in [`Secret::rule`]; empty for none. Absent: the
        *     current rule stays (none, for a new secret).
