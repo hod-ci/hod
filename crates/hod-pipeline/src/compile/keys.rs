@@ -53,6 +53,13 @@ pub const JOB_FUTURE: &[&str] = &["environment", "resources", "checkout", "post"
 /// A job that uses a template: the keys its caller may set.
 pub const CALLER_KEYS: &[&str] = &["uses", "with", "needs", "if", "matrix", "secrets"];
 
+/// A job with `from:`, a job group: the keys its entry may set
+/// (design/job-groups.md).
+pub const GROUP_KEYS: &[&str] = &["from", "needs", "if", "matrix"];
+
+/// The top level of a group file under `.hod/jobs/`.
+pub const GROUP_FILE_KEYS: &[&str] = &["jobs"];
+
 /// A step.
 pub const STEP_KEYS: &[&str] = &[
     "id",

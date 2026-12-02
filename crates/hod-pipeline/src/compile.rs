@@ -3,6 +3,7 @@
 mod component;
 mod exprs;
 mod failure;
+mod group;
 mod guards;
 mod jobs;
 pub mod keys;
@@ -33,6 +34,7 @@ use yaml_rust2::scanner::TScalarStyle;
 
 pub use component::{component_refs, export_problem, published_refs, published_refs_with};
 pub use failure::parse_duration;
+pub use group::{MAX_GROUP_FILE_BYTES, MAX_GROUP_FILES, group_path};
 pub use services::is_service_name;
 
 /// Most attempts one `retry:` rule may add (Buildkite's limit).
@@ -153,6 +155,9 @@ pub fn compile(
         job_names: Vec::new(),
         job_outputs: HashMap::new(),
         templates: HashMap::new(),
+        groups: HashMap::new(),
+        group_files: HashMap::new(),
+        siblings: None,
         tmpl: None,
         evaluator: None,
     };
@@ -162,7 +167,10 @@ pub fn compile(
             p.source_path = path.to_string();
             Ok(p)
         }
-        _ => Err(c.diags),
+        _ => {
+            c.diags.merge_repeats();
+            Err(c.diags)
+        }
     }
 }
 
@@ -191,6 +199,15 @@ struct Compiler<'a> {
     /// The pipeline's jobs that use a template, by key: the template and
     /// the jobs it makes, read before any job is compiled.
     templates: HashMap<String, template::Call>,
+    /// The pipeline's job groups (`from:`), by key, read before any job is
+    /// compiled.
+    groups: HashMap<String, group::Group>,
+    /// The group files read so far, by path with links followed; `None` if
+    /// one had problems (reported once).
+    group_files: HashMap<String, Option<Rc<group::GroupFile>>>,
+    /// While a group's or a template's jobs compile: their short names, to
+    /// the pipeline's, for `jobs.<short>` in expressions.
+    siblings: Option<Rc<HashMap<String, String>>>,
     /// While a template's job is compiled: what its expressions may read.
     tmpl: Option<Rc<template::Scope>>,
     /// Evaluates matrix jobs' `runs-on`, made when first needed.
@@ -244,10 +261,11 @@ impl Compiler<'_> {
         // Job names first, for suggestions in expressions that name jobs,
         // and their outputs, for the jobs that need them. Problems with
         // either are reported when the job itself is compiled.
-        // A job that uses a template stands for the jobs it makes.
+        // A job that uses a template, or a group, stands for the jobs it
+        // makes.
         if let Some(e) = get("jobs") {
             for job in self.mapping(&e.value, "jobs") {
-                if self.template_names(&job) {
+                if self.group_names(&job) || self.template_names(&job) {
                     continue;
                 }
                 self.job_outputs

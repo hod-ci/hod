@@ -50,6 +50,59 @@ impl Diagnostics {
         });
     }
 
+    /// Like [`Self::add`], in the file `path` (`None`: the pipeline file).
+    #[cfg(feature = "compile")]
+    pub(crate) fn add_in(&mut self, path: Option<String>, pos: Pos, message: impl Into<String>) {
+        self.items.push(Diagnostic {
+            line: pos.line,
+            column: pos.column,
+            message: message.into(),
+            path,
+        });
+    }
+
+    /// Merges repeats of one problem in a file that several groups or
+    /// templates use: the file is compiled once for each, and its problems
+    /// differ only in the job's name (`job lint-pr/clippy: …`,
+    /// `job lint-main/clippy: …`). The first is kept and names the others.
+    #[cfg(feature = "compile")]
+    pub(crate) fn merge_repeats(&mut self) {
+        /// `job <group>/<job>: <rest>` as (`<group>/<job>`, `<job>: <rest>`).
+        fn parts(m: &str) -> Option<(&str, &str)> {
+            let rest = m.strip_prefix("job ")?;
+            let (name, _) = rest.split_once(": ")?;
+            let (group, _) = name.split_once('/')?;
+            Some((name, &rest[group.len() + 1..]))
+        }
+        let mut out: Vec<Diagnostic> = Vec::new();
+        let mut also: Vec<Vec<String>> = Vec::new();
+        for d in std::mem::take(&mut self.items) {
+            let key = d.path.as_ref().and_then(|_| parts(&d.message));
+            if let Some((name, key)) = key
+                && let Some(i) = out.iter().position(|o| {
+                    o.path == d.path
+                        && o.line == d.line
+                        && o.column == d.column
+                        && parts(&o.message).is_some_and(|(_, k)| k == key)
+                })
+            {
+                let name = name.to_string();
+                if !also[i].contains(&name) {
+                    also[i].push(name);
+                }
+                continue;
+            }
+            out.push(d);
+            also.push(Vec::new());
+        }
+        for (d, also) in out.iter_mut().zip(also) {
+            if !also.is_empty() {
+                d.message = format!("{} (also in job {})", d.message, also.join(", "));
+            }
+        }
+        self.items = out;
+    }
+
     /// Whether there are no problems.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()

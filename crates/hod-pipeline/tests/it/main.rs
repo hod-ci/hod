@@ -11,6 +11,7 @@
 
 mod compile;
 mod components;
+mod groups;
 mod guards;
 mod plan;
 mod props;

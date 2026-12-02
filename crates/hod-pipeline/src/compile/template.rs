@@ -59,22 +59,50 @@ pub(super) struct InputInfo {
     pub reads_jobs: bool,
 }
 
-/// One of a template's jobs, as a pipeline job makes it.
-pub(super) struct Job<'a> {
-    /// Its name in the pipeline: the caller's key, or `<key>/<job>`.
+/// One of a template's or a group's jobs, as the pipeline job that makes
+/// it (its caller) sets it up.
+pub(super) struct Caller<'a> {
+    /// Its name in the pipeline: `<key>/<job>`, or for a one-job template
+    /// the caller's key.
     pub name: String,
-    pub template: ir::JobTemplate,
-    /// The template's job names, to the pipeline's.
+    /// Where it comes from, for `hod plan`.
+    pub origin: ir::JobTemplate,
+    /// Its siblings' short names, to the pipeline's.
     pub siblings: &'a HashMap<String, String>,
     pub caller_needs: &'a [String],
     pub caller_matrix: Option<&'a Matrix>,
     pub caller_if: Option<&'a ir::Expr>,
-    pub inputs: &'a [ir::JobInput],
-    /// The template's secret names, to the caller's.
-    pub secrets: &'a HashMap<String, String>,
-    pub declared_secrets: &'a [String],
-    /// The template's file, for locations.
+    /// The file it's written in, for locations.
     pub file: &'a str,
+    pub via: Via<'a>,
+}
+
+/// What kind of caller made a job, with what only a template has.
+pub(super) enum Via<'a> {
+    Template {
+        inputs: &'a [ir::JobInput],
+        /// The template's secret names, to the caller's.
+        secrets: &'a HashMap<String, String>,
+        declared_secrets: &'a [String],
+    },
+    /// A job group (`from:`): the pipeline's own jobs, so no inputs, and
+    /// secrets granted as in the pipeline file.
+    Group,
+}
+
+impl Caller<'_> {
+    pub fn is_template(&self) -> bool {
+        matches!(self.via, Via::Template { .. })
+    }
+
+    /// What its kind of job is called in messages.
+    pub fn kind(&self) -> &'static str {
+        if self.is_template() {
+            "template"
+        } else {
+            "group"
+        }
+    }
 }
 
 /// The node of a job's `uses:`, if it has one.
@@ -146,21 +174,22 @@ impl Compiler<'_> {
         true
     }
 
-    /// `needs:` with each job that uses a template replaced by the jobs it
-    /// makes.
+    /// `needs:` with each job that uses a template, and each group, replaced
+    /// by the jobs it makes. A group that makes none (reported) is dropped.
     pub(super) fn expand_needs(&self, needs: Vec<String>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for n in needs {
-            match self.templates.get(&n) {
-                Some(call) if !call.names.is_empty() => {
-                    for (_, name) in &call.names {
-                        if !out.contains(name) {
-                            out.push(name.clone());
-                        }
-                    }
+            let names: Vec<&String> = match (self.templates.get(&n), self.groups.get(&n)) {
+                (Some(call), _) if !call.names.is_empty() => {
+                    call.names.iter().map(|(_, name)| name).collect()
                 }
-                _ if !out.contains(&n) => out.push(n),
-                _ => {}
+                (_, Some(g)) => g.jobs.iter().map(|(_, _, name)| name).collect(),
+                _ => vec![&n],
+            };
+            for name in names {
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
             }
         }
         out
@@ -212,9 +241,11 @@ impl Compiler<'_> {
             return Vec::new();
         };
         let get = |k: &str| entries.iter().find(|f| f.key == k);
+        let siblings: HashMap<String, String> = call.names.iter().cloned().collect();
         let needs = match get("needs") {
             Some(f) => {
                 let list = self.string_list(&f.value, &format!("{what}: needs"));
+                self.check_caller_needs(&list, &siblings, &e.key, &what, f.value.pos);
                 self.expand_needs(list)
             }
             None => Vec::new(),
@@ -228,7 +259,6 @@ impl Compiler<'_> {
             self.template_inputs(get("with").map(|f| &f.value), &m, &what, e.key_pos, scope);
         let secrets = self.secret_map(get("secrets"), t, &m.ir.origin, &what, e.key_pos);
 
-        let siblings: HashMap<String, String> = call.names.iter().cloned().collect();
         let published = m.ir.published.clone();
         self.tmpl = Some(Rc::new(Scope {
             inputs: info,
@@ -238,11 +268,12 @@ impl Compiler<'_> {
             in_caller_steps: std::cell::Cell::new(false),
             published: published.is_set(),
         }));
+        let old = self.siblings.replace(Rc::new(siblings.clone()));
         let mut out = Vec::new();
         for (j, (tname, name)) in t.jobs.iter().zip(&call.names) {
-            let tj = Job {
+            let tj = Caller {
                 name: name.clone(),
-                template: ir::JobTemplate {
+                origin: ir::JobTemplate {
                     key: e.key.clone(),
                     job: tname.clone(),
                     origin: m.ir.origin.clone(),
@@ -253,14 +284,17 @@ impl Compiler<'_> {
                 caller_needs: &needs,
                 caller_matrix: matrix.as_ref(),
                 caller_if: caller_if.as_ref(),
-                inputs: &inputs,
-                secrets: &secrets,
-                declared_secrets: &t.secrets,
                 file: &t.path,
+                via: Via::Template {
+                    inputs: &inputs,
+                    secrets: &secrets,
+                    declared_secrets: &t.secrets,
+                },
             };
             let jobs = self.in_file(&t.path, t.src.clone(), |c| c.job_with(j, Some(&tj)));
             out.extend(jobs);
         }
+        self.siblings = old;
         self.tmpl = None;
         out
     }
@@ -436,12 +470,20 @@ impl Compiler<'_> {
     pub(super) fn rename_grants(
         &mut self,
         grants: &mut [ir::StepSecret],
-        t: &Job<'_>,
+        t: &Caller<'_>,
         what: &str,
         at: Pos,
     ) {
+        let Via::Template {
+            secrets,
+            declared_secrets,
+            ..
+        } = &t.via
+        else {
+            return;
+        };
         for g in grants {
-            if !t.declared_secrets.contains(&g.name) {
+            if !declared_secrets.contains(&g.name) {
                 self.diags.add(
                     at,
                     format!(
@@ -451,7 +493,7 @@ impl Compiler<'_> {
                 );
                 continue;
             }
-            if let Some(name) = t.secrets.get(&g.name) {
+            if let Some(name) = secrets.get(&g.name) {
                 g.file = std::mem::replace(&mut g.name, name.clone());
             }
         }

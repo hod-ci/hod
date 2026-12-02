@@ -123,6 +123,24 @@ impl Compiler<'_> {
         want: Want,
         scope: Scope<'_>,
     ) -> Option<String> {
+        // Inside a group's or a template's file, `jobs.<short>` names a
+        // sibling: store the full name, which is what runs see. Columns of
+        // later errors would be off, so they point at the expression.
+        let renamed_site;
+        let mut site = site;
+        let in_caller = self.tmpl.as_ref().is_some_and(|t| t.in_caller_steps.get());
+        if let Some(siblings) = self.siblings.clone().filter(|_| !in_caller)
+            && let Some(renamed) = hod_cel::rename_jobs(&x.source, &|n| siblings.get(n).cloned())
+            && renamed != x.source
+        {
+            x.source = renamed;
+            renamed_site = Site {
+                what: site.what.clone(),
+                pos: site.pos,
+                start: None,
+            };
+            site = &renamed_site;
+        }
         let what = &site.what;
         if !self.check_references(x, site, scope) {
             return None;
@@ -431,7 +449,8 @@ impl Compiler<'_> {
                 Scope::Job(needs, _, _) if !needs.contains(j) => {
                     let msg = if self.job_names.contains(j) {
                         format!(
-                            "{what}: jobs.{j} is only available to jobs that need {j:?}; add it to needs"
+                            "{what}: {} is only available to jobs that need {j:?}; add it to needs",
+                            job_ref(j)
                         )
                     } else {
                         let hint = closest(j, &self.job_names)
@@ -469,10 +488,13 @@ impl Compiler<'_> {
                     continue;
                 }
                 let msg = if declared.is_empty() {
-                    format!("{what}: jobs.{job}.outputs.{name}: job {job} declares no outputs")
+                    format!(
+                        "{what}: {}.outputs.{name}: job {job} declares no outputs",
+                        job_ref(job)
+                    )
                 } else {
                     let hint = closest(name, &declared)
-                        .map(|s| format!(" (did you mean \"jobs.{job}.outputs.{s}\"?)"))
+                        .map(|s| format!(" (did you mean \"{}.outputs.{s}\"?)", job_ref(job)))
                         .unwrap_or_default();
                     format!(
                         "{what}: job {job} has no output \"{name}\"{hint}; it has {}",
@@ -484,5 +506,15 @@ impl Compiler<'_> {
             }
         }
         ok
+    }
+}
+
+/// How an expression names job `name`: `jobs.<name>`, or `jobs["<name>"]`
+/// for a name CEL can't select, such as a group's `test/unit`.
+fn job_ref(name: &str) -> String {
+    if super::names::is_ident(name) {
+        format!("jobs.{name}")
+    } else {
+        format!("jobs[{name:?}]")
     }
 }

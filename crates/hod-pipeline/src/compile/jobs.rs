@@ -143,6 +143,10 @@ impl Compiler<'_> {
                 );
                 continue;
             }
+            if self.groups.contains_key(&je.key) {
+                jobs.extend(self.group_call(je));
+                continue;
+            }
             if self.templates.contains_key(&je.key) {
                 jobs.extend(self.template_call(je));
                 continue;
@@ -174,9 +178,9 @@ impl Compiler<'_> {
         self.job_with(e, None)
     }
 
-    /// A job; `t` is set for one of a template's jobs, compiled in the
-    /// template's file for the pipeline job that uses it.
-    pub(super) fn job_with(&mut self, e: &Entry, t: Option<&template::Job<'_>>) -> Vec<ir::Job> {
+    /// A job; `t` is set for one of a template's or a group's jobs,
+    /// compiled in its file for the pipeline job that makes it.
+    pub(super) fn job_with(&mut self, e: &Entry, t: Option<&template::Caller<'_>>) -> Vec<ir::Job> {
         let name = t.map_or_else(|| e.key.clone(), |t| t.name.clone());
         let what = format!("job {name}");
         let mut j = ir::Job {
@@ -185,16 +189,22 @@ impl Compiler<'_> {
             ..Default::default()
         };
         let mut entries = self.mapping(&e.value, &what);
-        if t.is_some() {
+        if let Some(t) = t {
             entries.retain(|f| {
-                let nested = matches!(f.key.as_str(), "uses" | "with");
-                if nested {
-                    self.diags.add(
-                        f.key_pos,
-                        format!("{what}: {}: a template's job can't use another template; templates don't nest", f.key),
-                    );
-                }
-                !nested
+                let problem = match (f.key.as_str(), t.is_template()) {
+                    ("uses" | "with", true) => {
+                        "a template's job can't use another template; templates don't nest"
+                    }
+                    ("from", true) => "a template's job can't be a job group",
+                    ("from", false) => "a group's job can't be a group; groups don't nest",
+                    ("uses" | "with", false) => {
+                        "a group's job can't use a template: call the template from a job in .hod/pipeline.yaml (uses: on a step is fine)"
+                    }
+                    _ => return true,
+                };
+                self.diags
+                    .add(f.key_pos, format!("{what}: {}: {problem}", f.key));
+                false
             });
         }
         self.check_keys(&entries, JOB_KEYS, JOB_FUTURE, &what);
@@ -208,6 +218,15 @@ impl Compiler<'_> {
                     for n in list {
                         match t.siblings.get(&n) {
                             Some(x) => out.push(x.clone()),
+                            // A group's job may need jobs outside it, by
+                            // their full names.
+                            None if !t.is_template() => {
+                                for x in self.expand_needs(vec![n]) {
+                                    if !out.contains(&x) {
+                                        out.push(x);
+                                    }
+                                }
+                            }
                             None => {
                                 let names: Vec<&String> = t.siblings.keys().collect();
                                 let hint = closest(&n, &names)
@@ -238,9 +257,14 @@ impl Compiler<'_> {
         let matrix = match (t.and_then(|t| t.caller_matrix), own_matrix) {
             (Some(m), own) => {
                 if let Some(f) = own {
+                    let caller = match t.map(template::Caller::kind) {
+                        Some("group") => "the group",
+                        _ => "the job that uses the template",
+                    };
+                    let kind = t.map_or("template", template::Caller::kind);
                     self.diags.add(
                         f.key_pos,
-                        format!("{what}: matrix: the job that uses the template has a matrix:, which applies to each of the template's jobs, so they can't have their own"),
+                        format!("{what}: matrix: {caller} has a matrix:, which applies to each of the {kind}'s jobs, so they can't have their own"),
                     );
                 }
                 Some(m.clone())
@@ -451,12 +475,14 @@ impl Compiler<'_> {
             }
         }
         if let Some(t) = t {
-            j.template = MessageField::some(t.template.clone());
-            j.inputs = t.inputs.to_vec();
+            j.template = MessageField::some(t.origin.clone());
+            if let template::Via::Template { inputs, .. } = t.via {
+                j.inputs = inputs.to_vec();
+            }
             if let Some(l) = j.location.as_option_mut() {
                 l.file = t.file.to_string();
             }
-            // The caller's `if:` applies to each of the template's jobs.
+            // The caller's `if:` applies to each of its jobs.
             if let Some(c) = t.caller_if {
                 j.condition = MessageField::some(match j.condition.take() {
                     None => c.clone(),
@@ -539,38 +565,42 @@ impl Compiler<'_> {
             .collect();
         let names: Vec<String> = jobs.iter().map(|j| crate::job_key(j).to_string()).collect();
         let mut deps: HashMap<String, Vec<String>> = HashMap::new();
+        // Where a job is: a template's or a group's job is in its own file.
         let pos = |j: &ir::Job| {
             j.location
                 .as_option()
-                .map(|l| Pos {
-                    line: l.line,
-                    column: l.column,
+                .map(|l| {
+                    let file = (!l.file.is_empty()).then(|| l.file.clone());
+                    let pos = Pos {
+                        line: l.line,
+                        column: l.column,
+                    };
+                    (file, pos)
                 })
                 .unwrap_or_default()
         };
         for &j in &jobs {
             let key = crate::job_key(j);
+            let (file, at) = pos(j);
             for n in &j.needs {
-                if n == key {
-                    self.diags.add(pos(j), format!("job {key}: needs itself"));
+                let problem = if n == key {
+                    format!("job {key}: needs itself")
                 } else if let Some((k, _)) = n.split_once(" (")
                     && names.iter().any(|x| x == k)
                 {
-                    self.diags.add(
-                        pos(j),
-                        format!(
-                            "job {key}: needs {n:?}: needing one instance of a matrix isn't supported; need {k:?}, which waits for all of them"
-                        ),
-                    );
+                    format!(
+                        "job {key}: needs {n:?}: needing one instance of a matrix isn't supported; need {k:?}, which waits for all of them"
+                    )
                 } else if !names.contains(n) {
                     let hint = closest(n, &names)
                         .map(|s| format!(" (did you mean {s:?}?)"))
                         .unwrap_or_default();
-                    self.diags
-                        .add(pos(j), format!("job {key}: needs unknown job {n:?}{hint}"));
+                    format!("job {key}: needs unknown job {n:?}{hint}")
                 } else {
                     deps.entry(key.to_string()).or_default().push(n.clone());
-                }
+                    continue;
+                };
+                self.diags.add_in(file.clone(), at, problem);
             }
         }
         if let Err(cycle) = topo_sort(&names, &deps) {
@@ -580,8 +610,10 @@ impl Compiler<'_> {
                 .expect("a cycle is made of job keys");
             let mut path = cycle.clone();
             path.push(cycle[0].clone());
-            self.diags.add(
-                pos(first),
+            let (file, at) = pos(first);
+            self.diags.add_in(
+                file,
+                at,
                 format!("jobs: needs cycle: {}", path.join(" -> ")),
             );
         }
@@ -590,15 +622,15 @@ impl Compiler<'_> {
 
 impl Compiler<'_> {
     /// A step written in the job's own file: for a template's job, its
-    /// grants renamed to the caller's secrets and its location in the
-    /// template's file.
+    /// grants renamed to the caller's secrets; for a template's or a group's
+    /// job, its location in that file.
     fn own_step(
         &mut self,
         s: &Node,
         what: &str,
         index: usize,
         scope: Scope<'_>,
-        t: Option<&template::Job<'_>>,
+        t: Option<&template::Caller<'_>>,
     ) -> ir::Step {
         let mut step = self.step(s, what, index, scope);
         if let Some(t) = t {

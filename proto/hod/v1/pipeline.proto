@@ -149,15 +149,18 @@ message Guard {
   map<string, Template> with = 2;
 }
 
-// JobTemplate records where a job made by a template comes from.
+// JobTemplate records where a job made by a template, or taken from a job
+// group's file (`from:`), comes from.
 message JobTemplate {
-  // The pipeline's job key that uses the template. A template with one job
-  // names it after the key; with several, each is "<key>/<job>".
+  // The pipeline's job key that uses the template, or the group's key. A
+  // group's jobs are named "<key>/<job>"; a template with one job names it
+  // after the key, with several each is "<key>/<job>".
   string key = 1;
-  // The template's job this one is.
+  // The template's or the group file's job this one is.
   string job = 2;
   // Where the template comes from: "./.hod/components/<name>" for a local
-  // one, the reference for a published one ("acme/templates/svc@v3").
+  // one, the reference for a published one ("acme/templates/svc@v3"). For
+  // a group, its file as written in `from:` ("./.hod/jobs/test.yaml").
   string origin = 3;
   // A published template, from `hod.lock` (empty for a local one).
   PublishedComponent published = 4;
@@ -532,6 +535,7 @@ message Location {
   // 1-based column.
   uint32 column = 2;
   // The file, relative to the repository's root, when it isn't the
-  // pipeline file: a template's component.yaml.
+  // pipeline file: a template's component.yaml, or a group file under
+  // .hod/jobs/ (with symlinks followed).
   string file = 3;
 }

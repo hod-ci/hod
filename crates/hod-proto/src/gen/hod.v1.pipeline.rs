@@ -3052,13 +3052,15 @@ pub const __GUARD_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type
     from_json: ::buffa::type_registry::any_from_json::<Guard>,
     is_wkt: false,
 };
-/// JobTemplate records where a job made by a template comes from.
+/// JobTemplate records where a job made by a template, or taken from a job
+/// group's file (`from:`), comes from.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct JobTemplate {
-    /// The pipeline's job key that uses the template. A template with one job
-    /// names it after the key; with several, each is "\<key\>/\<job\>".
+    /// The pipeline's job key that uses the template, or the group's key. A
+    /// group's jobs are named "\<key\>/\<job\>"; a template with one job names it
+    /// after the key, with several each is "\<key\>/\<job\>".
     ///
     /// Field 1: `key`
     #[serde(
@@ -3067,7 +3069,7 @@ pub struct JobTemplate {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub key: ::buffa::alloc::string::String,
-    /// The template's job this one is.
+    /// The template's or the group file's job this one is.
     ///
     /// Field 2: `job`
     #[serde(
@@ -3077,7 +3079,8 @@ pub struct JobTemplate {
     )]
     pub job: ::buffa::alloc::string::String,
     /// Where the template comes from: "./.hod/components/\<name\>" for a local
-    /// one, the reference for a published one ("acme/templates/svc@v3").
+    /// one, the reference for a published one ("acme/templates/svc@v3"). For
+    /// a group, its file as written in `from:` ("./.hod/jobs/test.yaml").
     ///
     /// Field 3: `origin`
     #[serde(
@@ -8616,7 +8619,8 @@ pub struct Location {
     )]
     pub column: u32,
     /// The file, relative to the repository's root, when it isn't the
-    /// pipeline file: a template's component.yaml.
+    /// pipeline file: a template's component.yaml, or a group file under
+    /// .hod/jobs/ (with symlinks followed).
     ///
     /// Field 3: `file`
     #[serde(
