@@ -1,0 +1,7 @@
+jobs:
+  publish:
+    image: rust:1.91
+    steps:
+      - run: cargo publish
+        env:
+          VERSION: '${{ event.semver.version }}'

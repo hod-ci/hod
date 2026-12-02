@@ -69,7 +69,9 @@ enum Cmd {
     #[command(after_help = "Examples:
   hod schema pipeline > .hod/pipeline.schema.json
       then start .hod/pipeline.yaml with
-      # yaml-language-server: $schema=pipeline.schema.json")]
+      # yaml-language-server: $schema=pipeline.schema.json
+  hod schema jobs > .hod/jobs.schema.json
+      for the job group files under .hod/jobs/")]
     Schema(SchemaArgs),
     /// Run a pipeline on this machine, in Docker containers: `hod local
     /// run`
@@ -158,6 +160,8 @@ struct SchemaArgs {
 enum SchemaFile {
     /// .hod/pipeline.yaml
     Pipeline,
+    /// A job group's file, under .hod/jobs/
+    Jobs,
 }
 
 #[derive(Args)]
@@ -309,6 +313,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Schema(args) => {
             match args.file {
                 SchemaFile::Pipeline => print!("{}", hod_pipeline::PIPELINE_SCHEMA),
+                SchemaFile::Jobs => print!("{}", hod_pipeline::JOBS_SCHEMA),
             }
             Ok(ExitCode::SUCCESS)
         }

@@ -1,0 +1,23 @@
+# The wiring: which events start a run, and how the groups depend on
+# each other. The jobs themselves are in .hod/jobs/.
+version: 0
+on: [push, pull_request]
+jobs:
+  plan:
+    image: alpine:3.22
+    steps:
+      - run: echo true > "$HOD_OUTPUTS/run_checks"
+        outputs: {run_checks: bool}
+  lint:
+    from:
+      - ./.hod/jobs/lint/rust.yaml
+      - ./.hod/jobs/lint/js.yaml
+    needs: [plan]
+    if: jobs.plan.outputs.run_checks
+  test:
+    from: ./.hod/jobs/test.yaml
+    matrix: {rust: ["1.90", "1.91"]}
+  release:
+    from: ./.hod/jobs/release.yaml
+    needs: [lint, test]
+    if: has(event.semver)

@@ -1,0 +1,5 @@
+jobs:
+  eslint:
+    image: node:24
+    steps:
+      - run: npm ci && npx eslint .

@@ -1,0 +1,15 @@
+jobs:
+  unit:
+    image: 'rust:${{ matrix.rust }}'
+    steps:
+      - run: cargo test --lib
+      - run: |
+          if [ -d tests ]; then echo true; else echo false; fi > "$HOD_OUTPUTS/has_tests"
+        outputs: {has_tests: bool}
+  integration:
+    # A sibling, by its short name: test/unit.
+    needs: [unit]
+    if: jobs.unit.outputs.has_tests
+    image: 'rust:${{ matrix.rust }}'
+    steps:
+      - run: cargo test --test '*'

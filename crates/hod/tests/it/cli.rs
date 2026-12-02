@@ -131,6 +131,14 @@ fn schema_prints_the_pipeline_schema() {
     assert_eq!(schema["title"], "Hod pipeline");
 }
 
+/// `hod schema jobs` prints the group files' schema.
+#[test]
+fn schema_prints_the_group_file_schema() {
+    let out = hod(&["schema", "jobs"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), hod_pipeline::JOBS_SCHEMA);
+}
+
 #[test]
 fn validate_reports_problems() {
     let f = temp_file(

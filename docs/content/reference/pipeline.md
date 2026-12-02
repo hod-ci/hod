@@ -109,6 +109,7 @@ jobs:
 | `identity` | map or list | | OIDC tokens for every step ([`identity`](#identity)) |
 | `guards` | list of components | | Components that run for the whole job, such as an egress guard |
 | `uses` | component reference | | Make the job from a template ([Components](#components)) |
+| `from` | path or list of paths | | Make the job a group of jobs from files under `.hod/jobs/` ([Job groups](#job-groups)) |
 
 ### image and runs-on
 
@@ -440,6 +441,27 @@ jobs:
         push: ["refs/tags/v*"]
 ```
 
+## Job groups
+
+A pipeline can keep its jobs in files under `.hod/jobs/` and only the wiring in `.hod/pipeline.yaml`. A job with `from:` is a **group**: its jobs come from one file, or a list of files, and are named `<group>/<job>`, even when there's only one.
+
+```yaml file="<root>/examples/groups/.hod/pipeline.yaml"
+```
+
+```yaml file="<root>/examples/groups/.hod/jobs/test.yaml"
+```
+
+The run has the jobs `plan`, `lint/clippy`, `lint/fmt`, `lint/eslint`, `test/unit (1.90)`, `test/unit (1.91)`, `test/integration (1.90)`, `test/integration (1.91)` and `release/publish`.
+
+- **The entry** sets only `from`, `needs`, `if` and `matrix`. Its `needs:` and `matrix:` apply to every job of the group, and its `if:` is ANDed into each job's own. Everything else is set on the jobs in the files: `image:` next to `from:` is an error that names the files.
+- **Paths** start with `./`, are written from the repository root, and point at a `.yaml` or `.yml` file under `./.hod/jobs/` (subfolders allowed). A symlink must lead to a file under `.hod/jobs/` too. A path listed twice, a missing file and a file with no jobs are errors.
+- **A group file** has one key, `jobs:`. Its jobs take every job key but `from` (groups don't nest) and `uses` (call templates from `.hod/pipeline.yaml`); step components work as anywhere else. A job name used in two files of one group is an error.
+- **Short names:** inside a group's files, a job names the others in its group by their short names, in `needs:` and in expressions: `jobs.unit.outputs.has_tests` in the example means `test/unit`. Other jobs go by their full names: `needs: [plan]`, `needs: [test/unit]`, `jobs["test/unit"].result`. Needing a job outside the group whose name a job inside also has is an error: rename one of them.
+- **Needing a group**, as `release` does, waits for all of its jobs. A job inside a matrix group that needs a sibling waits for every instance of it.
+- **One file in several groups**, each with its own `if:`, `needs:` or `matrix:`, gives each group its own copies of the jobs (`lint-pr/clippy`, `lint-main/clippy`). An error in the file is reported once.
+- A group takes no inputs and reads what any job reads: `event`, `vars`, its `matrix`, and the jobs it needs. For arguments, write a template ([Components](#components)).
+- `hod plan` shows each job's file (`from ./.hod/jobs/test.yaml`), `hod logs --job test` shows the log of every job of the group, and `hod schema jobs` prints the group files' JSON Schema ([Editor support](../start/editor.md)).
+
 ## Components
 
 `uses:` runs a component: on a step, a step component; on a job, a template that expands into jobs when the pipeline compiles. A reference is a path in the repository (`./.hod/components/<name>`) or a published component (`hod/setup-go@v1`, `registry.example.com/ci/tool@2`), pinned in [`hod.lock`](./lock.md) by `hod component update`.
@@ -467,6 +489,8 @@ Which published components a server allows, and how they are verified, is in [Co
 | Patterns in `changed()` | 10 |
 | Matrix instances per job | 256 |
 | Jobs per pipeline, after matrices | 512 |
+| Group files per pipeline | 64 |
+| One group file | 1 MiB |
 | Attempts one `retry:` rule adds | 10 |
 | One output's value | 16 KiB |
 | A job's outputs | 64 KiB |

@@ -14,7 +14,7 @@ export default defineConfig({
   globalStyles: path.join(import.meta.dirname, 'theme/hod.css'),
   markdown: {
     // Files in public/ are static files, not pages.
-    link: { checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json'] } },
+    link: { checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json', '/schema/jobs.json'] } },
   },
   llms: {
     // The default index, with a note on where the two contracts are.
@@ -26,7 +26,7 @@ export default defineConfig({
         '',
         'Pipelines are YAML files; the full syntax is in /reference/pipeline.md.',
         'The REST API is described by the OpenAPI document at /openapi.json.',
-        'Pipeline files have a JSON Schema at /schema/pipeline.json.',
+        'Pipeline files have a JSON Schema at /schema/pipeline.json, job group files under .hod/jobs/ at /schema/jobs.json.',
         ...sections.flatMap((section) => [
           '',
           `## ${section.title}`,

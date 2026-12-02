@@ -12,7 +12,7 @@ fn checker() -> Checker {
 
 /// Unit and integration tests; integration reads unit's output by its
 /// short name.
-const TEST: &str = r#"jobs:
+pub(crate) const TEST: &str = r#"jobs:
   unit:
     image: rust:1.91
     steps:
@@ -26,8 +26,9 @@ const TEST: &str = r#"jobs:
 "#;
 
 /// Two lint files, one group: `eslint` needs `clippy` from the other file.
-const LINT_RUST: &str = "jobs:\n  clippy:\n    steps: [{run: cargo clippy}]\n  fmt:\n    steps: [{run: cargo fmt --check}]\n";
-const LINT_JS: &str = "jobs:\n  eslint:\n    needs: [clippy]\n    steps: [{run: npx eslint .}]\n";
+pub(crate) const LINT_RUST: &str = "jobs:\n  clippy:\n    steps: [{run: cargo clippy}]\n  fmt:\n    steps: [{run: cargo fmt --check}]\n";
+pub(crate) const LINT_JS: &str =
+    "jobs:\n  eslint:\n    needs: [clippy]\n    steps: [{run: npx eslint .}]\n";
 
 /// A file in the repository: path, contents.
 type File = (&'static str, &'static str);
@@ -696,4 +697,37 @@ fn a_linked_component_manifest_is_scanned() {
     f.insert_link(".hod/components/t", "../../shared/t");
     let src = "version: 0\non: [push]\njobs:\n  x:\n    uses: ./.hod/components/t\n";
     assert_eq!(hod_pipeline::published_refs_with(src, &f), ["hod/tool@v1"]);
+}
+
+/// docs/examples/groups compiles from disk, with the names the reference
+/// lists.
+#[test]
+fn the_example_compiles() {
+    let root = format!("{}/../../docs/examples/groups", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(format!("{root}/.hod/pipeline.yaml")).unwrap();
+    let files = hod_pipeline::FsFiles::new(std::path::Path::new(&root));
+    let p = compile_with_files(".hod/pipeline.yaml", &src, &files, &mut checker())
+        .unwrap_or_else(|d| panic!("{d}"));
+    assert_eq!(
+        names(&p),
+        [
+            "lint/clippy",
+            "lint/eslint",
+            "lint/fmt",
+            "plan",
+            "release/publish",
+            "test/integration (1.90)",
+            "test/integration (1.91)",
+            "test/unit (1.90)",
+            "test/unit (1.91)",
+        ]
+    );
+    assert_eq!(
+        job(&p, "test/integration (1.91)")
+            .condition
+            .as_option()
+            .unwrap()
+            .source,
+        r#"jobs["test/unit"].outputs.has_tests"#
+    );
 }

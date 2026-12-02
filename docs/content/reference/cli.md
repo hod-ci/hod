@@ -139,6 +139,7 @@ Arguments:
 
           Possible values:
           - pipeline: .hod/pipeline.yaml
+          - jobs:     A job group's file, under .hod/jobs/
 
 Options:
   -h, --help
@@ -148,6 +149,8 @@ Examples:
   hod schema pipeline > .hod/pipeline.schema.json
       then start .hod/pipeline.yaml with
       # yaml-language-server: $schema=pipeline.schema.json
+  hod schema jobs > .hod/jobs.schema.json
+      for the job group files under .hod/jobs/
 ```
 
 ## hod local

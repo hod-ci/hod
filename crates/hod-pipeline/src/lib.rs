@@ -38,6 +38,12 @@ pub use compile::keys;
 /// tested against `keys` (`tests/it/schema.rs`); `hod schema pipeline`
 /// prints it, and the docs site serves it.
 pub const PIPELINE_SCHEMA: &str = include_str!("../schema/pipeline.json");
+
+/// The JSON Schema for job group files under `.hod/jobs/`
+/// (design/job-groups.md): one key, `jobs:`, each a job as in
+/// [`PIPELINE_SCHEMA`], whose definitions it shares (`tests/it/schema.rs`
+/// checks they match). `hod schema jobs` prints it.
+pub const JOBS_SCHEMA: &str = include_str!("../schema/jobs.json");
 #[cfg(feature = "compile")]
 pub use compile::{
     MAX_GROUP_FILE_BYTES, MAX_GROUP_FILES, MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, component_refs,

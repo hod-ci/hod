@@ -69,7 +69,18 @@
           "$ref": "#/definitions/template_job"
         },
         "else": {
-          "$ref": "#/definitions/job"
+          "if": {
+            "type": "object",
+            "required": [
+              "from"
+            ]
+          },
+          "then": {
+            "$ref": "#/definitions/group_job"
+          },
+          "else": {
+            "$ref": "#/definitions/job"
+          }
         }
       }
     }
@@ -879,6 +890,46 @@
       },
       "required": [
         "uses"
+      ]
+    },
+    "group_file": {
+      "description": "A job group's file: a path from the repository root to a .yaml or .yml file under .hod/jobs/.",
+      "type": "string",
+      "pattern": "^\\./\\.hod/+jobs/.+\\.ya?ml$"
+    },
+    "group_job": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "A job group: its jobs come from these files under .hod/jobs/, named <group>/<job>. Each file has one key, jobs:.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/group_file"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/definitions/group_file"
+              }
+            }
+          ]
+        },
+        "needs": {
+          "description": "Jobs that every job of the group needs.",
+          "$ref": "#/definitions/string_list"
+        },
+        "if": {
+          "description": "Whether the group's jobs run: a CEL expression, ANDed into each job's own if:.",
+          "$ref": "#/definitions/expression"
+        },
+        "matrix": {
+          "$ref": "#/definitions/matrix"
+        }
+      },
+      "required": [
+        "from"
       ]
     }
   }

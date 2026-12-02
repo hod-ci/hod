@@ -43,11 +43,10 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
     let mut follow = Follow::default();
     loop {
         let run: Run = api.send(api.get(&run_path))?;
-        // --job names a job, or a matrix by its key: all its instances.
         let picked = |job: &Job| {
             args.job
                 .as_ref()
-                .is_none_or(|j| j == &job.name || job.matrix_of.as_ref() == Some(j))
+                .is_none_or(|j| picks(j, &job.name, job.matrix_of.as_deref()))
         };
         if let Some(j) = &args.job
             && !run.jobs.iter().any(picked)
@@ -298,6 +297,17 @@ impl LogStream {
 /// Complete lines of `text`, after what is left in `partial`, each prefixed
 /// with the job's name padded to `width`. An unfinished last line stays in
 /// `partial`.
+/// Whether `--job wanted` picks the job `name`: the job itself, a matrix
+/// by its key (all its instances), or a job group or template by its key
+/// (all its jobs, `<key>/<job>`).
+fn picks(wanted: &str, name: &str, matrix_of: Option<&str>) -> bool {
+    wanted == name
+        || matrix_of == Some(wanted)
+        || name
+            .strip_prefix(wanted)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub(crate) fn prefix(job: &str, width: usize, text: &str, partial: &mut String) -> String {
     partial.push_str(text);
     let mut out = String::new();
@@ -311,6 +321,18 @@ pub(crate) fn prefix(job: &str, width: usize, text: &str, partial: &mut String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_picks_groups_and_matrices() {
+        assert!(picks("lint", "lint", None));
+        assert!(picks("test", "test/unit", None));
+        assert!(picks("test", "test/unit (linux)", Some("test/unit")));
+        assert!(picks("test/unit", "test/unit (linux)", Some("test/unit")));
+        assert!(picks("test/unit", "test/unit", None));
+        assert!(!picks("test", "tests/unit", None));
+        assert!(!picks("test", "testing", None));
+        assert!(!picks("test/u", "test/unit", None));
+    }
 
     #[test]
     fn log_lines_get_their_job() {

@@ -1,0 +1,9 @@
+jobs:
+  clippy:
+    image: rust:1.91
+    steps:
+      - run: cargo clippy --all-targets -- -D warnings
+  fmt:
+    image: rust:1.91
+    steps:
+      - run: cargo fmt --check
