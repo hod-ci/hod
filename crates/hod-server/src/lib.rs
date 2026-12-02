@@ -144,6 +144,9 @@ pub struct App {
     pub shutdown_timeout: std::time::Duration,
     /// The providers people sign in with (design/auth.md, section 5).
     pub sign_in: auth::SignIn,
+    /// Which proxies to believe about the client's address
+    /// (design/public-exposure.md, section 1).
+    pub client_ip: Arc<client_ip::ClientIpConfig>,
 }
 
 impl App {
@@ -262,7 +265,9 @@ impl App {
         for p in sign_in.providers() {
             tracing::info!(provider = %p.name, kind = p.kind, "sign-in on");
         }
+        tracing::info!("{}", config.client_ip.describe());
         Ok(App {
+            client_ip: Arc::new(config.client_ip.clone()),
             sign_in,
             secrets: keys,
             oidc,
@@ -310,6 +315,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub fn router(app: Arc<App>) -> Router {
     use hod_runner_proto::connect::hod::runner::v1::RunnerServiceExt;
     let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
+    let client_ip = app.client_ip.clone();
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
@@ -331,11 +337,25 @@ pub fn router(app: Arc<App>) -> Router {
                 ui::serve_app(&app, &ui::Assets::embedded(), &method, &uri, &headers).await
             }
         })
-        // Only the method and path are logged: query strings carry blob URL
-        // signatures, and headers carry tokens.
+        // Only the method, path and client's address are logged: query
+        // strings carry blob URL signatures, and headers carry tokens.
         .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
-            tracing::info_span!("request", method = %req.method(), path = %req.uri().path())
+            let ip = req
+                .extensions()
+                .get::<client_ip::ClientIp>()
+                .map(|c| tracing::field::display(c.0));
+            tracing::info_span!(
+                "request",
+                method = %req.method(),
+                path = %req.uri().path(),
+                client_ip = ip,
+            )
         }))
+        // Outermost, so the span above and every handler see the address.
+        .layer(axum::middleware::from_fn_with_state(
+            client_ip,
+            client_ip::layer,
+        ))
 }
 
 /// Listens for the database's announcements, for as long as the server
@@ -513,7 +533,8 @@ pub(crate) async fn serve_with(
         tasks.spawn(name, task);
     }
     let handle = axum_server::Handle::new();
-    let routes = router(app.clone()).into_make_service();
+    // The peer's address, for the client's IP (client_ip.rs).
+    let routes = router(app.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let listener = listener.into_std()?;
     let server: futures_util::future::BoxFuture<'static, std::io::Result<()>> = match &app.tls {
         None => Box::pin(
