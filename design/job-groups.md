@@ -1,6 +1,6 @@
 # Job Groups
 
-How a pipeline is split over several files. `.hod/pipeline.yaml` keeps the wiring: which events start a run, and the `if:` and `needs:` between groups. Files under `.hod/jobs/` hold the jobs. Decided 2026-12-02, revised the same day after a review against the code ([ADR-0022](adr/0022-job-groups.md)); **built 2026-12-03** (30b45fa..5db1773, the docs after). Section 8 says how.
+How a pipeline is split over several files. `.hod/pipeline.yaml` keeps the wiring: which events start a run, and the `if:` and `needs:` between groups. Files under `.hod/jobs/` hold the jobs. Decided 2026-12-02, revised the same day after a review against the code ([ADR-0022](adr/0022-job-groups.md)); **built 2026-12-03** (fa17c27..600ad76). Section 8 says how.
 
 ---
 
