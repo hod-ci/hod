@@ -26,7 +26,7 @@ Hod's user docs are loose Markdown files in `docs/`, next to the internal design
 - **The site lives in this repository, in `docs/`.** The internal docs move to a top-level `design/` (`design/adr/` for these records).
 - **Generated reference is committed and checked:** the CLI and runner references from clap, the REST API from `api/openapi.json` (shown with Scalar), and a JSON Schema for pipeline files. That one is written by hand, since the protos describe the compiled IR and not the YAML's shorthands, and tests check it against the compiler's key lists.
 - **The prose is CC-BY-4.0, and code samples are Apache-2.0.**
-- **CI builds and checks the site; nothing is deployed** until the repository is public.
+- **CI builds and checks the site.** It is served at `docs.hod.sh` by a Cloudflare Worker with static assets, deployed by hand with wrangler until Hod's own pipeline deploys it ([docs-site.md](../docs-site.md), "Hosting").
 
 ## Consequences
 - A docs change and the code it describes land in one commit, and the existing up-to-date checks cover the generated pages.

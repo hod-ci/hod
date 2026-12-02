@@ -1,6 +1,6 @@
 # Docs site
 
-Planned 2026-11-30; phases 1 and 2 built 2026-11-30 (branch docs-site-p1). Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
+Planned 2026-11-30; phases 1 and 2 built 2026-11-30 (branch docs-site-p1). Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting at `docs.hod.sh` was set up on 2026-12-02 (section 10, "Hosting"); versioned docs wait for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
 
 Before phase 1, Hod's user docs were loose Markdown files, `docs/getting-started.md`, `docs/self-hosting.md` and `docs/reference/`, next to the internal docs (ADRs, design docs, research) in `docs/`, and nothing turned them into a site. This plan gives Hod a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
 
@@ -111,7 +111,7 @@ Rspress's defaults, kept on:
 - the "Copy Markdown" button;
 - WebMCP tools in the browser.
 
-Serving Markdown for `Accept: text/markdown` depends on the host, so it waits for hosting (section 10). `llms.txt` gets a short custom header (`llms.llmsTxt`): what Hod is, and where the pipeline reference and the OpenAPI document are.
+Serving Markdown for `Accept: text/markdown` needs a little Worker code in front of the files, so it isn't built yet (section 10). `llms.txt` gets a short custom header (`llms.llmsTxt`): what Hod is, and where the pipeline reference and the OpenAPI document are.
 
 ## 7. Look
 
@@ -161,8 +161,27 @@ Built 2026-11-30 as four commits.
 - [x] **Where editors get it:** `hod schema pipeline` prints the one matching the CLI, and the site serves `/schema/pipeline.json` (copied in by `docs/scripts/public.mjs`). The [Editor support](../docs/content/start/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
 - [ ] A schema for `component.yaml`, when component authors need it.
 
+### Hosting
+Set up 2026-12-02. The site is served at `docs.hod.sh` by a Cloudflare Worker with static assets, not Pages: Cloudflare puts new features into Workers, and a Worker can run code in front of the files later (the `Accept: text/markdown` item below). `hod.sh` is the landing page and `app.hod.sh` the Hod server; the docs are on their own subdomain so they never share cookies with the app.
+
+- **`docs/wrangler.jsonc`** is an assets-only Worker named `hod-docs` that serves `doc_build/`:
+  - `html_handling: auto-trailing-slash` matches Rspress's clean URLs. `/start/editor` serves `start/editor.html`, `/start/` serves `start/index.html`, and the `.html` and wrong-slash forms get a 307 to them.
+  - `not_found_handling: 404-page` serves Rspress's `404.html` with status 404.
+  - `.md`, `llms.txt`, `openapi.json` and `schema/pipeline.json` are served as they are, as `text/markdown`, `text/plain` and `application/json`.
+  - No `workers.dev` URL and no preview URLs.
+  - `docs.hod.sh` is a Custom Domain: Cloudflare creates its DNS record and certificate, so `hod-ci/infra` must not add a record for it.
+- **`docs/scripts/headers.mjs`** runs after `rspress build` and writes `doc_build/_headers`:
+  - HSTS for a year, with no `includeSubDomains` or `preload`. Those are set once, on `hod.sh`.
+  - A CSP that allows only the site's own files, plus the inline theme script by its hash, computed from the built pages so an Rspress upgrade can't break it unnoticed. Scalar needs `style-src 'unsafe-inline'`.
+  - `nosniff` and `Referrer-Policy`.
+  - A year's immutable caching for the content-hashed `/static/` files.
+- **wrangler** is a pinned devDependency of `docs/`. Its esbuild and workerd install scripts are denied (`allowBuilds`), since the platform binaries come as optional dependencies.
+- **`just docs-serve`** builds the site and serves it with `wrangler dev`, the way Cloudflare will. No login is needed.
+- **Deploying by hand**, until Hod's pipeline does it: in a checkout of `main` with no local changes, run `cd docs && pnpm exec wrangler login` once, then `just docs-deploy`. The recipe refuses other branches and local changes, then builds and runs `wrangler deploy`. The free plan's limits (20,000 files, 25 MiB a file) are far above the site's size (about 230 files, 9 MB).
+- **From a pipeline later:** `cd docs && pnpm build && pnpm exec wrangler deploy` with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Routine deploys can use a token with Workers Editor on this one Worker. The first deploy and any route change need Workers Admin plus Workers Routes on the `hod.sh` zone, because per-Worker roles don't cover Custom Domains yet, as with `registry.hod.sh`.
+
 ### When the repo goes public
-- [ ] Choose the host and domain. The candidates are GitHub Pages, Cloudflare Pages and Netlify; this choice is the user's.
+- [x] Choose the host and domain: a Cloudflare Worker with static assets at `docs.hod.sh`, deployed by hand for now (2026-12-02, "Hosting" above).
 - [ ] Deploy from Hod's own pipeline, with a preview per pull request.
 - [ ] Serve Markdown for `Accept: text/markdown`.
 - [ ] Add the pipeline schema to SchemaStore, matched to `.hod/pipeline.yaml`, so editors find it with no comment in the file.
@@ -172,5 +191,4 @@ Built 2026-11-30 as four commits.
 
 ## 11. Left open
 
-- The host and domain (when the repo goes public).
 - When to start keeping versions: the first stable release is the plan, but alphas might need it if early users run old versions.
