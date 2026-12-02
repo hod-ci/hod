@@ -63,6 +63,19 @@ jobs:
           sh .hod/install-cargo-deny.sh tools/rust/bin
           tools/rust/bin/cargo-deny check licenses bans sources
 
+  # Secrets in the tree, for commits that skipped the pre-commit hook
+  # (.gitleaks.toml has the rules). The checkout is shallow, so this sees
+  # the tree only; `just secrets` scans the history.
+  secrets:
+    image: rust:1.99
+    cache:
+      - paths: [/opt/gitleaks]
+        key_files: [.hod/gitleaks.sh]
+    env:
+      XDG_CACHE_HOME: /opt/gitleaks
+    steps:
+      - run: sh .hod/gitleaks.sh dir --redact --no-banner --verbose .
+
   # The web UI (ui/, design/ui.md): lint, types, tests, licences, and
   # its API types against api/openapi.json, then the build hod-server
   # embeds with its `ui` feature (the Dockerfile builds it again). The Rust
