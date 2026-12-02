@@ -89,11 +89,18 @@ const XFF: &[(&str, &[&str], &str, &[&str], &str)] = &[
         "10.0.0.2",
     ),
     (
-        "empty entry stops the walk",
+        "empty entries are skipped",
         &["10.0.0.1"],
         "10.0.0.1",
-        &["198.51.100.7,"],
+        &["198.51.100.7, ,"],
+        "198.51.100.7",
+    ),
+    (
+        "an empty line is skipped",
+        &["10.0.0.1"],
         "10.0.0.1",
+        &["198.51.100.7", ""],
+        "198.51.100.7",
     ),
     (
         "IPv4 with a port",

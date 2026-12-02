@@ -172,6 +172,10 @@ fn walk(peer: IpAddr, headers: &HeaderMap, proxies: &TrustedProxies) -> IpAddr {
             return last;
         };
         for entry in line.rsplit(',') {
+            // Empty list elements are ignored (RFC 9110, section 5.6.1).
+            if entry.trim().is_empty() {
+                continue;
+            }
             let Some(ip) = parse_entry(entry) else {
                 return last;
             };

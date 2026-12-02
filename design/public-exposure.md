@@ -73,6 +73,7 @@ The trend is toward stricter defaults. Hod usually runs in Docker or Kubernetes,
 3. **`X-Forwarded-For`:** join every instance of the header in order (RFC 9110: repeated fields are one comma-separated list) and split on commas. Walk the entries from the right:
    - an entry that parses and is trusted: keep walking;
    - an entry that parses and isn't trusted: that's the client;
+   - an empty entry (`a,,b`, a trailing comma): skip it, as RFC 9110 says list recipients must;
    - an entry that doesn't parse (`unknown`, garbage, an obfuscated name): stop; the client is the last address walked, or the peer if none was. Everything to its left was written by someone Hod can't vouch for.
    - every entry trusted: the leftmost one (nginx does the same).
    - no header: the peer.
