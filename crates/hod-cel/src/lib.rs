@@ -18,7 +18,7 @@ pub mod paths;
 #[cfg(feature = "check")]
 pub use check::{Checked, Checker, Cost, Decl, Issue, cache_dir};
 pub use eval::{Activation, EvalError, Evaluator, Outcome};
-pub use refs::{References, references};
+pub use refs::{References, references, rename_jobs};
 pub use value::{Reflector, display, to_text};
 
 /// Re-exported so callers can build and inspect values.
