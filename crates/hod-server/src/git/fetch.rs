@@ -108,6 +108,10 @@ pub struct Request<'a> {
     pub default_branch: &'a str,
     /// `git_ref` may be a pull request's `refs/pull/<n>/head`.
     pub pull_request: bool,
+    /// A given `sha` must be `git_ref`'s tip now (manual runs): otherwise
+    /// any commit the forge serves could run as a ref it isn't on, with
+    /// that ref's secrets, OIDC claims and cache scope (KIL-196).
+    pub tip_only: bool,
 }
 
 /// Fetches repositories.
@@ -135,6 +139,7 @@ struct Owned {
     diff: DiffBase,
     peel_tag: bool,
     default_branch: String,
+    tip_only: bool,
 }
 
 /// One commit, with nothing before it.
@@ -176,6 +181,7 @@ impl Git {
             peel_tag: false,
             default_branch: "",
             pull_request: false,
+            tip_only: false,
         })
         .await
     }
@@ -205,6 +211,7 @@ impl Git {
             diff: req.diff.clone(),
             peel_tag: req.peel_tag,
             default_branch: req.default_branch.to_string(),
+            tip_only: req.tip_only,
         };
         let git = self.clone();
         tokio::task::spawn_blocking(move || git.fetch_blocking(&owned))
@@ -260,18 +267,25 @@ impl Git {
                 "the repository has no default branch; pass a ref".into(),
             ));
         };
-        let sha = if req.sha.is_empty() {
-            // The default branch's tip is HEAD's, which the listing has.
-            let tip = find(&git_ref)
-                .or_else(|| find("HEAD").filter(|h| h.target.as_deref() == Some(git_ref.as_str())));
-            let Some(head) = tip else {
+        // The default branch's tip is HEAD's, which the listing has. An
+        // annotated tag's commit, not the tag: the run starts from a
+        // commit, and the fetch below wants one.
+        let tip = find(&git_ref)
+            .or_else(|| find("HEAD").filter(|h| h.target.as_deref() == Some(git_ref.as_str())))
+            .map(|r| r.peeled.unwrap_or(r.id).to_string());
+        let sha = if req.sha.is_empty() || req.tip_only {
+            let Some(tip) = tip else {
                 return Err(Error::Invalid(format!("{git_ref} doesn't exist")));
             };
-            // An annotated tag's commit, not the tag: the run starts from a
-            // commit, and the fetch below wants one.
-            let head = head.peeled.unwrap_or(head.id).to_string();
-            check_sha(&head)?;
-            head
+            check_sha(&tip)?;
+            if !req.sha.is_empty() && req.sha != tip {
+                return Err(Error::Invalid(format!(
+                    "commit {} is not the tip of {git_ref} (at {}): a manual run runs a ref's current commit; pass only the ref, or push the commit to it",
+                    short(&req.sha),
+                    short(&tip)
+                )));
+            }
+            tip
         } else {
             req.sha.clone()
         };
@@ -866,6 +880,11 @@ fn full_ref(r: &str) -> Result<String, Error> {
     } else {
         Ok(format!("refs/heads/{r}"))
     }
+}
+
+/// A commit's first 7 characters, for messages.
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }
 
 /// A full SHA-1 commit SHA. Runners check out SHA-1 repositories only, so

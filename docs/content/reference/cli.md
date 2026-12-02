@@ -806,7 +806,7 @@ Options:
           Repository URL, for example https://github.com/acme/app [default: this checkout's origin]
 
       --sha <SHA>
-          Full commit SHA to build [default: this checkout's HEAD]
+          Full commit SHA to build: the ref's current tip, or the server refuses the run [default: in a checkout, its HEAD; with --repo, the ref's tip]
 
       --ref <REF>
           Branch or tag the run is for (main, refs/tags/v1.0) [default: this checkout's branch; with --repo, the repository's default branch]
@@ -847,7 +847,7 @@ Server options:
 
 Examples:
   hod run trigger && hod watch
-  hod run trigger --repo https://github.com/acme/app --sha <full SHA> --ref main
+  hod run trigger --repo https://github.com/acme/app --ref main
 ```
 
 ## hod run rerun

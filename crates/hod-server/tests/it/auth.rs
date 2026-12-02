@@ -56,7 +56,7 @@ impl Setup {
 
     pub(crate) fn trigger_body(&self) -> Value {
         let sha = self.repo.git(&["rev-parse", "HEAD"]);
-        json!({"repo_url": self.repo.url(), "sha": sha, "ref": "refs/heads/main"})
+        json!({"repo_url": self.repo.url(), "sha": sha, "ref": "refs/heads/trunk"})
     }
 
     pub(crate) async fn send(
@@ -827,7 +827,7 @@ async fn public_projects_are_read_without_signing_in() {
             Method::POST,
             "/orgs/acme/runs",
             &As::Admin,
-            Some(json!({"repo_url": other.url(), "sha": sha, "ref": "refs/heads/main"})),
+            Some(json!({"repo_url": other.url(), "sha": sha, "ref": "refs/heads/trunk"})),
         )
         .await;
     assert_eq!(r.status(), StatusCode::CREATED);
@@ -1009,7 +1009,7 @@ async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_rol
         t.s.app.org,
         &t.repo.url(),
         &sha,
-        "refs/heads/main",
+        "refs/heads/trunk",
         hod_server::trigger::ManualActor {
             name: "bob",
             user: None,
@@ -1041,7 +1041,7 @@ async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_rol
         t.s.app.org,
         &other.url(),
         &sha,
-        "refs/heads/main",
+        "refs/heads/trunk",
         hod_server::trigger::ManualActor {
             name: "bob",
             user: None,

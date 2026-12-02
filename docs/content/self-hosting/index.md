@@ -23,7 +23,7 @@ Start a run by hand:
 
 ```sh
 echo "$HOD_ADMIN_TOKEN" | hod login http://localhost:8080 --with-token   # saved in ~/.config/hod/hosts.yaml
-hod run trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
+hod run trigger --repo https://github.com/acme/app [--ref main]   # the branch's tip
 hod run list                # recent runs
 hod logs app#1 -f            # follow a run's job logs until it ends
 hod run cancel app#1

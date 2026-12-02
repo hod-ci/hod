@@ -4745,8 +4745,8 @@
         "tags": [
           "runs"
         ],
-        "summary": "Start a manual run of a repository at a commit.",
-        "description": "The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role, also when another trigger created the project meanwhile.",
+        "summary": "Start a manual run of a repository's branch or tag.",
+        "description": "The run is of the ref's current commit; a `sha` that isn't it is\nrefused, so a commit can't run with a ref's secrets, OIDC claims and\ncache. The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role, also when another trigger created the project meanwhile.",
         "operationId": "trigger_run",
         "parameters": [
           {
@@ -4789,7 +4789,7 @@
             }
           },
           "400": {
-            "description": "Bad repository URL, SHA or ref, or a pipeline that doesn't compile",
+            "description": "Bad repository URL, SHA or ref, a SHA that isn't the ref's tip, or a pipeline that doesn't compile",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9905,7 +9905,7 @@
           },
           "sha": {
             "type": "string",
-            "description": "Full commit SHA (40 lowercase hex characters). SHA-256 repositories\naren't supported yet. Empty or absent: the commit `ref` points to\nnow, which the server reads from the repository."
+            "description": "Full commit SHA (40 lowercase hex characters). SHA-256 repositories\naren't supported yet. It must be the commit `ref` points to now, or\nthe run is refused: a commit can't run as a ref it isn't the tip of.\nEmpty or absent: that commit, which the server reads from the\nrepository."
           }
         },
         "additionalProperties": false

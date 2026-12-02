@@ -43,8 +43,19 @@ impl Api<'_> {
             .bearer_auth(TEST_TOKEN)
     }
 
+    /// Triggers a run of HEAD as `git_ref` (empty: the default branch),
+    /// which is made to point at HEAD first: a manual run's commit must be
+    /// its ref's tip.
     async fn trigger(&self, repo: &GitRepo, git_ref: &str) -> reqwest::Response {
         let sha = repo.git(&["rev-parse", "HEAD"]);
+        if let Some(tag) = git_ref.strip_prefix("refs/tags/") {
+            repo.git(&["tag", "-f", tag]);
+        } else if !git_ref.is_empty() {
+            let branch = git_ref.strip_prefix("refs/heads/").unwrap_or(git_ref);
+            if repo.git(&["branch", "--show-current"]) != branch {
+                repo.git(&["branch", "-f", branch]);
+            }
+        }
         self.req(Method::POST, "/api/v1/orgs/acme/runs")
             .json(&json!({"repo_url": repo.url(), "sha": sha, "ref": git_ref}))
             .send()
@@ -508,7 +519,8 @@ async fn bad_triggers_are_refused() {
     };
     let api = Api::new(&s);
     let good = GitRepo::new("good", &[(".hod/pipeline.yaml", PIPELINE)]);
-    let sha = good.git(&["rev-parse", "HEAD"]);
+    let old = good.git(&["rev-parse", "HEAD"]);
+    let sha = good.commit(&[("a", "a")]);
     let broken = GitRepo::new(
         "broken",
         &[(
@@ -527,9 +539,19 @@ async fn bad_triggers_are_refused() {
     };
     let url = good.url();
     for (body, status) in [
+        // A commit that isn't the ref's tip can't run as that ref
+        // (KIL-196), named or the default branch.
         (
             json!({"repo_url": url, "sha": "0".repeat(40)}),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"repo_url": url, "sha": old, "ref": "trunk"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"repo_url": url, "sha": old}),
+            StatusCode::BAD_REQUEST,
         ),
         (
             json!({"repo_url": url, "sha": "abc"}),

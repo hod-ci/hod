@@ -21,9 +21,11 @@ use crate::auth::ProjectAccess;
 use crate::{App, advance, trigger};
 use hod_auth::Action;
 
-/// Start a manual run of a repository at a commit.
+/// Start a manual run of a repository's branch or tag.
 ///
-/// The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and
+/// The run is of the ref's current commit; a `sha` that isn't it is
+/// refused, so a commit can't run with a ref's secrets, OIDC claims and
+/// cache. The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and
 /// stores the run with its jobs; jobs with nothing to wait for are queued at
 /// once. The project is created on the first trigger for a repository URL,
 /// which needs the org's `member` role; an existing project's runs need its
@@ -38,7 +40,7 @@ use hod_auth::Action;
         (status = CREATED, body = Run, description = "The new run, with its jobs",
          headers(("location" = String, description = "The run's URL path"))),
         (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json",
-         description = "Bad repository URL, SHA or ref, or a pipeline that doesn't compile"),
+         description = "Bad repository URL, SHA or ref, a SHA that isn't the ref's tip, or a pipeline that doesn't compile"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
         (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = "application/problem+json",
          description = "The repository, commit or pipeline file couldn't be fetched"),

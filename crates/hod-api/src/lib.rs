@@ -277,8 +277,10 @@ pub struct TriggerRun {
     /// by default).
     pub repo_url: String,
     /// Full commit SHA (40 lowercase hex characters). SHA-256 repositories
-    /// aren't supported yet. Empty or absent: the commit `ref` points to
-    /// now, which the server reads from the repository.
+    /// aren't supported yet. It must be the commit `ref` points to now, or
+    /// the run is refused: a commit can't run as a ref it isn't the tip of.
+    /// Empty or absent: that commit, which the server reads from the
+    /// repository.
     #[serde(default)]
     pub sha: String,
     /// Branch or tag the run is for: `main`, `refs/heads/main` or

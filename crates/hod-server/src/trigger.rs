@@ -131,8 +131,9 @@ pub struct ManualActor<'a> {
     pub user: Option<hod_store::UserId>,
 }
 
-/// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor`; with
-/// an empty `sha`, at the head of `git_ref` (empty: the default branch).
+/// Triggers a manual run of the head of `git_ref` (empty: the default
+/// branch) of `repo_url` in `org`, by `actor`. A non-empty `sha` must be
+/// that head, or the run is refused as [`Error::Invalid`].
 /// Returns the run's ID.
 /// With `new_project_only`, see [`Source::new_project_only`].
 pub async fn trigger(
@@ -210,6 +211,9 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
                 .as_option()
                 .map_or("", |r| r.default_branch.as_str()),
             pull_request: src.event.r#type == "pull_request",
+            // A forge's event says which ref the commit is on; a manual
+            // caller only claims it.
+            tip_only: src.event.r#type == "manual",
         })
         .await?;
     if src.unless_sha.as_deref() == Some(fetched.sha.as_str()) {
@@ -353,6 +357,7 @@ pub async fn check_schedule(
             peel_tag: false,
             default_branch: "",
             pull_request: false,
+            tip_only: false,
         })
         .await;
     let fetched = match fetched.map_err(Error::from) {

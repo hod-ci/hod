@@ -41,7 +41,7 @@ pub(crate) enum RunsSub {
     /// Start a run: in a checkout, of HEAD on this branch
     #[command(after_help = "Examples:
   hod run trigger && hod watch
-  hod run trigger --repo https://github.com/acme/app --sha <full SHA> --ref main")]
+  hod run trigger --repo https://github.com/acme/app --ref main")]
     Trigger(TriggerArgs),
     /// Rerun an ended run's failed jobs, or all of them, as its next attempt
     Rerun(RerunArgs),
@@ -69,7 +69,9 @@ pub(crate) struct TriggerArgs {
     /// this checkout's origin]
     #[arg(long)]
     repo: Option<String>,
-    /// Full commit SHA to build [default: this checkout's HEAD]
+    /// Full commit SHA to build: the ref's current tip, or the server
+    /// refuses the run [default: in a checkout, its HEAD; with --repo, the
+    /// ref's tip]
     #[arg(long)]
     sha: Option<String>,
     /// Branch or tag the run is for (main, refs/tags/v1.0) [default: this
@@ -84,22 +86,23 @@ pub(crate) struct TriggerArgs {
 /// commit and branch come from git.
 pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
     let (repo_url, sha, git_ref) = match (args.repo, args.sha) {
-        (Some(repo), Some(sha)) => (repo, sha, args.git_ref.unwrap_or_default()),
-        (repo, sha) => {
-            let repo_given = repo.is_some();
+        // The server takes the ref's tip for an empty SHA.
+        (Some(repo), sha) => (
+            repo,
+            sha.unwrap_or_default(),
+            args.git_ref.unwrap_or_default(),
+        ),
+        (None, sha) => {
             let checkout = Checkout::here()?.ok_or(
-                "not in a git checkout: pass --repo and --sha, for example --repo https://github.com/acme/app --sha <full SHA>",
+                "not in a git checkout: pass --repo, for example --repo https://github.com/acme/app --ref main",
             ).map_err(anyhow::Error::msg)?;
-            let repo = match repo {
-                Some(r) => r,
-                None => checkout.remote_url()?.to_string(),
-            };
+            let repo = checkout.remote_url()?.to_string();
             let sha = match sha {
                 Some(s) => s,
                 None => {
                     if !checkout.head_is_pushed() {
                         eprintln!(
-                            "warning: HEAD isn't on any remote branch, so the server may not find it; git push first"
+                            "warning: HEAD isn't on any remote branch, and the server runs only a branch's tip; git push first"
                         );
                     }
                     checkout
@@ -108,14 +111,10 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
                         .ok_or_else(|| anyhow::anyhow!("this checkout has no commits"))?
                 }
             };
-            // With --repo, the checkout's branch may not be that
-            // repository's: the server takes its default branch.
-            let branch = if repo_given {
-                None
-            } else {
-                checkout.branch.clone()
-            };
-            let git_ref = args.git_ref.or(branch).unwrap_or_default();
+            let git_ref = args
+                .git_ref
+                .or_else(|| checkout.branch.clone())
+                .unwrap_or_default();
             (repo, sha, git_ref)
         }
     };

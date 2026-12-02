@@ -51,6 +51,7 @@ async fn fetches_without_blobs_from_remotes_that_filter() {
             peel_tag: false,
             default_branch: "",
             pull_request: false,
+            tip_only: false,
         })
         .await
         .unwrap();
@@ -86,6 +87,7 @@ async fn an_unchanged_move_counts_once_without_blobs() {
             peel_tag: false,
             default_branch: "",
             pull_request: false,
+            tip_only: false,
         })
         .await
         .unwrap();
@@ -183,6 +185,62 @@ async fn an_annotated_tag_ref_runs_its_commit() {
         .unwrap();
     assert_eq!(f.sha, commit);
     assert_eq!(f.pipeline, PIPELINE);
+}
+
+/// A manual run's commit must be its ref's tip: otherwise any commit the
+/// forge serves could run as main, with main's secrets, OIDC claims and
+/// cache scope (KIL-196).
+#[tokio::test]
+async fn tip_only_refuses_a_commit_that_isnt_the_refs_tip() {
+    let repo = Fixture::new("tip-only", &[(".hod/pipeline.yaml", PIPELINE)]);
+    let old = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["tag", "-a", "v1", "-m", "release"]);
+    let tip = repo.commit(&[("a", "a")]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    let side = repo.commit(&[("b", "b")]);
+    repo.git(&["checkout", "-q", "trunk"]);
+    let git = Git::new(&["file".into()]);
+    let fetch = async |sha: &str, git_ref: &str| {
+        git.fetch(&hod_server::git::Request {
+            repo_url: &repo.url(),
+            sha,
+            git_ref,
+            diff: &hod_forge::DiffBase::None,
+            peel_tag: false,
+            default_branch: "",
+            pull_request: false,
+            tip_only: true,
+        })
+        .await
+    };
+    let refused = |r: Result<hod_server::git::Fetched, Error>| match r {
+        Err(Error::Invalid(m)) => m,
+        r => panic!("not refused: {r:?}"),
+    };
+
+    assert_eq!(fetch(&tip, "trunk").await.unwrap().sha, tip);
+    assert_eq!(fetch(&tip, "").await.unwrap().git_ref, "refs/heads/trunk");
+    assert_eq!(fetch("", "trunk").await.unwrap().sha, tip);
+    // An annotated tag's tip is its commit.
+    assert_eq!(fetch(&old, "refs/tags/v1").await.unwrap().sha, old);
+
+    let m = refused(fetch(&old, "trunk").await);
+    assert_eq!(
+        m,
+        format!(
+            "commit {} is not the tip of refs/heads/trunk (at {}): a manual run runs a ref's current commit; pass only the ref, or push the commit to it",
+            &old[..7],
+            &tip[..7]
+        )
+    );
+    // Another branch's commit can't pose as the default branch, named or not.
+    refused(fetch(&side, "trunk").await);
+    refused(fetch(&side, "").await);
+    refused(fetch(&tip, "refs/tags/v1").await);
+    assert_eq!(
+        refused(fetch(&tip, "nope").await),
+        "refs/heads/nope doesn't exist"
+    );
 }
 
 #[tokio::test]
