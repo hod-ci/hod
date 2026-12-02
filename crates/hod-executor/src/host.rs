@@ -282,6 +282,8 @@ impl JobEnv for HostEnv {
                     "{name} is a link; write the file's content to $HOD_EXPORT_FILES/{name}"
                 )));
             }
+            // As on Docker (`[ -f ]`): a FIFO would block the read forever.
+            Ok(m) if !m.is_file() => return Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             _ => {}
         }

@@ -1509,7 +1509,15 @@ fn run_step(
             }
         }
     }
-    if !sealed {
+    if sealed {
+        // Only what Hod adds to it: a post's HOD_JOB_STATUS.
+        extra.extend(
+            step_env
+                .iter()
+                .filter(|(k, _)| k == "HOD_JOB_STATUS")
+                .cloned(),
+        );
+    } else {
         extra.extend(step_env.iter().cloned());
     }
     // PATH additions are directories in the job's container: a component

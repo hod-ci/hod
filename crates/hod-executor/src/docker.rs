@@ -1147,7 +1147,7 @@ impl JobEnv for Container {
             .cli()
             .args(["exec", "--user", &user, &self.name, "sh", "-c"])
             .args([
-                r#"[ -L "$1" ] && exit 4; [ -f "$1" ] || exit 3; cat "$1""#,
+                r#"[ -L "$1" ] && exit 4; [ -f "$1" ] || exit 3; [ -r "$1" ] || exit 5; cat "$1""#,
                 "hod-export",
                 &path,
             ])
@@ -1161,6 +1161,9 @@ impl JobEnv for Container {
             Some(3) => Ok(None),
             Some(4) => Err(Error::config(format!(
                 "{name} is a link; write the file's content to $HOD_EXPORT_FILES/{name}"
+            ))),
+            Some(5) => Err(Error::config(format!(
+                "{name} isn't readable by the step's user; leave $HOD_EXPORT_FILES/{name} readable"
             ))),
             _ => Err(Error::infra(format!(
                 "reading {name}: {}",

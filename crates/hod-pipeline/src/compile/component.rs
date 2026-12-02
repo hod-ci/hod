@@ -187,16 +187,24 @@ pub fn export_problem(name: &str) -> Option<String> {
         "GIT_PROXY_COMMAND",
         "GIT_EXTERNAL_DIFF",
         "GIT_PAGER",
+        "GIT_EDITOR",
+        "GIT_SEQUENCE_EDITOR",
         "PAGER",
         "EDITOR",
         "VISUAL",
         "RUSTC_WRAPPER",
         "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
         "GOFLAGS",
         // Which certificates to trust.
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
         "CURL_CA_BUNDLE",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "GIT_SSL_CAINFO",
+        "GIT_SSL_CAPATH",
     ];
     if !is_ident(name) {
         return Some(format!("{name:?} is not a valid variable name"));
