@@ -175,8 +175,9 @@ sqlx-prepare: db
 sqlx-check: db
     DATABASE_URL={{db_url}} PATH="$PWD/tools/rust/bin:$PATH" cargo sqlx prepare --workspace --check -- --all-targets
 
-# Install the git hooks in prek.toml (pre-commit: file hygiene and rustfmt;
-# pre-push: clippy). Needs prek on PATH, see CONTRIBUTING.md.
+# Install the git hooks in prek.toml (pre-commit: file hygiene, secret
+# scanning and rustfmt; pre-push: clippy). Needs prek and curl on PATH, see
+# CONTRIBUTING.md.
 hooks:
     prek install
 
@@ -223,6 +224,11 @@ lint-migrations:
 deny:
     sh .hod/install-cargo-deny.sh tools/rust/bin >/dev/null
     tools/rust/bin/cargo-deny check licenses bans sources
+
+# Scan every commit for secrets (.gitleaks.toml); the hook scans only
+# staged changes and the pipeline only the tree
+secrets:
+    sh .hod/gitleaks.sh git --redact --no-banner .
 
 # Check protos and the REST API (api/openapi.json) for breaking changes
 # against a git branch

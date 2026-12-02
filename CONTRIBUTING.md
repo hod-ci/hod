@@ -23,7 +23,7 @@ You need:
 - **[prek](https://prek.j178.dev)** 0.5.11 or later, for the git hooks: `cargo binstall prek`, `mise use prek`, `brew install prek` or `cargo install --locked prek`
 
 ```sh
-just hooks    # install the git hooks in prek.toml: file hygiene and rustfmt on commit, clippy on push
+just hooks    # install the git hooks in prek.toml: file hygiene, secrets and rustfmt on commit, clippy on push
 just          # list recipes
 just check    # generated code up to date, lint, clippy, tests, build: run before committing
 just install  # install the hod CLI into ~/.cargo/bin
@@ -32,6 +32,8 @@ just install  # install the hod CLI into ~/.cargo/bin
 `hod runner start` runs the `hod-runner` binary. From a source build, install it too with `cargo install --locked --path crates/hod-runner`, or let `hod runner start` download the build that matches your server.
 
 `prek run --all-files` runs the commit hooks on every file. To skip one hook, set `SKIP`, as in `SKIP=cargo-clippy git push`.
+
+The `gitleaks` hook refuses a commit that adds a secret: a private key, a cloud or forge token, a Hod token or a password in a URL (the rules are in `.gitleaks.toml`). Its first run downloads gitleaks with curl into `~/.cache/hod`. A test value that only looks like a secret gets `// gitleaks:allow` at the end of its line; use `SKIP=gitleaks` only when that can't be done. The pipeline's `secrets` job scans the tree too, and `just secrets` scans every commit.
 
 To build without Go, run `just celcheck` on a machine that has Go, then `HOD_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 
