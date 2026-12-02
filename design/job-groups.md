@@ -1,6 +1,6 @@
 # Job Groups
 
-How a pipeline is split over several files. `.hod/pipeline.yaml` keeps the wiring: which events start a run, and the `if:` and `needs:` between groups. Files under `.hod/jobs/` hold the jobs. Decided 2026-12-02 ([ADR-0022](adr/0022-job-groups.md)); **not built**.
+How a pipeline is split over several files. `.hod/pipeline.yaml` keeps the wiring: which events start a run, and the `if:` and `needs:` between groups. Files under `.hod/jobs/` hold the jobs. Decided 2026-12-02, revised the same day after a review against the code ([ADR-0022](adr/0022-job-groups.md)); **not built**.
 
 ---
 
@@ -93,16 +93,26 @@ The run has the jobs `plan`, `lint/clippy`, `lint/fmt`, `lint/eslint`, `test/uni
 
 ## 4. Rules
 
-Rules marked *(proposed)* were suggested while designing and not chosen explicitly. Confirm them before building.
+Rules marked *(proposed)* were suggested while designing and not chosen explicitly. Confirm them before building. The rest were decided with the user on 2026-12-02, including the answers to a review of this design against the code.
 
 ### The group entry
 
-- **`from:` takes a path or a list of paths.** All the files' jobs form one group. A path listed twice is an error.
-- **Paths** are written from the repository root, start with `./`, stay inside `.hod/`, and end in `.yaml` or `.yml` *(proposed)*. The convention is `.hod/jobs/`. A missing file is an error at the `from:` line.
-- **The entry sets only `from`, `needs`, `if` and `matrix`** (`matrix` *(proposed)*). These are a template caller's keys minus `uses`, `with` and `secrets`. Any other key is an error that says to set it on the jobs in the file.
+- **`from:` takes a path or a list of paths.** All the files' jobs form one group. A path listed twice in one `from:` is an error.
+- **Paths** are written from the repository root, start with `./`, and point at a `.yaml` or `.yml` file under **`.hod/jobs/`** (subfolders allowed). Editors can then match the group-file schema by path, as they do for `.github/workflows/`.
+  - The check applies to the path as written, and also to where it resolves when it's a symlink. A link out of `.hod/jobs/` is an error.
+  - Paths are normalised before they're compared (`./.hod//jobs/a.yaml` is `./.hod/jobs/a.yaml`).
+  - A missing file, or a file with no jobs, is an error at the `from:` line.
+- **The entry sets only `from`, `needs`, `if` and `matrix`** (`matrix` *(proposed)*). Any other key is an error that names the file to set it in, for example "a group's jobs are set in its files: put `image` on the jobs in ./.hod/jobs/test.yaml". This matters because `from` could be read as "based on, then override" (Docker's `FROM`).
+  - `from:` together with `uses:` on one entry is its own error, not "unknown key".
 - **`needs:` on the entry** applies to every job in the group. Elsewhere, `needs: [lint]` waits for all of the group's jobs, as for a template or a matrix key.
 - **`if:` on the entry** is ANDed into each job's own `if:`.
 - **`matrix:` on the entry** applies to each job, and a job in the group with its own `matrix:` is then an error, as with templates.
+  - An inner `needs:` waits for **every** instance of the needed job. With `matrix: [{os: linux}, {os: mac}]`, `test/integration (linux)` waits for both `test/unit (linux)` and `test/unit (mac)`. Templates and GitHub do the same. Pairing matching instances could be added later without breaking anyone, since it only lets jobs start earlier (KIL-192).
+
+### One file in several groups
+
+- **A file may be used by several groups**, for example the same lint jobs with different `if:`, `needs:` or `matrix:`. Each group gets its own names (`lint-pr/clippy`, `lint-main/clippy`). Reusing a file unchanged is cheap. Reuse *with arguments* is what components are for.
+- The compiler checks the file once and reports an error in it once, naming every group that uses it.
 
 ### The group file
 
@@ -110,14 +120,20 @@ Rules marked *(proposed)* were suggested while designing and not chosen explicit
 - **Its jobs take every job key**, with two exceptions:
   - no `from:`: groups don't nest;
   - no job-level `uses:` *(proposed)*: a template goes in `pipeline.yaml`, which keeps names one level deep (no `lint/svc/build`). Step components (`uses:` on a step), local or published, are allowed as anywhere else.
-- **`needs:` inside the file** names jobs of the same group by their file names (`needs: [unit]`), across all of the group's files. A name outside the group is an error that says the entry's `needs:` applies to every job.
 - **The same job name in two of a group's files** is an error that names both files.
 
 ### Names
 
 - **Always `<group>/<job>`**, even for a group with one job. Adding a second job to a file never renames the first, so its status check (`hod/<job> (<trigger>)`, which branch protection is keyed by) doesn't change.
-- CEL reads them as `jobs["test/unit"]`. On disk and in URLs `/` becomes `.`, as with templates.
+- On disk `/` becomes `.` (`path_name`, as with templates). In URLs the name is percent-encoded.
 - **Templates change to the same rule.** Today a one-job template takes the caller's key ([components.md](components.md), section 9). It will become `<key>/<job>` too, so the two features name jobs alike.
+
+### Short names inside a file
+
+- **Inside a group file, a sibling is named by its short name**, both in `needs: [unit]` and in expressions: `jobs.unit.outputs.x` and `jobs.unit.result` mean `test/unit`. The file then reads the same whatever its group is called, and whichever groups use it.
+- **A sibling wins over a top-level job with the same name**, like a local variable over a global one. Needing a top-level job whose name a sibling also has is an error that suggests renaming one of them.
+- **Jobs outside the group are named by their full name:** `needs: [plan]`, `needs: [test/unit]` (one job of another group, allowed everywhere), `jobs.plan.outputs.x`, `jobs["test/unit"].result`.
+- **Templates get the same short names** for their own jobs. Today a template job can't read a sibling's outputs at all, since it can't know the caller's key. This is a fix, not just a rename.
 
 ### What a group's jobs can read
 
@@ -132,18 +148,26 @@ Rules marked *(proposed)* were suggested while designing and not chosen explicit
 
 ### Fetching
 
-- The server reads the group files at the run's commit, as it reads local components, then the components those files use. A limit on group files per pipeline applies (see section 7).
-- `hod.lock` covers published components used in group files, and `hod component update` finds them.
-- `hod local run`, `hod plan` and `hod validate` read the files from disk.
+- The server reads the group files at the run's commit, as it reads local components, then the components those files use.
+  - Symlinked group files are followed as `hod local run` follows them (`hod_pipeline::files::resolve`).
+  - `hod.lock` is fetched whenever any file of the pipeline (`pipeline.yaml`, a group file, a local template) uses a component, not only when `pipeline.yaml` does.
+- **Limits** *(proposed)*: at most 64 group files per pipeline, each at most 1 MiB (the pipeline's own limit). Components used in group files count towards the existing `MAX_COMPONENTS` budget together with the pipeline's and templates' own.
+- `hod.lock` covers published components used in group files, and `hod component update` finds them, so it doesn't drop their entries.
+- `hod local run`, `hod plan` and `hod validate` read the files from disk, through `files::resolve` for symlinks.
+
+### CLI and UI
+
+- **`hod logs --job <group>`** shows every job of the group, each line prefixed with the job's name, as a matrix name shows all its instances.
+- **The UI** shows group jobs by their full names (`test/unit`) for now. Collapsing a group into one box in the run graph, as matrix instances are, comes later (KIL-193).
 
 ## 5. Groups and components
 
 | | Job group (`from:`) | Step component (`uses:` on a step) | Template (`uses:` on a job) |
 |---|---|---|---|
 | What it is | A piece of your own pipeline in another file | A function made of steps | A function that makes jobs |
-| Where it lives | `.hod/` in the repository | `.hod/components/` or a registry | `.hod/components/` or a registry |
+| Where it lives | `.hod/jobs/` in the repository | `.hod/components/` or a registry | `.hod/components/` or a registry |
 | Inputs | None | Typed `with:` | Typed `with:`, `steps` inputs, secret mapping |
-| Sees the rest of the pipeline | Yes: `event`, `vars`, outputs of what it needs | Only its inputs | Only its inputs |
+| What it reads | `event`, `vars`, outputs of the jobs it needs | Its inputs, and `steps.*` of earlier steps of its job | Its inputs, `event`, `vars`, and outputs of the jobs its caller needs |
 | Versioned and locked | No, same commit | Published ones, in `hod.lock` | Published ones, in `hod.lock` |
 
 A simple rule for users: if it's part of my pipeline and I want it in its own file, use a group. If I call it with different arguments, or share it across repositories, use a component.
@@ -155,37 +179,87 @@ A simple rule for users: if it's part of my pipeline and I want it in its own fi
 - **Jobs grouped under triggers** (Bitbucket). Jobs that several triggers share get copied, and a release can't `needs:` a test in another trigger group.
 - **Splitting with template components.** Single-use templates add `component.yaml`, inputs and plumbing for no gain.
 - **GitLab-style `include:`.** It merges text, so the reader can't see what a file contributes. Groups add whole jobs under a name.
-- **Other key names:** `jobs:` inside `jobs:` reads oddly; `include:` suggests text merging; `file:` says nothing about the contents; `uses:` already means a component.
+- **Other key names:** `jobs:` inside `jobs:` reads oddly; `include:` suggests text merging; `group:` already names a concurrency group; `file:` is close to a step's `files:`; `uses:` already means a component; `import:` suggests a module with exports.
 - **A bare map of jobs in the file**, without `jobs:`. It's one indent shorter, but nothing else could ever go in the file.
+- **Group files anywhere under `.hod/`.** Editors couldn't match the schema by path.
+- **One file, one group.** No reason held up: names stay distinct, errors can be reported once, and blocking it only forces copies.
 - **Globs in `from:`** (`./.hod/jobs/lint/*.yaml`). A run's jobs would then depend on what's in a folder, and the server would have to list folders at the commit. Can be added later.
+- **Pairing matrix instances in `needs:`** (GitLab's `needs:parallel:matrix`), for now. Later, KIL-192.
 
 ## 7. Open
 
-- **When to build:** before the alpha or after. It's a compiler change plus fetching: no database, protocol or UI changes.
-- **The limit on group files per pipeline:** propose 64, like `MAX_COMPONENTS` in `crates/hod-server/src/git/fetch.rs`.
-- **Confirm the *(proposed)* rules:** `matrix:` on the entry, paths inside `.hod/`, no templates in group files.
+- **When to build:** before the alpha or after. It's a compiler change, fetching, and a small `hod logs` change. There are no database, protocol or UI changes, unless origin gets its own field (below).
+- **Confirm the *(proposed)* rules:** `matrix:` on the entry, no templates in group files, and the limits.
+- **Origin in the IR:** reuse `ir::JobTemplate` (`hod plan` prints "from <origin>" already, `plan.rs`), with its proto comment updated for groups, or rely on `Location.file` and add plan output. Decide while building. Reusing `JobTemplate` is the smaller change.
 
 ## 8. Building it
+
+**Don't reuse `template::Job` as it is.** Several of its paths are template-only:
+- `rename_grants` rejects every secret grant the template didn't declare (`compile/jobs.rs`, job and step `secrets:`), so every grant in a group file would fail;
+- the `uses`/`with` errors say "templates don't nest";
+- `j.template` and `j.inputs` get set.
+
+Make the caller an enum (template or group), or split the template-only parts into their own type.
 
 What exists to reuse (checked 2026-12-02):
 
 - `crates/hod-pipeline/src/compile/template.rs`:
-  - `template_names` records the jobs a template makes and their outputs;
+  - `template_names` records the jobs a template makes and their outputs. An empty or missing group must be its own error here, not the `names.is_empty()` fallback, which later gives a confusing "needs unknown job".
   - `expand_needs` turns `needs: [key]` into all of them;
   - `template_call` applies the caller's `needs`, `if` and `matrix` and compiles each job in the template's file (`in_file`, so diagnostics name it).
-- `crates/hod-pipeline/src/compile/jobs.rs`, `job_with` with a `template::Job`:
-  - maps inner `needs` to sibling names;
-  - adds the caller's needs to each job, then checks its expressions with `Scope::Job(&needs, …)`. So `jobs.<x>` reads through the entry's `needs:` probably work already. Verify with a test.
+- `crates/hod-pipeline/src/compile/jobs.rs`, `job_with`:
+  - maps inner `needs` to sibling names. Extend it so a group's siblings span all its files.
+  - adds the caller's needs to each job and checks expressions with `Scope::Job(&needs, …)`. Reads through the entry's `needs:` already work: the DEPLOYER fixture in `tests/it/templates.rs` reads `jobs.plan.result` inside a template.
+- `crates/hod-pipeline/src/compile/exprs.rs`: CEL declares only full names (`jobs.<need>.…`, and celcheck rewrites `jobs["x"]`). Add short-name declarations for siblings in group and template files, mapped to the full names.
 - `crates/hod-pipeline/src/compile/keys.rs`: `CALLER_KEYS` and `JOB_KEYS`. Add `GROUP_KEYS` (`from`, `needs`, `if`, `matrix`).
-- `crates/hod-pipeline/src/compile/component.rs`: `component_refs` and `published_refs_with` scan `uses:`. Add `group_refs(src)`, and scan the group files' `uses:` too.
-- `crates/hod-server/src/git/fetch.rs`, `components()`: fetch the group files, then their components, under the limit.
+- `crates/hod-pipeline/src/compile/component.rs`:
+  - `component_refs`, `published_refs_with` and `uses_values` scan `uses:`. Add `group_refs(src)`, and scan the group files' `uses:` too.
+  - Existing bug: `uses_values` reads only `jobs.*.uses` and `steps[].uses`, never `guards: [{uses}]`, so local guards aren't fetched on the server and published guards never get into `hod.lock` through `hod component update`. Fix it in the same scanner change (KIL-194).
+- `crates/hod-pipeline/src/files.rs`: `FsFiles::read` returns `None` for a symlink, so group files go through `files::resolve`, as components do.
+- `crates/hod-server/src/git/fetch.rs`, `components()`:
+  - fetch the lock whenever any file uses a component;
+  - queue group-file blobs, including symlink targets (`record()` queues only `*/component.yaml` today);
+  - count against the limits.
+- `crates/hod/src/components.rs`: `hod component update` keeps only the entries the pipeline uses, so it must see group files' components.
+- `crates/hod/src/logs.rs`: job selection matches the job name or `matrix_of`; add the group.
 - `crates/hod-pipeline/src/lib.rs`: `compile_with_files` and `Files` already pass the repository's files to the compiler, on the CLI and on the server.
+- Already fine, nothing to change:
+  - status contexts (`hod/test/unit (push)`; GitHub's `external_id` splits at the first `/`, before a UUID);
+  - `path_name`;
+  - the step cache key, which holds neither pipeline text nor the job name;
+  - OIDC `sub`;
+  - secret release rules;
+  - fork PRs (group files come from the same commit);
+  - `MAX_JOBS`, counted after expansion.
 
 Steps, a commit each:
 
-- [ ] **Compiler:** `from:` (string or list), path rules, the group file schema, `<group>/<job>` names, inner and entry `needs`, `if`, `matrix`, duplicate names across files, origin. A unit test for each error message.
-- [ ] **Templates:** always `<key>/<job>`. Update `components.md` section 9, the reference docs, the examples and the snapshots. Accept the intended snapshot changes.
-- [ ] **Fetch and lock:** server fetch with the limit, and `hod component update` scanning group files. A server git test with a group file that uses a local component.
-- [ ] **JSON Schema:** `from` in the pipeline schema, a schema for group files in `docs/content/public/schema/`, and `hod schema jobs`.
-- [ ] **Docs:** a `from:` section in `docs/content/reference/pipeline.md`, "Splitting a pipeline" in `docs/content/start/first-pipeline.md`, and the `hod plan --expand` output.
+- [ ] **Compiler:**
+  - `from:` (string or list), path rules and symlinks, the group file schema, `<group>/<job>` names;
+  - sibling short names in `needs:` and CEL, inner and entry `needs`, `if`, `matrix`;
+  - shared files checked once, duplicate names across a group's files, empty groups, `from:` with `uses:`, origin;
+  - a unit test for each error message.
+- [ ] **Templates:**
+  - always `<key>/<job>`, and sibling short names in CEL;
+  - update `components.md` section 9, the `JobTemplate` proto comment, the reference docs and the examples;
+  - expected breakage: `tests/it/templates.rs` asserts a one-job template takes the key `lint`; the DEPLOYS fixture's `prod` and `staging` become `prod/deploy` and `staging/deploy`; plan snapshots with one-job templates. Accept these intended changes.
+- [ ] **Fetch and lock:**
+  - server fetch with limits, lock fetching and symlinks;
+  - `hod component update` scanning group files and guards;
+  - a server git test with a group file that uses a local component and a published one.
+- [ ] **JSON Schema:**
+  - a third branch on `from` in `pipeline.json` (it branches on `uses` today);
+  - a group-file schema in `docs/content/public/schema/`;
+  - `GROUP_KEYS` in the schema test (`tests/it/schema.rs`), `hod schema jobs` (`SchemaFile` has only `Pipeline`);
+  - editors match `.hod/jobs/**/*.yaml`.
+- [ ] **CLI:** `hod logs --job <group>`.
+- [ ] **Docs:**
+  - a `from:` section in `docs/content/reference/pipeline.md`;
+  - "Splitting a pipeline" in `docs/content/start/first-pipeline.md`;
+  - the `hod plan --expand` output.
 - [ ] **Hod's own pipeline:** split `.hod/pipeline.yaml` into groups where it reads better (the nightly jobs, `dist`), as a real test.
+
+Nits from the review, to handle while building:
+- `hod logs --service` labels lines `job/service`, so `test/unit/postgres` reads ambiguously.
+- An ANDed entry `if:` keeps the inner job's location, though part of it comes from `pipeline.yaml` (templates do the same).
+- On macOS `FsFiles` matches paths case-insensitively and the server doesn't (as for components today).

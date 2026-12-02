@@ -29,7 +29,7 @@ The design of Hod's pipeline format. Each section says what we chose, why, and w
 14. **Service containers** run beside a job and share its network namespace.
 15. **Outputs are typed values** a step writes to `$HOD_OUTPUTS/<name>` and the jobs that need it read as `jobs.<job>.outputs.<name>`; files between jobs are `files:`.
 16. **Secrets are granted per step** (`secrets:`, or on the job for every step) and arrive as files in `$HOD_SECRETS`, optionally also as a variable.
-17. **Job groups** split a pipeline over files: a job with `from:` takes its jobs from files under `.hod/`, named `<group>/<job>` (not built).
+17. **Job groups** split a pipeline over files: a job with `from:` takes its jobs from files under `.hod/jobs/`, named `<group>/<job>` (not built).
 
 ---
 
@@ -654,7 +654,7 @@ jobs:
 ```
 
 - `pipeline.yaml` keeps the wiring (`on:`, and `needs:` and `if:` between groups); a group file has one key, `jobs:`, and holds the work.
-- The group entry sets only `from`, `needs`, `if` and `matrix`, which apply to every job in it. Jobs are named `<group>/<job>` (`test/unit`), and inner `needs:` name jobs of the same group.
+- Group files live under `.hod/jobs/`, and a file may be used by several groups. The group entry sets only `from`, `needs`, `if` and `matrix`, which apply to every job in it. Jobs are named `<group>/<job>` (`test/unit`); inside a group file, siblings are named by their short names, in `needs:` and in expressions.
 - A group takes no inputs: it's part of the same pipeline and reads `event`, `vars` and the outputs of what it needs. Anything with arguments is a component (section 10).
 
 ---

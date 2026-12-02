@@ -312,7 +312,7 @@ jobs:
   - The caller's `needs:` applies to every job of the template.
   - `needs: [svc]` in the pipeline waits for all of them, as with a matrix key.
   - CEL reads them as `jobs["svc/build"]`.
-  - On disk and in URLs the `/` becomes `.`.
+  - On disk the `/` becomes `.` (`path_name`); in URLs the name is percent-encoded.
 - **The caller sets only `needs`, `if`, `matrix`, `with` and `secrets`.** Its `if:` is ANDed into each job's. Its `matrix:` applies to each job, and a template job with a matrix of its own is then an error.
 - **Inputs are typed:** `string`, `bool`, `int`, `list(string)` and `steps`.
   - `with:` is checked in the caller's scope, with CEL included.
