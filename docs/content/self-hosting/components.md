@@ -58,3 +58,20 @@ password_file = "/run/secrets/registry-token"
   grants, with their image's own `PATH`. Pass what the component needs as
   `with:` inputs. A `runs: job` component runs among the job's processes,
   which could read its secret, so the seal refuses it.
+- **The seal also pins where the secret goes.** A component marks the
+  inputs that say where it sends things (`destination: true`, such as a
+  registry). A sealed step must leave each at its default, or set it to a
+  value the secret pins:
+
+  ```sh
+  hod secret set NPM_TOKEN --component hod/npm-publish \
+    --with registry=https://npm.acme.internal/
+  ```
+
+  Repeat `--with` for more inputs, or for more values of one. Values are
+  compared exactly, and must be known when the job starts, not read from
+  earlier steps. A destination with no default needs a pin. `--no-with`
+  removes the pins; `--no-components` removes the seal and its pins.
+- **A component's `network:` may name an input** (`inputs.registry`): the
+  egress guard allows that input's host, so a pinned internal registry is
+  the host it opens, not the public one.

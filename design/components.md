@@ -74,6 +74,11 @@ Decided on 2026-12-02, after a security audit of the components runtime:
 - **The export deny-list stays a deny-list,** since it now guards only `runs: job` components, which have the job's access anyway. It gained configuration and program variables (`HOME`, `KUBECONFIG`, `DOCKER_CONFIG`, `npm_config_*`, `GOFLAGS`, `RUSTC_WRAPPER`, `GIT_PROXY_COMMAND` and the like).
 - **The update diff** also calls out new exported variables and a new `path: true`.
 
+Decided on 2026-12-03, after the seal was found to pin the code and not the destination. Prior art: Vault policies pin request parameters (`allowed_parameters`). Azure Pipelines lets a service connection require a protected template, whose parameters are restricted with `values:`. GitLab inputs have author-side `options` and `regex`. CircleCI context restrictions read pipeline values but not parameters. Fermyon Spin's `allowed_outbound_hosts` takes `{{ variable }}` templates, resolved at load:
+- **The seal pins where a secret goes, not only which code gets it.** A component marks the inputs that say where it sends what it's given: `destination: true` on a string input such as a registry, a role or a URL. Under the seal, each destination, and every input the secret pins, must hold a value the secret pins (`hod secret set NAME --component C --with registry=https://npm.acme.internal/`, exact values, repeatable). A destination with no pin takes only the manifest's default. A destination with neither is refused, so the default is safe for public endpoints, and an internal one needs one pin. A value that reads earlier steps can't be checked when the job is assigned, so it's refused.
+- **`needs.network` may name an input:** `inputs.<name>` is the host of the input's value (a URL's host, or a bare host name), resolved when the job starts. A `with:` for it that reads earlier steps is a compile error. Together with the pins, the registry an admin pins is the one host the component opens: destination and egress agree, and both are admin-set.
+- **Killing processes earlier steps left running** (`isolate: true`) waits in KIL-214. Sealed steps run in their own PID namespace, so leftovers can't read their secrets.
+
 Each phase ends with something that runs. After every phase, `just test` (with `HOD_REQUIRE_DOCKER` and `HOD_REQUIRE_DB` on) and `hod local run --network host` on Hod's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
@@ -88,7 +93,7 @@ Each phase ends with something that runs. After every phase, `just test` (with `
 
 **Doesn't protect against:**
 - **A `runs: job` component, or code that ran earlier in the job.** Both have the job's full access, as `run:` steps do. **The job stays the boundary** ([secrets.md](secrets.md), section 7). Policy decides who may ship `runs: job` components.
-- **A component that sends a secret it was given somewhere it's allowed to.** Only the guard's allowlist limits that, and only by host name.
+- **A component that sends a secret it was given somewhere it's allowed to.** Under the seal, the component's destination inputs take only the values the secret pins, or their defaults (section 8). Otherwise only the guard's allowlist limits where it sends, and only by host name.
 - **Stolen accounts pushing pipeline changes** (GhostAction, wfx-loot). Release rules on secrets (S4) cover those, not components.
 
 ## 2. The manifest
@@ -104,6 +109,7 @@ entrypoint: bin/setup-go           # relative to the component; a static binary.
 inputs:
   version: string                  # short form: a type
   version_file: { type: string, default: "", description: Read the version from this file }
+  mirror: { type: string, default: "https://go.dev/dl/", destination: true }  # where it sends things: pinned under the seal
 outputs:
   version: string
 exports:
@@ -112,7 +118,7 @@ exports:
 needs:
   secrets: []                      # the step must be granted these
   identity: []                     # OIDC audiences the step must be granted
-  network: [go.dev, dl.google.com] # recorded in C1, enforced by a guard in C3
+  network: [dl.google.com, inputs.mirror] # enforced by a guard (C3); inputs.<name>: the host of that input's value
 requires: [tar]                    # tools the job image must have (runs: job)
 cache: never                       # or { inputs: [go.mod, "**/*.go"] }
 post:
@@ -256,7 +262,7 @@ jobs:
 
   There's no nesting, so the closure is one level deep. The compiler refuses a published component that isn't in the lock. Local components need no entry: the commit pins them.
 - **`hod component update [name]`:**
-  - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths, new exported variables, a new `path: true` and a switch to `runs: job` called out;
+  - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths, new exported variables, a new `path: true`, a switch to `runs: job`, an input that stops being a destination and a destination whose default changes called out;
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
@@ -282,7 +288,8 @@ jobs:
 - **The seal:** a policy can release a secret only to steps running a named, signed component (for example "`PROD_KEY` only to `hod/deploy`"). So that `LD_PRELOAD`, `NODE_OPTIONS`, `HOME` or a planted PATH directory can't turn the trusted component into arbitrary code holding the secret:
   - the component must be `runs: container`. A `runs: job` step shares the job's processes, which could read the secret, so the server refuses it;
   - the step's own `env:` and `dir:` are refused;
-  - the step gets only Hod's own variables, its inputs and its grants, with its image's PATH: none of the job's `env:` or earlier exports (decided 2026-12-02). The assignment marks the secret sealed, and the engine leaves the rest out.
+  - the step gets only Hod's own variables, its inputs and its grants, with its image's PATH: none of the job's `env:` or earlier exports (decided 2026-12-02). The assignment marks the secret sealed, and the engine leaves the rest out;
+  - each of the component's destination inputs (`destination: true`), and every input the secret pins, must hold a value the secret pins (`--with registry=https://npm.acme.internal/`, stored in `secrets.pins`), or else, for a destination with no pin, its default. A destination with neither, and a value that reads earlier steps, are refused as `config`; another value as `secret` (decided 2026-12-03).
 
   The seal still fails if the component runs code from the workspace, which earlier steps could have changed: npm lifecycle scripts, a `.cargo/config.toml`, a `Makefile`. A component meant for sealed secrets should run only its own files.
 
@@ -374,7 +381,7 @@ inputs:
   - On the host executor a job with a guard fails before it starts (reason code `config`).
   - If the guard exits during the job, the job has no route out, and it fails with `setup` and the guard's last log lines.
   - The run lists the guards that were active.
-- **What the runner hands the guard:** its inputs as for any component, and `HOD_GUARD_HOSTS`, the `network:` lists of the job's components with their origins.
+- **What the runner hands the guard:** its inputs as for any component, and `HOD_GUARD_HOSTS`, the `network:` lists of the job's components with their origins. An `inputs.<name>` entry is the host of that step's input value, rendered when the job starts.
 - **The report:** the guard writes one JSON line per connection or lookup to `/hod/guard/report.jsonl`. After the job, the runner matches them to the steps by time; steps in a job run one at a time, and a service's traffic shows under the step it happened during. `hod local run`, `hod view` and the API show the hosts per step. In audit mode the report ends with an `allow:` list to paste.
 - **Who may be a gateway:**
   - `hod/*` guards, and those named in the org's `[components] gateway` policy;
