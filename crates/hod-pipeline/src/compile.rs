@@ -83,6 +83,9 @@ struct StepDecl {
     id: String,
     /// Its outputs, as (name, type).
     outputs: Vec<(String, String)>,
+    /// Its component couldn't be read (reported), so its outputs aren't
+    /// known: reads of them aren't reported again.
+    unknown: bool,
 }
 
 /// The keys of a job's matrix entries.

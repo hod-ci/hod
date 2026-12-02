@@ -469,3 +469,17 @@ fn a_published_container_component_has_a_pinned_image() {
     let pinned = NOTIFY.replace("alpine:3.22", &format!("alpine:3.22@{PINNED}"));
     compile_published(&src, &f, &published(DIGEST, &pinned)).unwrap_or_else(|d| panic!("{d}"));
 }
+
+/// A step whose component can't be read has its problem reported once:
+/// reads of its outputs aren't reported as well. `hod component publish`
+/// relies on it, ignoring components that aren't locked yet.
+#[test]
+fn a_missing_component_reports_once() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - id: h\n        uses: hod/hello@v1\n      - run: echo \"$M\"\n        env: {M: '${{ steps.h.outputs.message }}'}\n";
+    let mut checker = hod_cel::Checker::new(hod_proto::DESCRIPTOR_SET).unwrap();
+    let Err(d) = hod_pipeline::compile("p.yaml", src, &mut checker) else {
+        panic!("compiled");
+    };
+    assert_eq!(d.items.len(), 1, "{d}");
+    assert!(d.items[0].message.contains("hod/hello@v1"), "{d}");
+}

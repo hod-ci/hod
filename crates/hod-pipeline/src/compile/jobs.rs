@@ -657,6 +657,8 @@ fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step) {
         None => &step.outputs,
     };
     prior.push(StepDecl {
+        // A step has run: or uses:; with neither, its uses: failed.
+        unknown: !step.component.is_set() && step.run.is_empty(),
         id: step.id.clone(),
         outputs: outputs
             .iter()

@@ -165,8 +165,20 @@ impl Compiler<'_> {
                 }
             }
             // A step reads the steps before it: `steps.<id>.result` and
-            // their outputs.
+            // their outputs. Those of a step whose component couldn't be
+            // read are whatever this expression reads.
+            let reads = prior
+                .is_some_and(|p| p.iter().any(|s| s.unknown))
+                .then(|| hod_cel::references(&x.source))
+                .flatten()
+                .map(|r| r.step_outputs)
+                .unwrap_or_default();
             for step in prior.into_iter().flatten() {
+                if step.unknown {
+                    for (id, name) in reads.iter().filter(|(id, _)| id == &step.id) {
+                        decls.push(Decl::new(format!("steps.{id}.outputs.{name}"), "dyn"));
+                    }
+                }
                 decls.push(Decl::new(format!("steps.{}.result", step.id), "string"));
                 for (name, ty) in &step.outputs {
                     decls.push(Decl::new(
@@ -301,6 +313,9 @@ impl Compiler<'_> {
             let Some(step) = prior.iter().find(|p| &p.id == id) else {
                 continue; // reported above
             };
+            if step.unknown {
+                continue; // its component's problem is reported
+            }
             let declared: Vec<&str> = step.outputs.iter().map(|(n, _)| n.as_str()).collect();
             if declared.contains(&name.as_str()) {
                 continue;
