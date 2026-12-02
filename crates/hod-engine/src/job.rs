@@ -292,11 +292,11 @@ fn guard_work(
             if value.trim().is_empty() {
                 continue;
             }
-            let host = hod_pipeline::input_host(&value).map_err(|e| {
+            let host = hod_pipeline::input_host(&value).ok_or_else(|| {
                 (
                     ReasonCode::Expression,
                     format!(
-                        "{}: {} talks to this input's host, but {e}",
+                        "{}: {} talks to this input's host, but {value:?} has no host name in it, such as https://registry.example.com/ or registry.example.com",
                         what(),
                         sc.origin
                     ),

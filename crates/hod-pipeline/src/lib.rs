@@ -110,8 +110,9 @@ pub const HOST_OS_LABELS: [&str; 2] = ["macos", "windows"];
 /// The host a component talks to, from the value of an input its
 /// `needs.network` names (`inputs.<name>`): a URL's host
 /// (`https://npm.acme.internal:8443/x` is `npm.acme.internal`), or a bare
-/// host name. Lowercased; a pattern (`*`) or an empty host is refused.
-pub fn input_host(value: &str) -> Result<String, String> {
+/// host name. Lowercased; `None` for a pattern (`*`), an empty host or
+/// anything else that isn't a host name.
+pub fn input_host(value: &str) -> Option<String> {
     let v = value.trim();
     let rest = v.split_once("://").map_or(v, |(_, r)| r);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -128,13 +129,7 @@ pub fn input_host(value: &str) -> Result<String, String> {
         && host
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
-    if ok {
-        Ok(host)
-    } else {
-        Err(format!(
-            "{value:?} has no host name in it, such as https://registry.example.com/ or registry.example.com"
-        ))
-    }
+    ok.then_some(host)
 }
 
 /// Whether `job` may run on the host executor rather than in a container:
@@ -311,7 +306,7 @@ mod tests {
             ("http://10.0.0.1:80/x", "10.0.0.1"),
             ("ghcr.io/acme/app", "ghcr.io"),
         ] {
-            assert_eq!(input_host(v).as_deref(), Ok(want), "{v}");
+            assert_eq!(input_host(v).as_deref(), Some(want), "{v}");
         }
         for v in [
             "",
@@ -322,7 +317,7 @@ mod tests {
             "https://[::1]/",
             ".x.com",
         ] {
-            assert!(input_host(v).is_err(), "{v}");
+            assert!(input_host(v).is_none(), "{v}");
         }
     }
 
