@@ -113,6 +113,7 @@ pub(super) async fn release(
         values.push(rp::SecretValue {
             name: name.clone(),
             value,
+            sealed: !row.components.is_empty(),
             ..Default::default()
         });
         for &step in steps {
@@ -208,11 +209,14 @@ fn granted_to(name: &str, steps: &[usize], def: &ir::Job) -> String {
 }
 
 /// The seal (design/components.md, section 8): a secret sealed to
-/// published components goes only to steps that run one of them, and those
-/// steps may not change the component's environment or directory, so
+/// published components goes only to steps that run one of them in a
+/// container of its own, and those steps may not set env: or dir:, so
 /// `LD_PRELOAD` or `NODE_OPTIONS` can't turn it into code of the pipeline's
-/// choosing holding the secret. The trigger verified each component's
-/// signature under the org's policy.
+/// choosing holding the secret. The engine gives them none of the job's
+/// env: or earlier exports either (the assignment marks the secret
+/// sealed). A runs: job step shares the job's processes, which can read
+/// what it holds, so the seal can't hold there. The trigger verified each
+/// component's signature under the org's policy.
 async fn sealed(
     app: &App,
     job: &Job<'_>,
@@ -225,25 +229,6 @@ async fn sealed(
         .map_err(|e| Refusal::setup(e.0))?;
     let prefixes = policy.prefixes().map_err(Refusal::setup)?;
     let repositories: Vec<String> = to.iter().filter_map(|c| prefixes.repository(c)).collect();
-    // The job's env reaches every step, the sealed ones too: a variable
-    // that loads other code (LD_PRELOAD, NODE_OPTIONS, PATH) there would
-    // open the seal as surely as a step's own env:.
-    let mut job_env: Vec<&String> = job
-        .def
-        .env
-        .keys()
-        .filter(|k| hod_pipeline::export_problem(k).is_some())
-        .collect();
-    job_env.sort();
-    if let Some(k) = job_env.first() {
-        return Err(Refusal {
-            code: ReasonCode::Config,
-            message: format!(
-                "secret {name} is released only to {}, and the job's env: sets {k}, which could change what the component runs",
-                to.join(" or ")
-            ),
-        });
-    }
     for &i in steps {
         let Some(step) = job.def.steps.get(i) else {
             continue;
@@ -260,6 +245,21 @@ async fn sealed(
                 i + 1,
                 step.name
             )));
+        }
+        let own_container = step
+            .component
+            .as_option()
+            .is_some_and(|c| c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER);
+        if !own_container {
+            return Err(Refusal {
+                code: ReasonCode::Config,
+                message: format!(
+                    "secret {name} is released only to {}, and step {} ({}) runs it with runs: job, inside the job, where earlier steps' processes could read it; the seal holds only for runs: container components",
+                    to.join(" or "),
+                    i + 1,
+                    step.name
+                ),
+            });
         }
         if !step.env.is_empty() || !step.dir.is_empty() {
             return Err(Refusal {

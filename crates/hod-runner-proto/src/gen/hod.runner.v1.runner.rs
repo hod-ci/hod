@@ -3893,6 +3893,17 @@ pub struct SecretValue {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub value: ::buffa::alloc::string::String,
+    /// Sealed to published components (design/components.md, section 8): the
+    /// steps granted it run in a clean environment, without the job's env:
+    /// or what earlier components exported.
+    ///
+    /// Field 3: `sealed`
+    #[serde(
+        rename = "sealed",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub sealed: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3902,6 +3913,7 @@ impl ::core::fmt::Debug for SecretValue {
         f.debug_struct("SecretValue")
             .field("name", &self.name)
             .field("value", &::core::format_args!("[REDACTED]"))
+            .field("sealed", &self.sealed)
             .finish()
     }
 }
@@ -3938,6 +3950,9 @@ impl ::buffa::Message for SecretValue {
         if !self.value.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.value) as u64;
         }
+        if self.sealed {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3953,6 +3968,9 @@ impl ::buffa::Message for SecretValue {
         }
         if !self.value.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.value, buf);
+        }
+        if self.sealed {
+            ::buffa::types::put_bool_field(3u32, self.sealed, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3981,6 +3999,13 @@ impl ::buffa::Message for SecretValue {
                 )?;
                 ::buffa::types::merge_string(&mut self.value, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.sealed = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3991,6 +4016,7 @@ impl ::buffa::Message for SecretValue {
     fn clear(&mut self) {
         self.name.clear();
         self.value.clear();
+        self.sealed = false;
         self.__buffa_unknown_fields.clear();
     }
 }

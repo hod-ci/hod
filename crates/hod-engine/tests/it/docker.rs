@@ -920,6 +920,65 @@ jobs:
     assert!(left.stdout.is_empty(), "{left:?}");
 }
 
+/// A `runs: container` component keeps its image's PATH: exported PATH
+/// directories are in the job's container. A step granted a sealed secret
+/// gets none of the job's env: or earlier exports either.
+#[test]
+fn a_container_component_keeps_its_path_and_a_sealed_one_its_env() {
+    let x = "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\nexports: {path: true, env: [XV]}\n";
+    let x_script = "printf '{\"path\":\"/opt/x/bin\"}\\n{\"env\":\"XV\",\"value\":\"1\"}\\n' >>\"$HOD_EXPORTS\"\n";
+    let c = format!(
+        "name: c\nimage: {IMAGE}\nentrypoint: run.sh\nshell: sh\ninputs: {{tag: string}}\n"
+    );
+    let c_script = "echo \"$HOD_INPUT_TAG path=$PATH xv=$XV leak=$LEAK\"\n";
+    let pipeline = format!(
+        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    env: {{LEAK: x}}\n    steps:\n      - uses: ./.hod/components/x\n      - uses: ./.hod/components/c\n        with: {{tag: plain}}\n      - uses: ./.hod/components/c\n        with: {{tag: sealed}}\n        secrets: [TOKEN]\n      - run: echo \"after path=$PATH xv=$XV leak=$LEAK\"\n"
+    );
+    let Some((r, logs)) = run_in_docker_files(
+        "component-sealed",
+        &pipeline,
+        false,
+        &[
+            (".hod/components/x/component.yaml", x, false),
+            (".hod/components/x/run.sh", x_script, false),
+            (".hod/components/c/component.yaml", &c, false),
+            (".hod/components/c/run.sh", c_script, false),
+        ],
+        |o| {
+            o.secrets.insert(
+                "TOKEN".into(),
+                secrecy::SecretString::from("token-value-1234".to_string()),
+            );
+            o.sealed.insert("TOKEN".into());
+        },
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    let line = |tag: &str| {
+        out.iter()
+            .find(|l| l.starts_with(&format!("{tag} path=")))
+            .unwrap_or_else(|| panic!("no {tag} line: {out:?}"))
+            .clone()
+    };
+    let plain = line("plain");
+    assert!(
+        !plain.contains("/opt/x/bin") && plain.contains("/usr/bin"),
+        "{plain}"
+    );
+    assert!(plain.ends_with("xv=1 leak=x"), "{plain}");
+    let sealed = line("sealed");
+    assert!(
+        !sealed.contains("/opt/x/bin") && sealed.contains("/usr/bin"),
+        "{sealed}"
+    );
+    assert!(sealed.ends_with("xv= leak="), "{sealed}");
+    let after = line("after");
+    assert!(after.contains("path=/opt/x/bin:"), "{after}");
+    assert!(after.ends_with("xv=1 leak=x"), "{after}");
+}
+
 /// A file a component exports for a secret is in place only while a step
 /// granted that secret runs; a file already there comes back after.
 #[test]

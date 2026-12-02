@@ -7,7 +7,7 @@
 //! [`run`] locally; the runner runs one job at a time with [`run_job`]
 //! (ADR-0010). Outputs and the step cache go through [`Storage`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -332,6 +332,13 @@ pub struct Options {
     /// granted name that isn't here fails the job before it starts. Every
     /// value a job is granted is masked in all of its output.
     pub secrets: BTreeMap<String, secrecy::SecretString>,
+    /// The names in `secrets` sealed to published components
+    /// (design/components.md, section 8): a step granted one runs with
+    /// only Hod's own variables, its inputs and its grants, none of the
+    /// job's `env:` or what earlier components exported, and its image's
+    /// own PATH. The server checks it runs such a component in a container
+    /// of its own.
+    pub sealed: BTreeSet<String>,
     /// Where OIDC tokens for steps granted `identity:` come from: the
     /// server, through a runner's supervisor, or `hod local run --identity`.
     /// `None`: a step that is granted identity fails its job before it
@@ -392,6 +399,7 @@ impl Options {
             only: None,
             step_git_config: HashMap::new(),
             secrets: BTreeMap::new(),
+            sealed: BTreeSet::new(),
             identities: None,
             hide_env: Vec::new(),
             server_ca: None,
@@ -444,7 +452,11 @@ struct JobWork {
     docker: bool,
     /// Its services, rendered.
     services: Vec<ServiceSpec>,
+    /// Hod's own variables, then the job's `env:`.
     env: Vec<(String, String)>,
+    /// Hod's own variables only: all a step granted a sealed secret gets
+    /// of the job's environment.
+    hod_env: Vec<(String, String)>,
     steps: Vec<StepWork>,
     caches: Vec<ir::DependencyCache>,
     /// Its attempt, from 1 ([`RunCtx::attempt`], plus the retries `hod local run`

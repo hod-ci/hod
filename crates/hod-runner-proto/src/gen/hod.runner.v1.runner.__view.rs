@@ -5669,6 +5669,12 @@ pub struct SecretValueView<'a> {
     ///
     /// Field 2: `value`
     pub value: &'a str,
+    /// Sealed to published components (design/components.md, section 8): the
+    /// steps granted it run in a clean environment, without the job's env:
+    /// or what earlier components exported.
+    ///
+    /// Field 3: `sealed`
+    pub sealed: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::core::fmt::Debug for SecretValueView<'a> {
@@ -5676,6 +5682,7 @@ impl<'a> ::core::fmt::Debug for SecretValueView<'a> {
         f.debug_struct("SecretValueView")
             .field("name", &self.name)
             .field("value", &::core::format_args!("[REDACTED]"))
+            .field("sealed", &self.sealed)
             .finish()
     }
 }
@@ -5723,6 +5730,13 @@ impl<'a> ::buffa::MessageView<'a> for SecretValueView<'a> {
                 )?;
                 view.value = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.sealed = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -5747,6 +5761,7 @@ impl<'a> ::buffa::MessageView<'a> for SecretValueView<'a> {
         ::core::result::Result::Ok(super::super::SecretValue {
             name: self.name.to_string(),
             value: self.value.to_string(),
+            sealed: self.sealed,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -5764,6 +5779,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SecretValueView<'a> {
         if !self.value.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.value) as u64;
         }
+        if self.sealed {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5780,6 +5798,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SecretValueView<'a> {
         }
         if !self.value.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.value, buf);
+        }
+        if self.sealed {
+            ::buffa::types::put_bool_field(3u32, self.sealed, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5807,6 +5828,9 @@ impl<'__a> ::serde::Serialize for SecretValueView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.value) {
             __map.serialize_entry("value", self.value)?;
+        }
+        if self.sealed {
+            __map.serialize_entry("sealed", &self.sealed)?;
         }
         __map.end()
     }
@@ -5912,6 +5936,15 @@ impl SecretValueOwnedView {
     #[must_use]
     pub fn value(&self) -> &'_ str {
         self.0.reborrow().value
+    }
+    /// Sealed to published components (design/components.md, section 8): the
+    /// steps granted it run in a clean environment, without the job's env:
+    /// or what earlier components exported.
+    ///
+    /// Field 3: `sealed`
+    #[must_use]
+    pub fn sealed(&self) -> bool {
+        self.0.reborrow().sealed
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SecretValueView<'static>>>

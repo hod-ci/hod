@@ -1531,6 +1531,24 @@ async fn published_hello_and(
         "--key",
         "hod.pem",
     ]);
+    // A runs: container component for sealed secrets: it fails if
+    // anything but its own environment reaches it.
+    std::fs::create_dir_all(dir.join("deploy")).unwrap();
+    std::fs::write(
+        dir.join("deploy/component.yaml"),
+        "name: deploy\nimage: alpine:3.22\nentrypoint: run.sh\nshell: sh\nneeds: {secrets: [DEPLOY]}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("deploy/run.sh"), DEPLOY_SCRIPT).unwrap();
+    cli(&[
+        "component",
+        "publish",
+        "deploy",
+        "--to",
+        &format!("{prefix}deploy:1.0.0"),
+        "--key",
+        "hod.pem",
+    ]);
     if let Some(t) = template {
         std::fs::create_dir_all(dir.join("svc")).unwrap();
         std::fs::write(dir.join("svc/component.yaml"), t).unwrap();
@@ -1747,15 +1765,32 @@ async fn a_published_component_runs_from_the_servers_cache() {
     );
 }
 
-/// A secret sealed to `hod/hello` goes to a step running it, not to a
-/// `run:` step, nor to a step of the component that sets env:.
+/// `hod/deploy`'s script: the sealed secret is there, and nothing of the
+/// job's env:, earlier exports or exported PATH is.
+const DEPLOY_SCRIPT: &str = r#"set -e
+[ "$(cat "$HOD_SECRETS/DEPLOY")" = deploy-key-0123 ] || { echo "no secret"; exit 1; }
+[ -z "$LEAK" ] || { echo "job env: leaked"; exit 1; }
+[ -z "$EXPORTED" ] || { echo "an export leaked"; exit 1; }
+[ "$HOME" != /workspace/h ] || { echo "job env: HOME leaked"; exit 1; }
+case ":$PATH:" in *:/workspace/bin:*) echo "exported PATH leaked"; exit 1;; esac
+echo "deploy ran sealed"
+"#;
+
+/// A secret sealed to `hod/deploy` goes to a step running it, in a clean
+/// environment: not the job's env:, not what an earlier component
+/// exported. Not to a `run:` step, nor to a step of the component that sets
+/// env:, nor to a sealed `runs: job` component, whose step shares the
+/// job's processes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sealed_secret_goes_only_to_its_component() {
     let job = |steps: &str| {
-        format!("version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n{steps}")
+        format!(
+            "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    env: {{LEAK: x, HOME: /workspace/h}}\n    steps:\n{steps}"
+        )
     };
-    let good = job("      - uses: hod/hello@v1\n        secrets: [DEPLOY]\n");
-    let Some((lock, policy)) = published_hello("e2e-sealed", &good).await else {
+    let deploy = "      - uses: hod/deploy@v1\n        secrets: [DEPLOY]\n";
+    let locked = job(&format!("      - uses: hod/hello@v1\n{deploy}"));
+    let Some((lock, policy)) = published_hello("e2e-sealed", &locked).await else {
         return;
     };
     let Some(s) = published_server(&policy).await else {
@@ -1764,21 +1799,51 @@ async fn a_sealed_secret_goes_only_to_its_component() {
     let r = hod_tls::client()
         .put(format!("{}/api/v1/orgs/acme/secrets/DEPLOY", s.url))
         .bearer_auth(TEST_TOKEN)
-        .json(&serde_json::json!({"value": "deploy-key-0123", "components": ["hod/hello"]}))
+        .json(&serde_json::json!({"value": "deploy-key-0123", "components": ["hod/deploy", "hod/hello"]}))
         .send()
         .await
         .unwrap();
     assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    // A local runs: job component that exports a variable and PATH, which
+    // the steps after it get, the sealed one excepted.
+    let tool = [
+        (
+            ".hod/components/tool/component.yaml",
+            "name: tool\nruns: job\nentrypoint: run.sh\nshell: sh\nexports: {path: true, env: [EXPORTED]}\n",
+        ),
+        (
+            ".hod/components/tool/run.sh",
+            "printf '{\"env\":\"EXPORTED\",\"value\":\"x\"}\\n{\"path\":\"/workspace/bin\"}\\n' >\"$HOD_EXPORTS\"\n",
+        ),
+    ];
+    let good = job(&format!(
+        "      - uses: ./.hod/components/tool\n{deploy}      - run: '[ \"$EXPORTED\" = x ] && [ \"$LEAK\" = x ]'\n"
+    ));
     let _runner = Runner::start(&s, "e2e-sealed");
     for (i, (steps, want)) in [
-        (good.clone(), None),
-        (job("      - run: echo hi\n        secrets: [DEPLOY]\n"), Some(ReasonCode::Secret)),
-        (job("      - uses: hod/hello@v1\n        secrets: [DEPLOY]\n        env: {LD_PRELOAD: /tmp/x.so}\n"), Some(ReasonCode::Config)),
+        (good, None),
+        (
+            job("      - run: echo hi\n        secrets: [DEPLOY]\n"),
+            Some(ReasonCode::Secret),
+        ),
+        (
+            job(&format!("{deploy}        env: {{LD_PRELOAD: /tmp/x.so}}\n")),
+            Some(ReasonCode::Config),
+        ),
+        (
+            job("      - uses: hod/hello@v1\n        secrets: [DEPLOY]\n"),
+            Some(ReasonCode::Config),
+        ),
     ]
     .into_iter()
     .enumerate()
     {
-        let repo = GitRepo::new(&format!("e2e-sealed-{i}"), &[(".hod/pipeline.yaml", &steps), ("hod.lock", &lock)]);
+        let mut files = vec![
+            (".hod/pipeline.yaml", steps.as_str()),
+            ("hod.lock", lock.as_str()),
+        ];
+        files.extend(tool);
+        let repo = GitRepo::new(&format!("e2e-sealed-{i}"), &files);
         let run = trigger(&s, &repo).await;
         let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
         let a = job_of(&done, "a");

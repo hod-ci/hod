@@ -9,7 +9,7 @@
 
 use anyhow::Context as _;
 use hod_runner_proto::hod::runner::v1 as rp;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -107,11 +107,12 @@ pub(crate) fn run() -> Result<ExitCode> {
         });
     }
 
-    let secrets = take_secrets(&mut start);
+    let (secrets, sealed) = take_secrets(&mut start);
     let reporter = Arc::new(Events::new(out.clone()));
     let (ended, reason, outputs, guard) = match run_job(
         &start,
         secrets,
+        sealed,
         cancel.clone(),
         docker.clone(),
         out.clone(),
@@ -151,26 +152,34 @@ pub(crate) fn run() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The assignment's secret values, out of the message, which is wiped.
-fn take_secrets(start: &mut pipe::JobStart) -> BTreeMap<String, secrecy::SecretString> {
+/// The assignment's secret values, out of the message, which is wiped,
+/// and the names of those sealed to published components.
+fn take_secrets(
+    start: &mut pipe::JobStart,
+) -> (BTreeMap<String, secrecy::SecretString>, BTreeSet<String>) {
     use zeroize::Zeroize;
     let Some(a) = start.assignment.as_option_mut() else {
-        return BTreeMap::new();
+        return Default::default();
     };
     let mut out = BTreeMap::new();
+    let mut sealed = BTreeSet::new();
     for mut s in std::mem::take(&mut a.secrets) {
+        if s.sealed {
+            sealed.insert(s.name.clone());
+        }
         out.insert(
             std::mem::take(&mut s.name),
             secrecy::SecretString::from(s.value.as_str()),
         );
         s.value.zeroize();
     }
-    out
+    (out, sealed)
 }
 
 fn run_job(
     start: &pipe::JobStart,
     secrets: BTreeMap<String, secrecy::SecretString>,
+    sealed: BTreeSet<String>,
     cancel: Arc<AtomicBool>,
     docker: Docker,
     out: Arc<Out>,
@@ -220,6 +229,7 @@ fn run_job(
     // The server sent every secret a step that runs is granted; the engine
     // gives each step its own.
     opts.secrets = secrets;
+    opts.sealed = sealed;
     // Tokens come from the server through the supervisor, step by step.
     opts.identities = Some(Arc::new(PipeIdentities(out.clone())));
     if !a.default_image.is_empty() {

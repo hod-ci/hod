@@ -113,7 +113,8 @@ pub(crate) fn prepare(
     };
     let services = render_services(pipeline, &job.services, &context)
         .map_err(|e| (ReasonCode::Expression, e))?;
-    let mut env = job_env(job, event, ctx, executor.name() == "docker");
+    let hod_env = job_env(job, event, ctx, executor.name() == "docker");
+    let mut env = hod_env.clone();
     env.extend(
         render_env(pipeline, &job.env, &context)
             .map_err(|e| (ReasonCode::Expression, format!("env.{e}")))?,
@@ -225,6 +226,7 @@ pub(crate) fn prepare(
         docker: job.docker,
         services,
         env,
+        hod_env,
         steps,
         caches: job.dependency_caches.clone(),
         attempt: ctx.attempt,
@@ -1463,15 +1465,30 @@ fn run_step(
     ctx: &RunCtx,
     log: Log<'_>,
 ) -> StepOutcome {
+    // A step granted a secret sealed to its component gets none of what
+    // the pipeline could steer it with (design/components.md, section 8):
+    // only Hod's own variables, its inputs and its grants.
+    let sealed = step
+        .secrets
+        .iter()
+        .any(|g| ctx.opts.sealed.contains(&g.name));
     // The job's env, then what components exported, then the step's own
     // (the compiler keeps their names apart).
-    let mut user_env: Vec<(String, String)> = work.env.clone();
+    let mut user_env: Vec<(String, String)> = if sealed {
+        work.hod_env.clone()
+    } else {
+        work.env.clone()
+    };
     let mut script = step.script.clone();
-    let mut extra: Vec<(String, String)> = exports
-        .env
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let mut extra: Vec<(String, String)> = if sealed {
+        Vec::new()
+    } else {
+        exports
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    };
     let mut timeout = step.timeout;
     if let (Some((slot, inputs)), Some(c), true) = (component, &step.component, post) {
         // A post sees its step's directory as the step left it.
@@ -1492,8 +1509,12 @@ fn run_step(
             }
         }
     }
-    extra.extend(step_env.iter().cloned());
-    if !exports.path.is_empty() {
+    if !sealed {
+        extra.extend(step_env.iter().cloned());
+    }
+    // PATH additions are directories in the job's container: a component
+    // in a container of its own keeps its image's PATH.
+    if !exports.path.is_empty() && !sealed && !runs_in_container(step.component.as_ref()) {
         match env.base_path() {
             Ok(base) => extra.push(("PATH".into(), format!("{}:{base}", exports.path.join(":")))),
             Err(e) => return StepOutcome::Error(format!("reading the PATH: {}", Chain(&e))),

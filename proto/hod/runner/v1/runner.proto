@@ -248,6 +248,10 @@ message SecretValue {
   string name = 1;
   // Its value.
   string value = 2 [debug_redact = true];
+  // Sealed to published components (design/components.md, section 8): the
+  // steps granted it run in a clean environment, without the job's env:
+  // or what earlier components exported.
+  bool sealed = 3;
 }
 
 // NeededJob is a job that the assigned job needs.
