@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS \"actor_name?\",\n                      e.action, e.target, e.details::text AS \"details!\"\n               FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id\n               WHERE e.org_id = $1 AND ($2::uuid IS NULL OR e.id < $2)\n                 AND ($4::text IS NULL OR e.actor_kind = $4)\n                 AND ($5::uuid IS NULL OR e.actor_user_id = $5)\n                 AND (cardinality($6::text[]) = 0 OR e.action = ANY($6))\n                 AND ($7::text IS NULL OR e.target LIKE $7)\n                 AND ($8::timestamptz IS NULL OR e.at >= $8)\n                 AND ($9::timestamptz IS NULL OR e.at < $9)\n               ORDER BY e.id DESC LIMIT $3",
+  "query": "SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS \"actor_name?\",\n                      e.action, e.target, e.details::text AS \"details!\", host(e.ip) AS ip\n               FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id\n               WHERE e.org_id = $1 AND ($2::uuid IS NULL OR e.id < $2)\n                 AND ($4::text IS NULL OR e.actor_kind = $4)\n                 AND ($5::uuid IS NULL OR e.actor_user_id = $5)\n                 AND (cardinality($6::text[]) = 0 OR e.action = ANY($6))\n                 AND ($7::text IS NULL OR e.target LIKE $7)\n                 AND ($8::timestamptz IS NULL OR e.at >= $8)\n                 AND ($9::timestamptz IS NULL OR e.at < $9)\n               ORDER BY e.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -85,6 +85,12 @@
         "name": "details!",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "ip",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -108,8 +114,9 @@
       false,
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "46b4ea0390b8d218db12a5e8b81a16f76febf26eca5db2bc7576b5cc700a95e8"
+  "hash": "a3668b28b58f5821c05065897a250e0e50a21c50383e3774d81c6b0d7878b436"
 }

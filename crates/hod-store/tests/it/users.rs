@@ -253,6 +253,7 @@ async fn the_audit_log_reads_newest_first() {
                     action,
                     target: "app/runs/1".into(),
                     details: serde_json::json!({"n": 1}),
+                    ip: None,
                 },
             )
             .await
@@ -311,6 +312,36 @@ async fn the_audit_log_reads_newest_first() {
         ..AuditFilter::default()
     };
     assert_eq!(count(earlier).await, 2);
+}
+
+#[tokio::test]
+async fn audit_events_keep_the_clients_ip() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _) = setup(&store).await;
+    let ips: [Option<std::net::IpAddr>; 3] = [
+        Some("198.51.100.7".parse().unwrap()),
+        Some("2001:db8::1".parse().unwrap()),
+        None,
+    ];
+    for ip in ips {
+        let e = NewAuditEvent {
+            actor: AuditActor::AdminToken,
+            action: "OrgMembers",
+            target: "app".into(),
+            details: serde_json::json!({}),
+            ip,
+        };
+        store.record_audit(org, &e).await.unwrap();
+    }
+    let events = store
+        .audit_events(org, &AuditFilter::default(), None, 10)
+        .await
+        .unwrap();
+    let mut got: Vec<_> = events.iter().map(|e| e.ip).collect();
+    got.reverse();
+    assert_eq!(got, ips);
 }
 
 #[tokio::test]

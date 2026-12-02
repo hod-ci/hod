@@ -3,11 +3,12 @@
 //! flow, in which the browser approves a token and the CLI trades a
 //! one-time code and its PKCE verifier for it.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hod_api::{
@@ -24,6 +25,7 @@ use uuid::Uuid;
 
 use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller};
 use crate::App;
+use crate::client_ip::ClientIp;
 use crate::tokens::{self, Kind};
 
 /// How long a token lasts when its maker doesn't say.
@@ -126,7 +128,7 @@ fn user_of(caller: &Caller) -> Result<UserId, ApiError> {
 }
 
 /// Mints and keeps a token, and records it in the org's audit log as done
-/// by its user.
+/// by its user, from `ip`.
 async fn mint(
     app: &App,
     org: OrgId,
@@ -134,6 +136,7 @@ async fn mint(
     user: UserId,
     asked: &Asked,
     how: &str,
+    ip: Option<IpAddr>,
 ) -> Result<CreatedToken, ApiError> {
     let secret =
         tokens::new(Kind::Personal).map_err(|e| ApiError::internal(format!("random: {e}")))?;
@@ -169,6 +172,7 @@ async fn mint(
                     "days": asked.days,
                     "via": how,
                 }),
+                ip,
             },
         )
         .await?;
@@ -211,7 +215,7 @@ pub(super) async fn create_token(
     let org_id = caller.org(&app, &org, Action::TokenCreate).await?.org();
     let user = user_of(&caller)?;
     let asked = check_asked(&app, org_id, user, &req.name, req.role, req.days).await?;
-    let t = mint(&app, org_id, &org, user, &asked, "api").await?;
+    let t = mint(&app, org_id, &org, user, &asked, "api", caller.ip()).await?;
     Ok((StatusCode::CREATED, Json(t)))
 }
 
@@ -447,6 +451,7 @@ pub(super) async fn create_cli_code(
 )]
 pub(super) async fn exchange_cli_code(
     State(app): State<Arc<App>>,
+    ip: Option<Extension<ClientIp>>,
     ApiJson(req): ApiJson<ExchangeCliCode>,
 ) -> Result<(StatusCode, Json<CreatedToken>), ApiError> {
     let refused = || {
@@ -474,6 +479,8 @@ pub(super) async fn exchange_cli_code(
         role: c.role,
         days: c.days,
     };
-    let t = mint(&app, c.org, &org_name, c.user, &asked, "hod login").await?;
+    // The CLI that sends the code is where the token is used from.
+    let ip = ip.map(|Extension(ClientIp(ip))| ip);
+    let t = mint(&app, c.org, &org_name, c.user, &asked, "hod login", ip).await?;
     Ok((StatusCode::CREATED, Json(t)))
 }

@@ -2181,6 +2181,12 @@ pub struct AuditEvent {
     /// More about it.
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub details: serde_json::Value,
+    /// The client's IP address: the peer's, or the one a trusted proxy
+    /// reported. Absent when unknown, as on events from before it was
+    /// recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, example = "198.51.100.7"))]
+    pub ip: Option<std::net::IpAddr>,
 }
 
 /// `GET /api/v1/orgs/{org}/audit`: audit events, newest first.

@@ -6550,6 +6550,14 @@
             "type": "string",
             "description": "Event ID (a UUID); later events have greater IDs."
           },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's IP address: the peer's, or the one a trusted proxy\nreported. Absent when unknown, as on events from before it was\nrecorded.",
+            "example": "198.51.100.7"
+          },
           "target": {
             "type": "string",
             "description": "What they did it to, such as `app/runs/12`."

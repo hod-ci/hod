@@ -2,6 +2,8 @@
 //! org. Org data. Rows name their target rather than reference it, so they
 //! outlive it.
 
+use std::net::IpAddr;
+
 use hod_auth::UserId;
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
@@ -28,6 +30,9 @@ pub struct NewAuditEvent<'a> {
     pub target: String,
     /// More about it, as a JSON object.
     pub details: serde_json::Value,
+    /// The client's IP address, when known (design/public-exposure.md,
+    /// section 1).
+    pub ip: Option<IpAddr>,
 }
 
 /// Which events to list: each field narrows the list when it is set.
@@ -62,6 +67,8 @@ pub struct AuditEvent {
     pub target: String,
     /// More about it.
     pub details: serde_json::Value,
+    /// The client's IP address, when it was known.
+    pub ip: Option<IpAddr>,
 }
 
 impl Store {
@@ -72,15 +79,16 @@ impl Store {
             AuditActor::User(u) => ("user", Some(u.as_uuid())),
         };
         sqlx::query!(
-            "INSERT INTO audit_events (org_id, id, actor_kind, actor_user_id, action, target, details)
-             VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb)",
+            "INSERT INTO audit_events (org_id, id, actor_kind, actor_user_id, action, target, details, ip)
+             VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8::text::inet)",
             org.0,
             Uuid::now_v7(),
             kind,
             user,
             e.action,
             e.target,
-            e.details.to_string()
+            e.details.to_string(),
+            e.ip.map(|ip| ip.to_string())
         )
         .execute(&self.pool)
         .await?;
@@ -111,7 +119,7 @@ impl Store {
         });
         let rows = sqlx::query!(
             r#"SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS "actor_name?",
-                      e.action, e.target, e.details::text AS "details!"
+                      e.action, e.target, e.details::text AS "details!", host(e.ip) AS ip
                FROM audit_events e LEFT JOIN users u ON u.id = e.actor_user_id
                WHERE e.org_id = $1 AND ($2::uuid IS NULL OR e.id < $2)
                  AND ($4::text IS NULL OR e.actor_kind = $4)
@@ -146,6 +154,7 @@ impl Store {
                 action: r.action,
                 target: r.target,
                 details: serde_json::from_str(&r.details).unwrap_or_default(),
+                ip: r.ip.and_then(|ip| ip.parse().ok()),
             })
             .collect())
     }

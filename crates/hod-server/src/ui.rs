@@ -54,6 +54,7 @@ pub async fn serve_app(
     method: &Method,
     uri: &Uri,
     headers: &HeaderMap,
+    ip: Option<std::net::IpAddr>,
 ) -> Response {
     let Some(at) = (matches!(*method, Method::GET | Method::HEAD) && assets.is_built())
         .then(|| RunPage::parse(uri.path()))
@@ -61,7 +62,7 @@ pub async fn serve_app(
     else {
         return serve(assets, method, uri, headers);
     };
-    let first = match crate::api::Caller::from_request(app, method, headers).await {
+    let first = match crate::api::Caller::from_request(app, method, headers, ip).await {
         Ok(caller) => first_screen(app, &caller, &at).await,
         Err(_) => None,
     };

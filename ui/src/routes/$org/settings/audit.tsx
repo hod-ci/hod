@@ -119,6 +119,14 @@ function Audit() {
                 <p className="min-w-0 flex-1">
                   <span className="font-medium">{auditActor(e)}</span> {auditText(e, names)}
                 </p>
+                {e.ip && (
+                  <span
+                    title="The client's IP address"
+                    className="font-mono text-[12px] text-faint"
+                  >
+                    {e.ip}
+                  </span>
+                )}
                 <time
                   dateTime={e.at}
                   title={new Date(e.at).toLocaleString()}

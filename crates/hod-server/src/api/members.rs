@@ -807,6 +807,7 @@ pub(super) async fn list_audit(
             action: e.action,
             target: e.target,
             details: e.details,
+            ip: e.ip,
         })
         .collect();
     Ok(Json(AuditPage {

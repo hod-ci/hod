@@ -14,6 +14,7 @@
 //! [`STEP_UP`] ago, else a 401 with the problem code `reauth`. Tokens and
 //! the admin token act without one; minting a token needs a browser.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
@@ -51,6 +52,9 @@ pub(crate) struct Caller {
     stale_sign_in: bool,
     /// The request changes something (not GET or HEAD): step-up applies.
     writes: bool,
+    /// The client's IP address, when known (client_ip.rs), for the audit
+    /// log.
+    ip: Option<IpAddr>,
 }
 
 /// Proof that the caller may do an org-level action in an org.
@@ -148,7 +152,11 @@ impl FromRequestParts<Arc<App>> for Caller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
-        Caller::from_request(app, &parts.method, &parts.headers).await
+        let ip = parts
+            .extensions
+            .get::<crate::client_ip::ClientIp>()
+            .map(|c| c.0);
+        Caller::from_request(app, &parts.method, &parts.headers, ip).await
     }
 }
 
@@ -174,12 +182,19 @@ impl Caller {
     /// cookie only counts for a change when it comes from the server's own
     /// pages (rest-api.md, section 7), and a cookie whose session has
     /// ended is refused rather than treated as nobody, so the browser
-    /// learns to sign in again.
+    /// learns to sign in again. `ip` is the client's address, if known.
     pub(crate) async fn from_request(
         app: &App,
         method: &Method,
         headers: &HeaderMap,
+        ip: Option<IpAddr>,
     ) -> Result<Caller, ApiError> {
+        let caller = Caller::identify(app, method, headers).await?;
+        Ok(Caller { ip, ..caller })
+    }
+
+    /// [`Caller::from_request`], before the client's address is known.
+    async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result<Caller, ApiError> {
         let writes = !matches!(*method, Method::GET | Method::HEAD);
         let caller = |principal| Caller {
             principal,
@@ -188,6 +203,7 @@ impl Caller {
             token: None,
             stale_sign_in: false,
             writes,
+            ip: None,
         };
         if let Some(t) = bearer(headers)
             && hod_auth::token::kind_of(t) == Some(Kind::Personal)
@@ -261,7 +277,13 @@ impl Caller {
             token: Some((t.org, t.id)),
             stale_sign_in: false,
             writes,
+            ip: None,
         })
+    }
+
+    /// The client's IP address, when known.
+    pub(crate) fn ip(&self) -> Option<IpAddr> {
+        self.ip
     }
 
     /// The provider the caller's session signed in through, if one.
@@ -437,7 +459,7 @@ impl Caller {
     }
 
     /// Records that the caller did `action` to `target` in `org`'s audit
-    /// log.
+    /// log, from the caller's IP address.
     pub(crate) async fn audit(
         &self,
         app: &App,
@@ -454,6 +476,7 @@ impl Caller {
                     action: action.as_str(),
                     target: target.into(),
                     details,
+                    ip: self.ip,
                 },
             )
             .await?;

@@ -1490,6 +1490,13 @@ export interface components {
       details: Record<string, never>
       /** @description Event ID (a UUID); later events have greater IDs. */
       id: string
+      /**
+       * @description The client's IP address: the peer's, or the one a trusted proxy
+       *     reported. Absent when unknown, as on events from before it was
+       *     recorded.
+       * @example 198.51.100.7
+       */
+      ip?: string | null
       /** @description What they did it to, such as `app/runs/12`. */
       target: string
     }

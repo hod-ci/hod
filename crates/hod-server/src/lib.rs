@@ -331,26 +331,34 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .with_state(app.clone())
         // The web UI gets every other path (ui.rs).
-        .fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
-            let app = app.clone();
-            async move {
-                ui::serve_app(&app, &ui::Assets::embedded(), &method, &uri, &headers).await
-            }
-        })
+        .fallback(
+            move |method: Method,
+                  uri: Uri,
+                  ip: Option<axum::Extension<client_ip::ClientIp>>,
+                  headers: HeaderMap| {
+                let app = app.clone();
+                let ip = ip.map(|axum::Extension(client_ip::ClientIp(ip))| ip);
+                async move {
+                    ui::serve_app(&app, &ui::Assets::embedded(), &method, &uri, &headers, ip).await
+                }
+            },
+        )
         // Only the method, path and client's address are logged: query
         // strings carry blob URL signatures, and headers carry tokens.
-        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
-            let ip = req
-                .extensions()
-                .get::<client_ip::ClientIp>()
-                .map(|c| tracing::field::display(c.0));
-            tracing::info_span!(
-                "request",
-                method = %req.method(),
-                path = %req.uri().path(),
-                client_ip = ip,
-            )
-        }))
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+                let ip = req
+                    .extensions()
+                    .get::<client_ip::ClientIp>()
+                    .map(|c| tracing::field::display(c.0));
+                tracing::info_span!(
+                    "request",
+                    method = %req.method(),
+                    path = %req.uri().path(),
+                    client_ip = ip,
+                )
+            }),
+        )
         // Outermost, so the span above and every handler see the address.
         .layer(axum::middleware::from_fn_with_state(
             client_ip,
