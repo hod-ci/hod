@@ -45,7 +45,7 @@ Members get the org's default project role, `run` unless changed (`PATCH /orgs/d
 curl -H "$AUTH" -X PATCH $API/orgs/default/projects/app -d '{"public": true}' -H 'content-type: application/json'
 ```
 
-Changes are recorded in the org's audit log (`GET /orgs/default/audit`, or the org's Settings, Audit log), filtered by who, what kind of change, what it touched and when.
+Changes are recorded in the org's audit log (`GET /orgs/default/audit`, or the org's Settings, Audit log), filtered by who, what kind of change, what it touched and when. Each entry records the client's IP address: the connection's, or behind a reverse proxy listed in `HOD_TRUSTED_PROXIES`, the one it reports ([Configuration](./configuration.md)). An IP address is personal data under the GDPR; entries are kept until deleted from the database.
 
 **Disabling a user.** A server admin can disable someone in the web UI (Users, in the account menu) or with `PATCH /users/<id>` and `{"disabled": true}`: they are signed out everywhere, their personal tokens stop working, their open pages close, and they can't sign in again until enabled. Their memberships stay. A server admin named in `[auth] server_admins` is changed in the config, not here, and nobody can disable themselves.
 

@@ -27,6 +27,8 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
 | `HOD_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
 | `HOD_SHUTDOWN_TIMEOUT` | `25s` | How long a stopping server waits for requests in flight ([Stopping](./upgrading.md#stopping)) |
+| `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
+| `HOD_CLIENT_IP_HEADER` | `X-Forwarded-For` | The header the trusted proxies put the client's address in. `X-Forwarded-For` is read from the right, past the trusted proxies; any other name (`CF-Connecting-IP`, `X-Real-IP`) must hold one address that the proxy always sets. Needs `HOD_TRUSTED_PROXIES` |
 | `HOD_TLS_CERT`, `HOD_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](./tls.md)) |
 | `HOD_SECRETS_KEY_FILE` | | The key stored secrets are encrypted with; without it, none can be stored ([Secrets](./secrets.md)) |
 | `HOD_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `hod-server rotate-key` has moved off them |

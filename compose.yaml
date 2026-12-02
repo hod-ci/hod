@@ -64,7 +64,8 @@ services:
       HOD_RUNNER_TOKEN: ${HOD_RUNNER_TOKEN:?set HOD_RUNNER_TOKEN in .env (at least 32 characters)}
       # Plain http on Compose's own network, which never leaves this
       # machine. For runners elsewhere, serve https (HOD_TLS_CERT and
-      # HOD_TLS_KEY on the server) or put a reverse proxy with TLS in front.
+      # HOD_TLS_KEY on the server) or put a reverse proxy with TLS in front,
+      # and list it in the server's HOD_TRUSTED_PROXIES.
       HOD_INSECURE_HTTP: "true"
       # host where Docker's default bridge network can't reach the internet.
       HOD_DOCKER_NETWORK: ${HOD_DOCKER_NETWORK:-}

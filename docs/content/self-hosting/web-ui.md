@@ -19,6 +19,6 @@ hod ui                       # opens the UI in a browser, already signed in
 hod ui --no-open             # prints the link instead: it works once, within a minute
 ```
 
-Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `HOD_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `HOD_ADMIN_TOKEN` changes. Behind a reverse proxy, keep `HOD_PUBLIC_URL` the address people open, and pass the `Origin` and `Sec-Fetch-*` headers through. The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
+Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `HOD_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `HOD_ADMIN_TOKEN` changes. Behind a reverse proxy, keep `HOD_PUBLIC_URL` the address people open, pass the `Origin` and `Sec-Fetch-*` headers through, and list the proxy in `HOD_TRUSTED_PROXIES` ([Configuration](./configuration.md)). The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
 
 The image has the UI built in. A server built from source has it only with `just ui-build` and then `cargo build -p hod-server --features ui`; without it, pages say so and the API works as before.

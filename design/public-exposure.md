@@ -4,7 +4,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 
 | Section | Issue | State |
 |---|---|---|
-| 1. The client's IP address | KIL-177 | decided 2026-12-02, not built |
+| 1. The client's IP address | KIL-177 | built 2026-12-02 |
 | Connection limits | KIL-178 | not designed |
 | Request limits | KIL-179 | not designed |
 | Rate limiting | KIL-180 (needs KIL-177) | not designed |
