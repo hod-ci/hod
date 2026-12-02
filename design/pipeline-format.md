@@ -29,6 +29,7 @@ The design of Hod's pipeline format. Each section says what we chose, why, and w
 14. **Service containers** run beside a job and share its network namespace.
 15. **Outputs are typed values** a step writes to `$HOD_OUTPUTS/<name>` and the jobs that need it read as `jobs.<job>.outputs.<name>`; files between jobs are `files:`.
 16. **Secrets are granted per step** (`secrets:`, or on the job for every step) and arrive as files in `$HOD_SECRETS`, optionally also as a variable.
+17. **Job groups** split a pipeline over files: a job with `from:` takes its jobs from files under `.hod/`, named `<group>/<job>` (not built).
 
 ---
 
@@ -635,6 +636,26 @@ jobs:
 - **Not yet:** component `needs: { secrets }` and `needs: { identity }` checks ([secrets.md](secrets.md), section 2).
 
 **Prior art (secrets):** GitHub's `${{ secrets.X }}` (any step can read any secret in an expression, an empty string when missing), GitLab's file variables, BuildKit's `RUN --mount=type=secret,id=X,env=Y`, Buildkite's pipeline `secrets:`, Dagger's `env://`, `file://` and `cmd://` providers, act's `-s NAME`. Research: [design/research/secrets.md](research/secrets.md).
+
+---
+
+## 17. Job groups
+
+*Not built.* Decided 2026-12-02 ([ADR-0022](adr/0022-job-groups.md)); the full design, prior art and the numbers from real pipelines are in [job-groups.md](job-groups.md).
+
+```yaml
+jobs:
+  test:
+    from: ./.hod/jobs/test.yaml      # or a list of files
+    if: changed("src/**")
+  release:
+    from: ./.hod/jobs/release.yaml
+    needs: [test]
+```
+
+- `pipeline.yaml` keeps the wiring (`on:`, and `needs:` and `if:` between groups); a group file has one key, `jobs:`, and holds the work.
+- The group entry sets only `from`, `needs`, `if` and `matrix`, which apply to every job in it. Jobs are named `<group>/<job>` (`test/unit`), and inner `needs:` name jobs of the same group.
+- A group takes no inputs: it's part of the same pipeline and reads `event`, `vars` and the outputs of what it needs. Anything with arguments is a component (section 10).
 
 ---
 

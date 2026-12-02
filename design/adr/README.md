@@ -27,6 +27,7 @@ One file per decision, numbered. Longer reasoning lives in [`design/`](../).
 | [0019](0019-oidc-issuer.md) | Hod is an OIDC issuer, one per org, and steps get refreshed token files | Accepted | 2026-11-27 |
 | [0020](0020-users-and-roles.md) | Users sign in through their provider, and Hod's own roles decide access | Accepted | 2026-11-30 |
 | [0021](0021-rspress-docs-site.md) | The docs site is built with Rspress, from this repository | Accepted | 2026-11-30 |
+| [0022](0022-job-groups.md) | A pipeline splits into job groups with `from:` | Accepted | 2026-12-02 |
 
 ## Template
 
