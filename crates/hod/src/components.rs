@@ -860,6 +860,15 @@ fn review(before: Option<&Yaml>, after: &Yaml) -> Vec<String> {
         list(Some(after), "needs", "network"),
     );
     added("exported file", files(before), files(Some(after)));
+    added(
+        "exported variable",
+        list(before, "exports", "env"),
+        list(Some(after), "exports", "env"),
+    );
+    let path = |y: Option<&Yaml>| y.and_then(|y| y["exports"]["path"].as_bool()) == Some(true);
+    if path(Some(after)) && !path(before) {
+        out.push("now adds to PATH: later steps run the programs it puts there".into());
+    }
     let runs = |y: Option<&Yaml>| {
         y.and_then(|y| y["runs"].as_str())
             .unwrap_or("container")
@@ -880,7 +889,7 @@ mod tests {
         let y = |s: &str| YamlLoader::load_from_str(s).unwrap().remove(0);
         let before = y("runs: container\nneeds: {secrets: [A], network: [a.com]}\n");
         let after = y(
-            "runs: job\nneeds: {secrets: [A, B], network: [a.com, evil.com], identity: [{name: aws, audience: sts}]}\nexports: {files: [{path: ~/.npmrc, secret: B}]}\n",
+            "runs: job\nneeds: {secrets: [A, B], network: [a.com, evil.com], identity: [{name: aws, audience: sts}]}\nexports: {path: true, env: [GOROOT], files: [{path: ~/.npmrc, secret: B}]}\n",
         );
         assert_eq!(
             review(Some(&before), &after),
@@ -889,6 +898,8 @@ mod tests {
                 "new identity: aws",
                 "new network host: evil.com",
                 "new exported file: ~/.npmrc",
+                "new exported variable: GOROOT",
+                "now adds to PATH: later steps run the programs it puts there",
                 "now runs: job: it runs inside the job, with the job's access",
             ]
         );

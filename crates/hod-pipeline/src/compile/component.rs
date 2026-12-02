@@ -176,6 +176,27 @@ pub fn export_problem(name: &str) -> Option<String> {
         "GIT_TEMPLATE_DIR",
         "LUA_INIT",
         "PHPRC",
+        // Where tools find their configuration, which can name programs to
+        // run (core.sshCommand, credential helpers, exec plugins).
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "KUBECONFIG",
+        "DOCKER_CONFIG",
+        "CARGO_HOME",
+        // Programs that tools run, or flags that name one.
+        "GIT_PROXY_COMMAND",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_PAGER",
+        "PAGER",
+        "EDITOR",
+        "VISUAL",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "GOFLAGS",
+        // Which certificates to trust.
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
     ];
     if !is_ident(name) {
         return Some(format!("{name:?} is not a valid variable name"));
@@ -193,9 +214,11 @@ pub fn export_problem(name: &str) -> Option<String> {
         || name.starts_with("LD_")
         || name.starts_with("DYLD_")
         || name.starts_with("LUA_INIT")
+        // npm_config_node_options and the like: npm reads every one.
+        || name.to_ascii_lowercase().starts_with("npm_config_")
     {
         return Some(format!(
-            "{name} makes programs load or run other code, so a component could take over every later step; set it in the step's own env: instead"
+            "{name} can make programs load or run other code, so a component could take over every later step; set it in the step's own env: instead"
         ));
     }
     None
@@ -661,14 +684,19 @@ impl Compiler<'_> {
             }
         }
         if let Some(e) = get("exports") {
-            let x = self.exports(&e.value, &secrets);
-            if !job && !x.files.is_empty() {
+            if job {
+                c.exports = MessageField::some(self.exports(&e.value, &secrets));
+            } else {
+                // Its own files go away with its container, so a PATH or
+                // variable it exported could only point later steps at
+                // the workspace: the job's power without the runs: job
+                // policy entry. Values reach the steps that ask for them,
+                // as outputs.
                 self.diags.add(
                     e.key_pos,
-                    "exports: files are for runs: job components; a runs: container component's files go away with its container",
+                    "exports: a runs: container component can't change later steps' environment; declare an output and map it in the steps that want it, such as env: { X: ${{ steps.<id>.outputs.x }} }",
                 );
             }
-            c.exports = MessageField::some(x);
         }
         if let Some(e) = get("requires") {
             c.requires = self.string_list(&e.value, "requires");

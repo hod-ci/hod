@@ -30,8 +30,7 @@ entrypoint: notify.sh
 shell: sh
 inputs: {message: string}
 needs: {secrets: [SLACK_TOKEN], network: [slack.com]}
-exports:
-  env: [NOTIFIED]
+outputs: {ts: string}
 "#;
 
 /// The repository: two good components and whatever `extra` adds.
@@ -98,7 +97,7 @@ fn a_component_compiles_into_its_step() {
     assert_eq!(n.runs, ir::ComponentRuns::COMPONENT_RUNS_CONTAINER);
     assert_eq!(n.image, "alpine:3.22");
     assert_eq!(n.network, ["slack.com"]);
-    assert_eq!(n.exports.as_option().unwrap().env, ["NOTIFIED"]);
+    assert!(n.exports.as_option().is_none());
 }
 
 /// Each case: the steps of job a (or a whole pipeline, starting with
@@ -142,7 +141,7 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
         &[
             (
                 ".hod/components/bad/component.yaml",
-                "name: bad\nruns: vm\nentrypoint: run.sh\nimage: alpine\nuser: admin\nshould: 1\ninputs: {x: number, X: string, 2a: int}\nexports: {env: [LD_PRELOAD, PATH, HOD_X, BASH_ENV, OK]}\n",
+                "name: bad\nruns: vm\nentrypoint: run.sh\nimage: alpine\nuser: admin\nshould: 1\ninputs: {x: number, X: string, 2a: int}\n",
                 false,
             ),
             (".hod/components/bad/run.sh", "echo\n", false),
@@ -154,15 +153,11 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
             r#".hod/components/bad/component.yaml:6:1: component: unknown key "should""#,
             r#"inputs: x: unknown type "number"; an input is one of string, bool, int, list(string)"#,
             r#"inputs: "2a" is not a valid input name"#,
-            "exports: env: LD_PRELOAD makes programs load or run other code",
-            "exports: env: PATH: export directories with `path: true` instead",
-            "exports: env: HOD_X: Hod sets this",
-            "exports: env: BASH_ENV makes programs load or run other code",
             ".hod/pipeline.yaml:6:15: job a: step 1: uses: ./.hod/components/bad has problems, reported in its component.yaml",
         ],
     ),
     (
-        "exported files",
+        "exports",
         "      - uses: ./.hod/components/files-c\n      - uses: ./.hod/components/files-j\n",
         &[
             (
@@ -172,13 +167,21 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
             ),
             (
                 ".hod/components/files-j/component.yaml",
-                "name: j\nruns: job\nentrypoint: x\nshell: sh\nexports: {files: [{name: 1rc, path: /etc/rc, secret: U}]}\n",
+                "name: j\nruns: job\nentrypoint: x\nshell: sh\nexports: {env: [LD_PRELOAD, PATH, HOD_X, BASH_ENV, HOME, KUBECONFIG, npm_config_node_options, GOFLAGS, OK], files: [{name: 1rc, path: /etc/rc, secret: U}]}\n",
                 false,
             ),
             (".hod/components/files-j/x", "", false),
         ],
         &[
-            "exports: files are for runs: job components",
+            "exports: a runs: container component can't change later steps' environment; declare an output",
+            "exports: env: LD_PRELOAD can make programs load or run other code",
+            "exports: env: PATH: export directories with `path: true` instead",
+            "exports: env: HOD_X: Hod sets this",
+            "exports: env: BASH_ENV can make programs load or run other code",
+            "exports: env: HOME can make programs load or run other code",
+            "exports: env: KUBECONFIG can make programs load or run other code",
+            "exports: env: npm_config_node_options can make programs load or run other code",
+            "exports: env: GOFLAGS can make programs load or run other code",
             r#"exports: files: name "1rc": letters, digits and _"#,
             r#"exports: files: path "/etc/rc": a path under the step's home, such as ~/.npmrc"#,
             "exports: files: secret U must be in needs: secrets",

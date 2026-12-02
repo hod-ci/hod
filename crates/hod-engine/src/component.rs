@@ -258,6 +258,16 @@ impl Exports {
             ));
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
+        // The compiler refuses exports: on runs: container; this holds
+        // whatever the IR says, cache-restored exports included.
+        if c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER
+            && text.lines().any(|l| !l.trim().is_empty())
+        {
+            return Err(format!(
+                "{} runs in a container of its own, so it can't export to later steps; use outputs",
+                c.origin
+            ));
+        }
         let declared = c.exports.as_option();
         let mut env = Vec::new();
         let mut path = Vec::new();
@@ -315,5 +325,48 @@ impl Exports {
             self.path.insert(0, dir);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A runs: container component exports nothing, whatever its IR
+    /// declares: an export could only point later steps at the workspace.
+    #[test]
+    fn a_container_component_exports_nothing() {
+        let root = std::env::temp_dir().join(format!("hod-exports-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let step = root.join("0");
+        fs::create_dir_all(&step).unwrap();
+        fs::write(step.join("exports"), "{\"path\":\"/workspace/.x\"}\n").unwrap();
+        let slot = Slot {
+            dir_in: String::new(),
+            step,
+            root: root.clone(),
+            step_in: String::new(),
+            hash: String::new(),
+        };
+        let mut c = ir::Component {
+            origin: "./c".into(),
+            runs: ir::ComponentRuns::COMPONENT_RUNS_CONTAINER.into(),
+            exports: buffa::MessageField::some(ir::ComponentExports {
+                path: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let masker = Masker::new(std::iter::empty::<&str>());
+        let mut x = Exports::default();
+        let e = x.read(&slot, &c, &masker).unwrap_err();
+        assert!(e.contains("can't export to later steps"), "{e}");
+        assert!(x.path.is_empty());
+
+        // The same line from runs: job is taken.
+        c.runs = ir::ComponentRuns::COMPONENT_RUNS_JOB.into();
+        x.read(&slot, &c, &masker).unwrap();
+        assert_eq!(x.path, ["/workspace/.x"]);
+        let _ = fs::remove_dir_all(&root);
     }
 }
