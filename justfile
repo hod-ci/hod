@@ -228,7 +228,7 @@ deny:
 # Scan every commit for secrets (.gitleaks.toml); the hook scans only
 # staged changes and the pipeline only the tree
 secrets:
-    sh .hod/gitleaks.sh git --redact --no-banner .
+    sh .hod/gitleaks.sh git --redact --no-banner --verbose .
 
 # Check protos and the REST API (api/openapi.json) for breaking changes
 # against a git branch

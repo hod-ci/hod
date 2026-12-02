@@ -33,12 +33,14 @@ if [ ! -x "$dir/gitleaks" ]; then
     url=https://github.com/gitleaks/gitleaks/releases/download/v$version/$name
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 130' INT TERM
     echo "gitleaks.sh: downloading gitleaks $version" >&2
     curl --fail --silent --show-error --location --retry 3 -o "$tmp/$name" "$url"
     if command -v sha256sum >/dev/null; then
-        echo "$sha256  $tmp/$name" | sha256sum -c --quiet -
+        # Not --quiet: BusyBox's sha256sum lacks it.
+        echo "$sha256  $tmp/$name" | sha256sum -c - >&2
     else
-        echo "$sha256  $tmp/$name" | shasum -a 256 -c --quiet -
+        echo "$sha256  $tmp/$name" | shasum -a 256 -c - >&2
     fi
     tar -xzf "$tmp/$name" -C "$tmp" gitleaks
     mkdir -p "$dir"
@@ -47,6 +49,6 @@ if [ ! -x "$dir/gitleaks" ]; then
     install -m 0755 "$tmp/gitleaks" "$dir/gitleaks.$$"
     mv -f "$dir/gitleaks.$$" "$dir/gitleaks"
     rm -rf "$tmp"
-    trap - EXIT
+    trap - EXIT INT TERM
 fi
 exec "$dir/gitleaks" "$@"
