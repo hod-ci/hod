@@ -51,5 +51,10 @@ password_file = "/run/secrets/registry-token"
   every start. Blocking a version stops the next run that uses it, even if
   it is already locked.
 - **A secret sealed to components** (`hod secret set DEPLOY_KEY
-  --component hod/deploy`) is released only to steps running one of them,
-  and those steps can't set `env:` or `dir:`.
+  --component hod/deploy`) is released only to steps running one of them
+  with `runs: container`, in a container of its own. Those steps can't set
+  `env:` or `dir:`, and they get none of the job's `env:` or what earlier
+  components exported, only Hod's own variables, their inputs and their
+  grants, with their image's own `PATH`. Pass what the component needs as
+  `with:` inputs. A `runs: job` component runs among the job's processes,
+  which could read its secret, so the seal refuses it.

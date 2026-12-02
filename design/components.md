@@ -68,6 +68,12 @@ Decided for C3 on 2026-11-28, after more research ([research](research/component
 - **Blocked connections are rejected,** not dropped, so tools fail fast.
 - **A guard asks for `needs: { gateway: true }`.** Only first-party guards get it unless policy names others, and a job has at most one gateway guard.
 
+Decided on 2026-12-02, after a security audit of the components runtime:
+- **A `runs: container` component exports nothing** (no `path:`, `env:` or `files:`). Its own files go away with its container, so an exported PATH or variable could only point later steps at the workspace: the job's power without the `runs: job` policy entry. Values reach later steps as outputs, mapped by the steps that want them (`env: { X: ${{ steps.<id>.outputs.x }} }`), as Tekton results, Woodpecker plugins and Concourse outputs work. GitHub lets Docker actions write `GITHUB_ENV` and `GITHUB_PATH`.
+- **The seal holds only for `runs: container` components, and their steps run in a clean environment:** Hod's own variables, the step's inputs and grants, and the image's own PATH; none of the job's `env:` or earlier exports. The assignment marks sealed secrets (`SecretValue.sealed`).
+- **The export deny-list stays a deny-list,** since it now guards only `runs: job` components, which have the job's access anyway. It gained configuration and program variables (`HOME`, `KUBECONFIG`, `DOCKER_CONFIG`, `npm_config_*`, `GOFLAGS`, `RUSTC_WRAPPER`, `GIT_PROXY_COMMAND` and the like).
+- **The update diff** also calls out new exported variables and a new `path: true`.
+
 Each phase ends with something that runs. After every phase, `just test` (with `HOD_REQUIRE_DOCKER` and `HOD_REQUIRE_DB` on) and `hod local run --network host` on Hod's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
@@ -76,8 +82,8 @@ Each phase ends with something that runs. After every phase, `just test` (with `
 - **Injection through inputs.** Inputs reach code as env vars and files, never as script text (GitHub's `${{ inputs.x }}` in `run:`, GitLab's `$[[ ]]`).
 - **A tag repointed upstream** (tj-actions in 2025; trivy-action in 2026, where 75 of its 76 tags were force-pushed). Pipelines use digests from `hod.lock`, so a moved tag changes nothing. `hod component update` reports the move as a probable compromise instead of taking it (C2).
 - **A malicious new version** that looks like a normal release. A 3-day cooldown holds third-party versions back, and the update diff calls out new secrets, new hosts and a switch to `runs: job` (C2).
-- **Earlier steps reading a component's secret.** A `runs: container` component runs in its own container and PID namespace. Processes left behind by earlier steps can't read its environment or memory.
-- **Install scripts stealing registry credentials.** The `.npmrc` that `npm-auth` writes is only there during the steps granted `NPM_TOKEN`, so `npm ci` without the grant doesn't see it.
+- **Earlier steps reading a component's secret.** A `runs: container` component runs in its own container and PID namespace. Processes left behind by earlier steps can't read its environment or memory. A sealed one (section 8) also gets none of the job's `env:` or earlier exports, so the pipeline can't steer it with `LD_PRELOAD`, `HOME` or a PATH of its choosing.
+- **Install scripts stealing registry credentials, in steps without the grant.** The `.npmrc` that `npm-auth` writes is only there during the steps granted `NPM_TOKEN`, so `npm ci` without the grant doesn't see it. A process an earlier step left running can still read it while a granted step runs (Hod warns of such processes); only the seal, with a `runs: container` component, keeps a secret from the job's other code.
 - **Egress to unknown hosts** (C3). `hod/egress-guard` in block mode is the job's only route out, and allows only the hosts listed by the job and its components, also from containers started with `docker: true`.
 
 **Doesn't protect against:**
@@ -182,11 +188,13 @@ jobs:
   - the component writes JSON lines to `$HOD_EXPORTS`, like `{"env":"GOROOT","value":"/opt/go"}` or `{"path":"/opt/go/bin"}`;
   - after the step, the engine checks each line against `exports:`. An undeclared name fails the step (`bad_export`), as a bad output does;
   - exports apply to every later step in the job, `post:` included;
-  - PATH additions go in front of the container's own `$PATH`, read once per job, or Docker's default PATH when the image sets none (GitHub's runner loses `sh` there, actions/runner#3210). On the host they go in front of the runner's PATH.
+  - PATH additions go in front of the container's own `$PATH`, read once per job, or Docker's default PATH when the image sets none (GitHub's runner loses `sh` there, actions/runner#3210). On the host they go in front of the runner's PATH. A `runs: container` component keeps its image's PATH: the directories are in the job's container;
+  - only `runs: job` components export (decided 2026-12-02). A `runs: container` one passes values on as outputs, which later steps map into their `env:`.
 - **Checked when the pipeline compiles:**
   - two components in one job exporting the same name;
   - the job's `env:`, or a later step's, setting a name a component exports (or `PATH` when one exports `path: true`);
-  - exports of `PATH` (only `path: true` may change it), of `HOD_*`, of the built-in reserved names, or of hook variables (`LD_*`, `DYLD_*`, `BASH_ENV`, `NODE_OPTIONS` and the like).
+  - exports of `PATH` (only `path: true` may change it), of `HOD_*`, of the built-in reserved names, of hook variables (`LD_*`, `DYLD_*`, `BASH_ENV`, `NODE_OPTIONS` and the like), or of variables that point tools at configuration or programs (`HOME`, `XDG_CONFIG_HOME`, `KUBECONFIG`, `DOCKER_CONFIG`, `CARGO_HOME`, `npm_config_*`, `GOFLAGS`, `RUSTC_WRAPPER`, `GIT_PROXY_COMMAND`, `PAGER`, `SSL_CERT_FILE` and the like);
+  - `exports:` on a `runs: container` component.
 - **Exports that hold a secret** (`exports: { files: [{ name: npmrc, path: ~/.npmrc, secret: NPM_TOKEN }] }`):
   - the component writes the file's content to `$HOD_EXPORT_FILES/<name>`;
   - the engine keeps it with the job's secrets (the tmpfs on Docker, the 0700 directory on the host);
@@ -248,7 +256,7 @@ jobs:
 
   There's no nesting, so the closure is one level deep. The compiler refuses a published component that isn't in the lock. Local components need no entry: the commit pins them.
 - **`hod component update [name]`:**
-  - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths and a switch to `runs: job` called out;
+  - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths, new exported variables, a new `path: true` and a switch to `runs: job` called out;
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
@@ -271,7 +279,12 @@ jobs:
   - the server resolves tags, verifies signatures, and caches the files part of each component by digest;
   - runners fetch it from the server with the job token, as they clone through it (ADR-0014), so registry credentials stay on the server;
   - `runs: container` images are pulled by digest with `docker pull`. Mirroring images through the server comes later.
-- **The seal:** a policy can release a secret only to steps running a named, signed component (for example "`PROD_KEY` only to `hod/deploy`"). On those steps `env:` is refused, so `LD_PRELOAD` or `NODE_OPTIONS` can't turn the trusted component into arbitrary code holding the secret.
+- **The seal:** a policy can release a secret only to steps running a named, signed component (for example "`PROD_KEY` only to `hod/deploy`"). So that `LD_PRELOAD`, `NODE_OPTIONS`, `HOME` or a planted PATH directory can't turn the trusted component into arbitrary code holding the secret:
+  - the component must be `runs: container`. A `runs: job` step shares the job's processes, which could read the secret, so the server refuses it;
+  - the step's own `env:` and `dir:` are refused;
+  - the step gets only Hod's own variables, its inputs and its grants, with its image's PATH: none of the job's `env:` or earlier exports (decided 2026-12-02). The assignment marks the secret sealed, and the engine leaves the rest out.
+
+  The seal still fails if the component runs code from the workspace, which earlier steps could have changed: npm lifecycle scripts, a `.cargo/config.toml`, a `Makefile`. A component meant for sealed secrets should run only its own files.
 
 ## 9. Templates (C3)
 
