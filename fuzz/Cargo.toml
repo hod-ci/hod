@@ -25,6 +25,8 @@ hod-api = { path = "../crates/hod-api" }
 hod-log = { path = "../crates/hod-log" }
 hod-pipeline = { path = "../crates/hod-pipeline" }
 hod-proto = { path = "../crates/hod-proto" }
+# client_ip: the client-IP walk behind trusted proxies.
+hod-client-ip = { path = "../crates/hod-client-ip" }
 
 [[bin]]
 name = "webhook_parse"
@@ -71,6 +73,13 @@ bench = false
 [[bin]]
 name = "token_check"
 path = "fuzz_targets/token_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client_ip"
+path = "fuzz_targets/client_ip.rs"
 test = false
 doc = false
 bench = false

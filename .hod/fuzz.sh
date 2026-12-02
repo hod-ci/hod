@@ -16,7 +16,7 @@ case "${HOD_CELCHECK_WASM:-}" in
     *) HOD_CELCHECK_WASM="$PWD/$HOD_CELCHECK_WASM"; export HOD_CELCHECK_WASM ;;
 esac
 cd "$(dirname "$0")/../fuzz"
-targets=${*:-webhook_parse webhook_verify pipeline_compile mask proto_decode token_check}
+targets=${*:-webhook_parse webhook_verify pipeline_compile mask proto_decode token_check client_ip}
 rustup toolchain list | grep -q "^$nightly" || rustup toolchain install "$nightly" --profile minimal
 bin=../tools/rust/bin
 if ! "$bin/cargo-fuzz" --version 2>/dev/null | grep -q "$fuzz_version"; then

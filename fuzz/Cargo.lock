@@ -2181,6 +2181,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hod-client-ip"
+version = "0.0.0"
+dependencies = [
+ "http",
+ "ipnet",
+]
+
+[[package]]
 name = "hod-engine"
 version = "0.0.0"
 dependencies = [
@@ -2243,6 +2251,7 @@ dependencies = [
  "hod-api",
  "hod-auth",
  "hod-cel",
+ "hod-client-ip",
  "hod-engine",
  "hod-forge",
  "hod-log",
