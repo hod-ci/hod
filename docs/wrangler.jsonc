@@ -1,0 +1,25 @@
+// The docs.hod.sh Worker: static assets only, the Rspress build in
+// doc_build/ (design/docs-site.md, "Hosting"). `just docs-deploy` builds
+// and deploys it. The account comes from the wrangler login or
+// CLOUDFLARE_ACCOUNT_ID, never from this file.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hod-docs",
+  "compatibility_date": "2026-12-02",
+  // Only docs.hod.sh serves it: no workers.dev URL, no preview URLs (previews
+  // per pull request will turn preview_urls back on).
+  "workers_dev": false,
+  "preview_urls": false,
+  // A Custom Domain: Cloudflare creates the DNS record and the certificate,
+  // so hod-ci/infra must not add a record for this name.
+  "routes": [{ "pattern": "docs.hod.sh", "custom_domain": true }],
+  "assets": {
+    "directory": "./doc_build",
+    // Matches Rspress's clean URLs: /start/editor serves start/editor.html,
+    // /start/ serves start/index.html, and the .html and wrong-slash forms
+    // redirect to them. Other files (.md, .txt, .json) are served as they are.
+    "html_handling": "auto-trailing-slash",
+    // Rspress's 404.html, with status 404.
+    "not_found_handling": "404-page"
+  }
+}
