@@ -11,7 +11,7 @@
   "packageManager": "pnpm@11.1.2",
   "scripts": {
     "dev": "node scripts/public.mjs && rspress dev",
-    "build": "node scripts/public.mjs && rspress build",
+    "build": "node scripts/public.mjs && rspress build && node scripts/headers.mjs",
     "preview": "rspress preview",
     "check": "biome check . && tsc --noEmit",
     "fix": "biome check --write .",

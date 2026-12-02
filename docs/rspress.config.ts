@@ -7,6 +7,8 @@ import { defineConfig } from '@rspress/core'
 export default defineConfig({
   root: 'content',
   title: 'Hod',
+  // Absolute URLs in sitemap.xml, llms.txt and the pages' Markdown links.
+  siteOrigin: 'https://docs.hod.sh',
   description:
     'Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, run the same on your laptop as on the server, and skip steps whose inputs did not change.',
   globalStyles: path.join(import.meta.dirname, 'theme/hod.css'),
