@@ -1,0 +1,45 @@
+# Secret scanning: gitleaks' default rules plus Hod's own. The pre-commit hook
+# (prek.toml) scans each staged change, the pipeline's secrets job the tree.
+# Both run .hod/gitleaks.sh, which finds this file in the repository root.
+#
+# A test value that only looks like a secret: end its line with
+# `// gitleaks:allow`. The paths at the end are for raw files that can't hold
+# a comment; .gitleaksignore lists test values in old commits.
+
+title = "Hod"
+
+[extend]
+useDefault = true
+
+# Every Hod token: kind, base62 body, CRC32. Must stay hod_auth::token::PATTERN
+# word for word (a test in crates/hod-auth/src/token.rs checks that), wrapped
+# in a group so the finding is the whole token, not its kind.
+[[rules]]
+id = "hod-token"
+description = "Hod token"
+regex = '''(hod_(reg|runner|job|push|sess|login|cli|pat|inv)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5})'''
+secretGroup = 1
+keywords = ["hod_"]
+
+# A password in a URL: postgres://user:PASSWORD@host.
+[[rules]]
+id = "url-password"
+description = "Password in a URL"
+regex = '''[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@'"`]*:([^\s:/@'"`]+)@[^\s/'"`]+'''
+secretGroup = 1
+keywords = ["://"]
+
+[[rules.allowlists]]
+description = "Dev and test passwords (kiln is the old name), and placeholders"
+regexTarget = "secret"
+regexes = [
+    '''^(hod|kiln|test|pw|postgres|password|db-password)$''',
+    '''^[{$<%]''',
+]
+
+[[allowlists]]
+description = "Raw test inputs: the GitHub App test key and fuzz seeds"
+paths = [
+    '''^crates/hod-forge/tests/fixtures/''',
+    '''^fuzz/seeds/''',
+]

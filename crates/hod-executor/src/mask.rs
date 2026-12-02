@@ -570,7 +570,7 @@ mod tests {
         let mut stream = clone.stream();
         let mut out = Vec::new();
         stream.push(b"before first-secret\n", &mut out);
-        let token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
+        let token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"; // gitleaks:allow
         m.add(token);
         assert!(clone.contains(token));
         // Split across pushes, longer than any needle the stream began with.

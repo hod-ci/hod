@@ -59,7 +59,7 @@ impl Drop for Keys {
 }
 
 const VALUES: [(&str, &str); 3] = [
-    ("NPM_TOKEN", "npm_0123456789abcdefghij"),
+    ("NPM_TOKEN", "npm_0123456789abcdefghij"), // gitleaks:allow
     (
         "DEPLOY_KEY",
         "-----BEGIN KEY-----\nabcdefgh\n-----END KEY-----\n",

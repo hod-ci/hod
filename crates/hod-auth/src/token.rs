@@ -224,6 +224,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_secret_scanner_knows_the_pattern() {
+        // The pre-commit hook and the pipeline's secrets job find leaked
+        // tokens with this rule.
+        let config = include_str!("../../../.gitleaks.toml");
+        assert!(
+            config.contains(&format!("regex = '''({PATTERN})'''")),
+            ".gitleaks.toml's hod-token rule must be {PATTERN}"
+        );
+    }
+
+    #[test]
     fn checksum_matches_the_asf_test_vector() {
         // The ASF draft standard's vector: 27 zeros.
         assert_eq!(checksum(&[b'0'; 27]), "2MvMGi");
@@ -238,11 +249,11 @@ mod tests {
         );
         assert_eq!(
             format(Kind::Job, &[0xff; RANDOM]),
-            "hod_job_yhjskwdA6OZ1AL1YmHWZWm8LLG7HjnuCA2j5rOw8Xp13sRzl1"
+            "hod_job_yhjskwdA6OZ1AL1YmHWZWm8LLG7HjnuCA2j5rOw8Xp13sRzl1" // gitleaks:allow
         );
         assert_eq!(
             format(Kind::Runner, &[7; RANDOM]),
-            "hod_runner_1fJjkkpe9PiTw9KSulA8Ghct30vZz4HpdQ5c5b9cPF12dZ9Ea"
+            "hod_runner_1fJjkkpe9PiTw9KSulA8Ghct30vZz4HpdQ5c5b9cPF12dZ9Ea" // gitleaks:allow
         );
     }
 

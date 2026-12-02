@@ -30,8 +30,8 @@ fn fake_github(code: &'static str) -> (String, std::thread::JoinHandle<String>) 
         );
         let body = serde_json::json!({
             "id": 123, "slug": "hod-ci-example-com", "client_id": "Iv1.abc",
-            "client_secret": "gh-client-secret", "webhook_secret": "whsec-0123456789abcdef0123",
-            "pem": "-----BEGIN RSA PRIVATE KEY-----\nMII\n-----END RSA PRIVATE KEY-----\n",
+            "client_secret": "gh-client-secret", "webhook_secret": "whsec-0123456789abcdef0123", // gitleaks:allow
+            "pem": "-----BEGIN RSA PRIVATE KEY-----\nMII\n-----END RSA PRIVATE KEY-----\n", // gitleaks:allow
             "html_url": "https://github.com/apps/hod-ci-example-com",
         })
         .to_string();
@@ -98,7 +98,7 @@ fn the_manifest_flow_writes_the_apps_credentials() {
     assert!(env.contains("HOD_GITHUB_APP_ID=123\n"), "{env}");
     assert!(env.contains("HOD_GITHUB_CLIENT_ID=Iv1.abc\n"), "{env}");
     assert!(
-        env.contains("HOD_GITHUB_WEBHOOK_SECRET=whsec-0123456789abcdef0123\n"),
+        env.contains("HOD_GITHUB_WEBHOOK_SECRET=whsec-0123456789abcdef0123\n"), // gitleaks:allow
         "{env}"
     );
     assert!(

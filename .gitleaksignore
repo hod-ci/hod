@@ -1,0 +1,18 @@
+# Findings in history that are test values, not secrets: fake webhook and
+# client secrets, a PEM header with no key, a toy JWT, checksum-valid test
+# tokens, and the GitHub App test key made for the tests. Lines since then
+# carry `gitleaks:allow` instead. The fingerprints name commits, so a history
+# rewrite means regenerating them: `just secrets` lists the new ones.
+2aec384b099836bf25a5f288caae37dc96f0ce0c:crates/kiln-server/tests/it/secrets.rs:generic-api-key:62
+59f782ce3c5495c36aebe211962ed9cfa5fbf2fb:crates/hod-auth/src/token.rs:hod-token:241
+59f782ce3c5495c36aebe211962ed9cfa5fbf2fb:crates/hod-auth/src/token.rs:hod-token:245
+59f782ce3c5495c36aebe211962ed9cfa5fbf2fb:crates/hod/src/github/tests.rs:generic-api-key:101
+6fb1f1afd72863ce519276a747c0f00a57c521f1:crates/kiln/src/github/tests.rs:generic-api-key:33
+72208b9a4e77d6d80d7e24a0cdff5652f3bd3e04:crates/kiln-executor/src/mask.rs:generic-api-key:573
+76e0294f165c4b96872ee249f8e746bffca7ef39:crates/kiln/src/github.rs:generic-api-key:375
+76e0294f165c4b96872ee249f8e746bffca7ef39:crates/kiln/src/github.rs:generic-api-key:445
+76e0294f165c4b96872ee249f8e746bffca7ef39:crates/kiln/src/github.rs:private-key:376
+9c908622c41afa454d2adbda3be35bc390448e26:crates/kiln-forge/tests/fixtures/github/test-app-key.pem:private-key:1
+cec5bdbd4fa674db0cd073ebcf9c18148024a018:crates/kiln/src/github/tests.rs:generic-api-key:101
+cec5bdbd4fa674db0cd073ebcf9c18148024a018:crates/kiln/src/github/tests.rs:generic-api-key:33
+cec5bdbd4fa674db0cd073ebcf9c18148024a018:crates/kiln/src/github/tests.rs:private-key:34

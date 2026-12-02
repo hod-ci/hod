@@ -1,5 +1,6 @@
 # Git hooks, run by prek (https://prek.j178.dev). Install them with `just hooks`.
-# pre-commit: file hygiene and rustfmt, which take well under a second.
+# pre-commit: file hygiene, secret scanning (gitleaks, downloaded on first
+# use: .hod/gitleaks.sh) and rustfmt, which take well under a second.
 # pre-push: clippy, the same command as `just lint` and the pipeline's lint job.
 minimum_prek_version = "0.5.11"
 default_install_hook_types = ["pre-commit", "pre-push"]
@@ -22,9 +23,6 @@ hooks = [
   { id = "check-yaml" },
   { id = "check-toml" },
   { id = "check-json" },
-  # The GitHub App test key is a throwaway made for the tests; the two test
-  # files hold only PEM headers.
-  { id = "detect-private-key", exclude = '^(crates/hod-forge/tests/fixtures/|crates/hod-server/src/config/tests\.rs$|crates/hod/src/github/tests\.rs$)' },
   { id = "check-executables-have-shebangs" },
   { id = "check-shebang-scripts-are-executable" },
 ]
@@ -34,6 +32,9 @@ repo = "local"
 hooks = [
   # The old name is gone (tools/rename-hod.py); delete this with the script.
   { id = "no-old-name", name = "nothing uses the old name", language = "system", entry = "sh .hod/no-old-name.sh", pass_filenames = false, always_run = true },
+  # Private keys, cloud and forge tokens, Hod tokens and URL passwords in the
+  # staged change; .gitleaks.toml has the rules and what they let through.
+  { id = "gitleaks", name = "no secrets", language = "system", entry = "sh .hod/gitleaks.sh git --pre-commit --staged --redact --no-banner --verbose", pass_filenames = false, always_run = true },
   { id = "cargo-fmt", name = "cargo fmt", language = "system", entry = "cargo fmt --all --check", types = ["rust"], pass_filenames = false },
   { id = "cargo-clippy", name = "cargo clippy", language = "system", entry = "cargo clippy --workspace --all-targets -- -D warnings", types = ["rust"], pass_filenames = false, stages = ["pre-push"] },
 ]
