@@ -1030,6 +1030,41 @@ jobs:
     assert!(out.iter().any(|l| l == "after old"), "{out:?}");
 }
 
+/// An exported file that is a link fails the step: it's read as the step
+/// user, and a link isn't followed, so root's files stay out of it.
+#[test]
+fn an_exported_file_that_is_a_link_fails() {
+    let manifest = "name: auth\nruns: job\nentrypoint: run.sh\nshell: sh\nneeds: {secrets: [TOKEN]}\nexports:\n  files: [{name: rc, path: ~/.testrc, secret: TOKEN}]\n";
+    let script = "ln -s /etc/shadow \"$HOD_EXPORT_FILES/rc\"\n";
+    let pipeline = format!(
+        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    steps:\n      - uses: ./.hod/components/auth\n        secrets: [TOKEN]\n"
+    );
+    let Some((r, logs)) = run_in_docker_files(
+        "component-file-link",
+        &pipeline,
+        false,
+        &[
+            (".hod/components/auth/component.yaml", manifest, false),
+            (".hod/components/auth/run.sh", script, false),
+        ],
+        |o| {
+            o.secrets.insert(
+                "TOKEN".into(),
+                secrecy::SecretString::from("token-value-1234".to_string()),
+            );
+        },
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(!r.success(), "{out:?}");
+    assert!(
+        format!("{r:?}\n{out:?}").contains("rc is a link"),
+        "{r:#?}\n{out:?}"
+    );
+    assert!(!out.iter().any(|l| l.starts_with("root:")), "{out:?}");
+}
+
 /// A timeout stops only the running step when the job has posts: the
 /// container stays, and the post runs in it.
 #[test]

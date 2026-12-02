@@ -1139,11 +1139,18 @@ impl JobEnv for Container {
 
     fn take_export_file(&mut self, name: &str) -> Result<Option<secrecy::SecretString>, Error> {
         let path = format!("{SECRETS}/.exports/{name}");
+        // As the step user, who owns .exports: a link there must not make
+        // root read a file the step couldn't (audit 2026-12-02, finding 5).
+        let user = self.user()?;
         let out = self
             .docker
             .cli()
-            .args(["exec", "--user", "0", &self.name, "sh", "-c"])
-            .args([r#"[ -f "$1" ] || exit 3; cat "$1""#, "hod-export", &path])
+            .args(["exec", "--user", &user, &self.name, "sh", "-c"])
+            .args([
+                r#"[ -L "$1" ] && exit 4; [ -f "$1" ] || exit 3; cat "$1""#,
+                "hod-export",
+                &path,
+            ])
             .stdin(Stdio::null())
             .output()
             .map_err(|e| Error::io("running docker", e))?;
@@ -1152,6 +1159,9 @@ impl JobEnv for Container {
                 .map(|s| Some(secrecy::SecretString::from(s)))
                 .map_err(|_| Error::config(format!("{name} isn't UTF-8"))),
             Some(3) => Ok(None),
+            Some(4) => Err(Error::config(format!(
+                "{name} is a link; write the file's content to $HOD_EXPORT_FILES/{name}"
+            ))),
             _ => Err(Error::infra(format!(
                 "reading {name}: {}",
                 String::from_utf8_lossy(&out.stderr).trim()

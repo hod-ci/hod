@@ -276,6 +276,15 @@ impl JobEnv for HostEnv {
 
     fn take_export_file(&mut self, name: &str) -> Result<Option<SecretString>, Error> {
         let path = self.export_dir()?.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(Error::config(format!(
+                    "{name} is a link; write the file's content to $HOD_EXPORT_FILES/{name}"
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            _ => {}
+        }
         match std::fs::read_to_string(&path) {
             Ok(s) => Ok(Some(SecretString::from(s))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
