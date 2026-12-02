@@ -647,3 +647,53 @@ fn a_group_job_needs_another_groups_job() {
     let p = compile(src, &files(&[(".hod/jobs/g.yaml", g)])).unwrap_or_else(|d| panic!("{d}"));
     assert_eq!(job(&p, "g/a").needs, ["test/unit"]);
 }
+
+/// The components group files use, and guards, count as the pipeline's,
+/// for the lock and for fetching (KIL-194).
+#[test]
+fn group_files_and_guards_are_scanned_for_components() {
+    let src = r#"version: 0
+on: [push]
+jobs:
+  a:
+    from: [./.hod/jobs/a.yaml, ./.hod//jobs/linked.yaml, ./elsewhere.yaml]
+  b:
+    from: ./.hod/jobs/a.yaml
+  c:
+    guards: [{uses: hod/guard@v1}, {uses: ./.hod/components/g}]
+    steps: [{run: x}]
+"#;
+    assert_eq!(
+        hod_pipeline::group_refs(src),
+        [".hod/jobs/a.yaml", ".hod/jobs/linked.yaml"]
+    );
+    assert_eq!(
+        hod_pipeline::component_refs(src),
+        [".hod/components/g"],
+        "a local guard is fetched"
+    );
+    let a = "jobs:\n  x:\n    steps: [{uses: hod/tool@v1}, {uses: ./.hod/components/t}]\n";
+    let real = "jobs:\n  y:\n    guards: [{uses: acme/scan@v2}]\n    steps: [{run: x}]\n";
+    let t = "name: t\nruns: job\nentrypoint: t.sh\nshell: sh\n";
+    let mut f = MapFiles::default();
+    f.insert(".hod/jobs/a.yaml", a, false);
+    f.insert(".hod/jobs/real.yaml", real, false);
+    f.insert_link(".hod/jobs/linked.yaml", "real.yaml");
+    f.insert(".hod/components/t/component.yaml", t, false);
+    assert_eq!(
+        hod_pipeline::published_refs_with(src, &f),
+        ["hod/guard@v1", "hod/tool@v1", "acme/scan@v2"]
+    );
+}
+
+/// A local template's `component.yaml` reached through a link is read
+/// for its components too.
+#[test]
+fn a_linked_component_manifest_is_scanned() {
+    let t = "name: t\njobs:\n  j:\n    steps: [{uses: hod/tool@v1}]\n";
+    let mut f = MapFiles::default();
+    f.insert("shared/t/component.yaml", t, false);
+    f.insert_link(".hod/components/t", "../../shared/t");
+    let src = "version: 0\non: [push]\njobs:\n  x:\n    uses: ./.hod/components/t\n";
+    assert_eq!(hod_pipeline::published_refs_with(src, &f), ["hod/tool@v1"]);
+}

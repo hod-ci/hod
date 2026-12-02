@@ -353,3 +353,38 @@ fn a_published_template_and_what_it_uses_are_locked_together() {
         text(&out.stderr)
     );
 }
+
+/// A published component used only in a group file (`from:`) is locked,
+/// and stays locked on the next update.
+#[test]
+fn update_locks_what_group_files_use() {
+    let Some((r, _)) = setup("components-groups") else {
+        return;
+    };
+    component(&r.dir, "hello", "hi from a group");
+    r.publish("hello", &format!("{}hello", r.prefix), "1.0.0", "hod.pem");
+    std::fs::create_dir_all(r.dir.join(".hod/jobs")).unwrap();
+    std::fs::write(
+        r.dir.join(".hod/jobs/greet.yaml"),
+        "jobs:\n  hi:\n    image: alpine:3.22\n    steps:\n      - uses: hod/hello@v1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        r.dir.join(".hod/pipeline.yaml"),
+        "version: 0\non: [push]\njobs:\n  greet:\n    from: ./.hod/jobs/greet.yaml\n",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let out = r.hod(&["component", "update"], None);
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        let lock = std::fs::read_to_string(r.dir.join("hod.lock")).unwrap();
+        assert!(lock.contains("hod/hello@v1"), "{lock}");
+    }
+    let out = r.hod(&["validate"], None);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}

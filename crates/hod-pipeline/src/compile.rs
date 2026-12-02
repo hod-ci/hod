@@ -32,7 +32,9 @@ use names::closest;
 use steps::declared_outputs;
 use yaml_rust2::scanner::TScalarStyle;
 
-pub use component::{component_refs, export_problem, published_refs, published_refs_with};
+pub use component::{
+    component_refs, export_problem, group_refs, published_refs, published_refs_with,
+};
 pub use failure::parse_duration;
 pub use group::{MAX_GROUP_FILE_BYTES, MAX_GROUP_FILES, group_path};
 pub use services::is_service_name;

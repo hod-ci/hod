@@ -312,7 +312,7 @@ pub fn resolve(files: &dyn Files, path: &str) -> Result<Option<(String, FileKind
                     let target = files.link(&prefix).unwrap_or_default();
                     let Some(to) = link_target(&prefix, &target) else {
                         return Err(format!(
-                            "{prefix} -> {target}: a link in a component must point inside the repository"
+                            "{prefix} -> {target}: a link must point inside the repository"
                         ));
                     };
                     let rest = &segs[i..];

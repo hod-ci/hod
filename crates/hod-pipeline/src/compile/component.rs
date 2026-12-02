@@ -43,40 +43,105 @@ pub fn published_refs(src: &str) -> Vec<String> {
     out
 }
 
-/// The published components `src` uses, and those the local templates it
-/// uses name in their own steps (read from `files`), in order and without
-/// repeats. A published template's own components come from its
-/// `component.yaml` once it is fetched: [`published_refs`] of that.
-pub fn published_refs_with(src: &str, files: &dyn crate::files::Files) -> Vec<String> {
-    let mut out = published_refs(src);
-    for dir in component_refs(src) {
-        let Ok(Some(bytes)) = files.read(&format!("{dir}/component.yaml")) else {
-            continue;
+/// The group files `src` takes jobs from (`from:`), normalised and
+/// relative to the repository root (`.hod/jobs/test.yaml`), in order and
+/// without repeats, for fetching them before compiling. Lenient: paths the
+/// compiler would reject are left out.
+pub fn group_refs(src: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Ok(root) = yaml::parse(src) else {
+        return out;
+    };
+    let Some(Node {
+        kind: Kind::Map(jobs),
+        ..
+    }) = field(&root, "jobs")
+    else {
+        return out;
+    };
+    for (_, job) in &jobs {
+        let paths: Vec<Node> = match field(job, "from") {
+            Some(Node {
+                kind: Kind::Seq(items),
+                ..
+            }) => items,
+            Some(n) => vec![n],
+            None => Vec::new(),
         };
-        for r in published_refs(&String::from_utf8_lossy(&bytes)) {
-            if !out.contains(&r) {
-                out.push(r);
+        for p in &paths {
+            if let Kind::Scalar(s) = &p.kind
+                && let Ok(path) = super::group::group_path(&s.value)
+                && !out.contains(&path)
+            {
+                out.push(path);
             }
         }
     }
     out
 }
 
-/// Every job's and step's `uses:` value. A template's `component.yaml` has
-/// `jobs:` too, so this reads the components a template uses as well.
+/// A file's text, with links followed inside the repository; `None` if it
+/// isn't there or can't be read.
+fn read_resolved(files: &dyn crate::files::Files, path: &str) -> Option<String> {
+    let (real, kind) = crate::files::resolve(files, path).ok()??;
+    if !matches!(kind, FileKind::File | FileKind::Executable) {
+        return None;
+    }
+    let bytes = files.read(&real).ok()??;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The published components `src` uses, those its group files use, and
+/// those the local templates they use name in their own steps (all read
+/// from `files`, following links), in order and without repeats. A
+/// published template's own components come from its `component.yaml` once
+/// it is fetched: [`published_refs`] of that.
+pub fn published_refs_with(src: &str, files: &dyn crate::files::Files) -> Vec<String> {
+    let mut texts = vec![src.to_string()];
+    texts.extend(
+        group_refs(src)
+            .iter()
+            .filter_map(|p| read_resolved(files, p)),
+    );
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |refs: Vec<String>| {
+        for r in refs {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+    };
+    for text in &texts {
+        add(published_refs(text));
+    }
+    for text in &texts {
+        for dir in component_refs(text) {
+            if let Some(manifest) = read_resolved(files, &format!("{dir}/component.yaml")) {
+                add(published_refs(&manifest));
+            }
+        }
+    }
+    out
+}
+
+/// The node of `key` in the mapping `n`, if it has one.
+fn field(n: &Node, key: &str) -> Option<Node> {
+    let Kind::Map(pairs) = &n.kind else {
+        return None;
+    };
+    pairs.iter().find_map(|(k, v)| match &k.kind {
+        Kind::Scalar(s) if s.value == key => Some(v.clone()),
+        _ => None,
+    })
+}
+
+/// Every job's, guard's and step's `uses:` value. A template's
+/// `component.yaml` and a group file have `jobs:` too, so this reads the
+/// components they use as well.
 fn uses_values(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let Ok(root) = yaml::parse(src) else {
         return out;
-    };
-    let field = |n: &Node, key: &str| -> Option<Node> {
-        let Kind::Map(pairs) = &n.kind else {
-            return None;
-        };
-        pairs.iter().find_map(|(k, v)| match &k.kind {
-            Kind::Scalar(s) if s.value == key => Some(v.clone()),
-            _ => None,
-        })
     };
     let Some(Node {
         kind: Kind::Map(jobs),
@@ -92,6 +157,21 @@ fn uses_values(src: &str) -> Vec<String> {
         }) = field(job, "uses")
         {
             out.push(s.value.clone());
+        }
+        if let Some(Node {
+            kind: Kind::Seq(guards),
+            ..
+        }) = field(job, "guards")
+        {
+            for guard in &guards {
+                if let Some(Node {
+                    kind: Kind::Scalar(s),
+                    ..
+                }) = field(guard, "uses")
+                {
+                    out.push(s.value.clone());
+                }
+            }
         }
         let Some(Node {
             kind: Kind::Seq(steps),

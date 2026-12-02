@@ -359,8 +359,8 @@ fn links_in_components_stay_in_the_repository() {
     f.insert_link(".hod/components/linked/gone", "nothing");
     let got = compile(&src, &f).err().unwrap_or_default();
     for want in [
-        ".hod/components/linked/out -> ../../../../etc/passwd: a link in a component must point inside the repository",
-        ".hod/components/linked/abs -> /etc/passwd: a link in a component must point inside the repository",
+        ".hod/components/linked/out -> ../../../../etc/passwd: a link must point inside the repository",
+        ".hod/components/linked/abs -> /etc/passwd: a link must point inside the repository",
         ".hod/components/linked/gone -> nothing: the link points at nothing",
     ] {
         assert!(got.contains(want), "missing {want:?} in:\n{got}");
