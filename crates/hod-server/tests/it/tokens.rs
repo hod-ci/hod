@@ -84,18 +84,18 @@ async fn tokens_act_for_their_user_within_their_cap_and_org() {
     let (status, _) = call(&t, Method::GET, "/tokens/current", &owner, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Minting is in the audit log, by the user.
+    // Minting is in the audit log, by the user, from where they called.
     let audit: AuditPage = t
         .send(Method::GET, "/orgs/acme/audit", &As::Admin, None)
         .await
         .json()
         .await
         .unwrap();
+    let localhost = Some("127.0.0.1".parse().unwrap());
     assert!(
-        audit
-            .events
-            .iter()
-            .any(|e| e.action == "TokenCreate" && e.actor_name.as_deref() == Some("olive")),
+        audit.events.iter().any(|e| e.action == "TokenCreate"
+            && e.actor_name.as_deref() == Some("olive")
+            && e.ip == localhost),
         "{:?}",
         audit.events
     );

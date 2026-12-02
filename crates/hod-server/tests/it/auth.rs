@@ -7,7 +7,7 @@ use hod_api::{AuditPage, OrgMemberList, ProjectList, RunPage, User};
 use hod_auth::{
     Action, Denied, Grants, Principal, ProjectRole, Role, TokenRole, UserId, authorize,
 };
-use hod_server::testing::{GitRepo, TEST_TOKEN, TestServer};
+use hod_server::testing::{GitRepo, TEST_TOKEN, TestOptions, TestServer};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -1174,6 +1174,55 @@ async fn changes_go_to_the_audit_log() {
     // Users without the owner role can't read it.
     let r = t.send(Method::GET, "/orgs/acme/audit", &member, None).await;
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}
+
+/// The audit log records the client's address: the peer's, or what a
+/// trusted proxy reported in `X-Forwarded-For` (design/public-exposure.md,
+/// section 1).
+#[tokio::test]
+async fn the_audit_log_records_the_clients_ip() {
+    for (trusted, want) in [(Some("127.0.0.1"), "198.51.100.7"), (None, "127.0.0.1")] {
+        let Some(s) = TestServer::start_opts(TestOptions {
+            trusted_proxies: trusted.map(String::from),
+            ..Default::default()
+        })
+        .await
+        else {
+            return;
+        };
+        let c = hod_tls::client();
+        let r = c
+            .post(format!("{}/api/v1/users", s.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&json!({"name": "ivy"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let user: User = r.json().await.unwrap();
+        // A spoofed entry on the left, then the proxy's own.
+        let r = c
+            .put(format!("{}/api/v1/orgs/acme/members/{}", s.url, user.id))
+            .bearer_auth(TEST_TOKEN)
+            .header("x-forwarded-for", "203.0.113.66, 198.51.100.7")
+            .json(&json!({"role": "member"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::NO_CONTENT);
+        let page: AuditPage = c
+            .get(format!("{}/api/v1/orgs/acme/audit?limit=1", s.url))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let e = &page.events[0];
+        assert_eq!(e.action, "OrgMembers", "{e:?}");
+        assert_eq!(e.ip, Some(want.parse().unwrap()), "trusted {trusted:?}");
+    }
 }
 
 #[tokio::test]

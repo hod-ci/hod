@@ -250,6 +250,7 @@ impl TestServer {
             "HOD_TLS_CERT" => certs.as_ref().map(|c| c.1.display().to_string()),
             "HOD_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
             "HOD_SECRETS_KEY_FILE" => Some(secrets_key.display().to_string()),
+            "HOD_TRUSTED_PROXIES" => opts.trusted_proxies.clone(),
             // Never the host's: a directory of the test's own, empty unless
             // the test gives one.
             "HOD_RUNNER_DOWNLOADS" => Some(
@@ -515,6 +516,8 @@ pub struct TestOptions {
     /// A GitHub App to configure, with its sign-in talking to these web
     /// and API URLs (a fake GitHub) instead of GitHub's.
     pub github: Option<(hod_forge::GitHubApp, String, String)>,
+    /// `HOD_TRUSTED_PROXIES`: none by default.
+    pub trusted_proxies: Option<String>,
 }
 
 /// A [`TestServer`]'s blob storage.
@@ -555,6 +558,7 @@ impl Default for TestOptions {
             port: 0,
             auth: crate::config::AuthConfig::default(),
             github: None,
+            trusted_proxies: None,
         }
     }
 }
