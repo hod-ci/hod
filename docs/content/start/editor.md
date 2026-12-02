@@ -34,6 +34,16 @@ The docs site serves the schema of its own version too, at [`/schema/pipeline.js
 
 In JetBrains IDEs, add the file under **Settings → Languages & Frameworks → Schemas and DTDs → JSON Schema Mappings**, mapped to `.hod/pipeline.yaml`.
 
+## Job group files
+
+The files under `.hod/jobs/` that a pipeline takes jobs from ([job groups](../reference/pipeline.md#job-groups)) have a schema of their own, with one key, `jobs:`:
+
+```sh
+hod schema jobs > .hod/jobs.schema.json
+```
+
+Start each group file with `# yaml-language-server: $schema=../jobs.schema.json` (one more `../` per subfolder), or map the schema to the pattern `.hod/jobs/**/*.yaml` once in your editor's settings: `yaml.schemas` in VS Code, or a JSON Schema Mapping in JetBrains IDEs. The docs site serves it at [`/schema/jobs.json`](/schema/jobs.json).
+
 ## What the schema checks, and what it leaves to Hod
 
 The schema checks the shape of a pipeline: which keys exist where, which values each one takes (`timeout: 30m`, a concurrency policy, an output type), and names such as job and service names. Keys planned but not in v0 yet are flagged, as `hod validate` flags them.

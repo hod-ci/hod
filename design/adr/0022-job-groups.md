@@ -1,6 +1,6 @@
 # 0022. A pipeline splits into job groups with `from:`
 
-**Status:** Accepted · **Date:** 2026-12-02
+**Status:** Accepted, built 2026-12-03 · **Date:** 2026-12-02
 
 ## Context
 A repository has one `.hod/pipeline.yaml`. The only way to split it is a template component, which is a function with typed inputs, not a place for a repository's own jobs. Real pipelines split often: uv's `ci.yml` calls 35 workflow files, 31 of them only once, holding up to 27 jobs each with their own `needs` and `if`. On GitHub each called file sees nothing of the caller, so uv passes `plan`, `sha` and refs into every one. Other tools split by merging YAML text (GitLab `include:`), by parameterised templates (Azure), or by putting wiring and bodies apart (CircleCI workflows, Tekton Pipeline and Task). Research and numbers: [job-groups.md](../job-groups.md).

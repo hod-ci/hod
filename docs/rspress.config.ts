@@ -14,7 +14,9 @@ export default defineConfig({
   globalStyles: path.join(import.meta.dirname, 'theme/hod.css'),
   markdown: {
     // Files in public/ are static files, not pages.
-    link: { checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json', '/schema/jobs.json'] } },
+    link: {
+      checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json', '/schema/jobs.json'] },
+    },
   },
   llms: {
     // The default index, with a note on where the two contracts are.

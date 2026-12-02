@@ -29,7 +29,7 @@ The design of Hod's pipeline format. Each section says what we chose, why, and w
 14. **Service containers** run beside a job and share its network namespace.
 15. **Outputs are typed values** a step writes to `$HOD_OUTPUTS/<name>` and the jobs that need it read as `jobs.<job>.outputs.<name>`; files between jobs are `files:`.
 16. **Secrets are granted per step** (`secrets:`, or on the job for every step) and arrive as files in `$HOD_SECRETS`, optionally also as a variable.
-17. **Job groups** split a pipeline over files: a job with `from:` takes its jobs from files under `.hod/jobs/`, named `<group>/<job>` (not built).
+17. **Job groups** split a pipeline over files: a job with `from:` takes its jobs from files under `.hod/jobs/`, named `<group>/<job>`.
 
 ---
 
@@ -641,7 +641,7 @@ jobs:
 
 ## 17. Job groups
 
-*Not built.* Decided 2026-12-02 ([ADR-0022](adr/0022-job-groups.md)); the full design, prior art and the numbers from real pipelines are in [job-groups.md](job-groups.md).
+Built 2026-12-03, decided 2026-12-02 ([ADR-0022](adr/0022-job-groups.md)); the full design, prior art and the numbers from real pipelines are in [job-groups.md](job-groups.md).
 
 ```yaml
 jobs:

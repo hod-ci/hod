@@ -1,6 +1,6 @@
 # Job Groups
 
-How a pipeline is split over several files. `.hod/pipeline.yaml` keeps the wiring: which events start a run, and the `if:` and `needs:` between groups. Files under `.hod/jobs/` hold the jobs. Decided 2026-12-02, revised the same day after a review against the code ([ADR-0022](adr/0022-job-groups.md)); **not built**.
+How a pipeline is split over several files. `.hod/pipeline.yaml` keeps the wiring: which events start a run, and the `if:` and `needs:` between groups. Files under `.hod/jobs/` hold the jobs. Decided 2026-12-02, revised the same day after a review against the code ([ADR-0022](adr/0022-job-groups.md)); **built 2026-12-03** (30b45fa..5db1773, the docs after). Section 8 says how.
 
 ---
 
@@ -93,7 +93,7 @@ The run has the jobs `plan`, `lint/clippy`, `lint/fmt`, `lint/eslint`, `test/uni
 
 ## 4. Rules
 
-Rules marked *(proposed)* were suggested while designing and not chosen explicitly. Confirm them before building. The rest were decided with the user on 2026-12-02, including the answers to a review of this design against the code.
+Every rule was decided with the user on 2026-12-02, including the answers to a review of this design against the code. The three marked *(proposed)* were confirmed before building.
 
 ### The group entry
 
@@ -188,9 +188,7 @@ A simple rule for users: if it's part of my pipeline and I want it in its own fi
 
 ## 7. Open
 
-- **When to build:** before the alpha or after. It's a compiler change, fetching, and a small `hod logs` change. There are no database, protocol or UI changes, unless origin gets its own field (below).
-- **Confirm the *(proposed)* rules:** `matrix:` on the entry, no templates in group files, and the limits.
-- **Origin in the IR:** reuse `ir::JobTemplate` (`hod plan` prints "from <origin>" already, `plan.rs`), with its proto comment updated for groups, or rely on `Location.file` and add plan output. Decide while building. Reusing `JobTemplate` is the smaller change.
+Nothing: built before the alpha. The *(proposed)* rules were confirmed, and origin reuses `ir::JobTemplate` (`origin` is the file as written in `from:`; `Location.file` is where its text is, links followed).
 
 ## 8. Building it
 
@@ -234,30 +232,30 @@ What exists to reuse (checked 2026-12-02):
 
 Steps, a commit each:
 
-- [ ] **Compiler:**
+- [x] **Compiler:**
   - `from:` (string or list), path rules and symlinks, the group file schema, `<group>/<job>` names;
   - sibling short names in `needs:` and CEL, inner and entry `needs`, `if`, `matrix`;
   - shared files checked once, duplicate names across a group's files, empty groups, `from:` with `uses:`, origin;
   - a unit test for each error message.
-- [ ] **Templates:**
+- [x] **Templates:**
   - always `<key>/<job>`, and sibling short names in CEL;
   - update `components.md` section 9, the `JobTemplate` proto comment, the reference docs and the examples;
   - expected breakage: `tests/it/templates.rs` asserts a one-job template takes the key `lint`; the DEPLOYS fixture's `prod` and `staging` become `prod/deploy` and `staging/deploy`; plan snapshots with one-job templates. Accept these intended changes.
-- [ ] **Fetch and lock:**
+- [x] **Fetch and lock:**
   - server fetch with limits, lock fetching and symlinks;
   - `hod component update` scanning group files and guards;
   - a server git test with a group file that uses a local component and a published one.
-- [ ] **JSON Schema:**
+- [x] **JSON Schema:**
   - a third branch on `from` in `pipeline.json` (it branches on `uses` today);
   - a group-file schema in `docs/content/public/schema/`;
   - `GROUP_KEYS` in the schema test (`tests/it/schema.rs`), `hod schema jobs` (`SchemaFile` has only `Pipeline`);
   - editors match `.hod/jobs/**/*.yaml`.
-- [ ] **CLI:** `hod logs --job <group>`.
-- [ ] **Docs:**
+- [x] **CLI:** `hod logs --job <group>`.
+- [x] **Docs:**
   - a `from:` section in `docs/content/reference/pipeline.md`;
   - "Splitting a pipeline" in `docs/content/start/first-pipeline.md`;
   - the `hod plan --expand` output.
-- [ ] **Hod's own pipeline:** split `.hod/pipeline.yaml` into groups where it reads better (the nightly jobs, `dist`), as a real test.
+- [ ] **Hod's own pipeline** (not done): split `.hod/pipeline.yaml` into groups where it reads better (the nightly jobs, `dist`), as a real test.
 
 Nits from the review, to handle while building:
 - `hod logs --service` labels lines `job/service`, so `test/unit/postgres` reads ambiguously.

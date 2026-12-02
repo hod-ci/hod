@@ -86,6 +86,37 @@ What each part does:
 - **`cache: [npm]`** on a job keeps npm's download cache between runs. Presets exist for `npm`, `pip`, `go` and `rust` (`hod plan --expand` shows what one becomes). Your own: `cache: [{paths: [$HOME/.m2/repository], key_files: [pom.xml]}]`; paths are expanded in the job's shell, so `$HOME` is the container's.
 - **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the files it got from needed jobs), the step is skipped and its declared files are restored. Use it on steps whose result only depends on those inputs.
 
+## Splitting a pipeline
+
+When `.hod/pipeline.yaml` grows, move jobs into files under `.hod/jobs/` and keep only the wiring in the pipeline. A job with `from:` becomes a **group** of the jobs in those files:
+
+```yaml
+# .hod/pipeline.yaml
+jobs:
+  build:
+    from: ./.hod/jobs/build.yaml
+  package:
+    from: ./.hod/jobs/package.yaml
+    needs: [build]
+    if: vars.is_release
+```
+
+```yaml
+# .hod/jobs/build.yaml
+jobs:
+  web:
+    image: node:24
+    steps:
+      - run: npm ci && npm run build
+        files: [dist/]
+  docs:
+    needs: [web]
+    steps:
+      - run: ./build-docs.sh
+```
+
+A group file has one key, `jobs:`. Its jobs are named `<group>/<job>` in the run (`build/web`, `build/docs`), and inside the file they name each other by their short names: `needs: [web]`, `jobs.web.outputs.version`. The entry in the pipeline sets only `from`, `needs`, `if` and `matrix`, which apply to every job of the group, and `needs: [build]` waits for all of them. [Job groups](../reference/pipeline.md#job-groups) has the rules.
+
 ## Common conditions
 
 | You want | Write |
