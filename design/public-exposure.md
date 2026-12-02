@@ -93,7 +93,7 @@ The answer is one `IpAddr`, never a list or a string from the request.
 
 ### Personal data
 
-An IP address is personal data under the GDPR (Art. 4, Recital 49). Recording it in a security audit log rests on legitimate interest, and its retention should be bounded and written down. Audit rows are kept forever today, with no retention. The docs say the audit log holds IPs. Audit retention is its own issue, not part of this one.
+An IP address is personal data under the GDPR (Art. 4, Recital 49). Recording it in a security audit log rests on legitimate interest, and its retention should be bounded and written down. Audit rows are kept forever today, with no retention. The docs say the audit log holds IPs. Audit retention is its own issue (KIL-189), not part of this one.
 
 ### Tests
 
@@ -123,7 +123,7 @@ An IP address is personal data under the GDPR (Art. 4, Recital 49). Recording it
 
 - PROXY protocol (KIL-188).
 - IPs on sessions, tokens or login attempts.
-- Audit log retention.
+- Audit log retention (KIL-189).
 - Using the IP for anything but logs and the audit log (rate limiting is KIL-180).
 
 ### Sources
