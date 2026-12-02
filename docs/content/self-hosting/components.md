@@ -72,7 +72,8 @@ password_file = "/run/secrets/registry-token"
   compared exactly, and must be known when the job starts, not read from
   earlier steps. A destination with no default needs a pin. `--component`
   without `--with` sets no pins, so pins never carry over to other
-  components; `--no-components` removes the seal and its pins.
+  components; `--no-with` removes the pins; `--no-components` removes the
+  seal and its pins.
 - **A component's `network:` may name an input** (`inputs.registry`): the
   egress guard allows that input's host, so a pinned internal registry is
   the host it opens, not the public one.

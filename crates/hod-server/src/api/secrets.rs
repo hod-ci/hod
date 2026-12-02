@@ -558,9 +558,11 @@ async fn set(
             PutOutcome::Replaced => StatusCode::OK,
             PutOutcome::Conflict => continue,
         };
+        // The write is in: record it before reading it back, so a read
+        // that fails still leaves the change in the audit log.
+        w.audit(app, "set").await?;
         let s = get(app, org, project, name).await?;
         tracing::info!(secret = name, version = s.version, project = ?s.project, "secret set");
-        w.audit(app, "set").await?;
         return Ok((status, Json(s)));
     }
     Err(ApiError::new(
