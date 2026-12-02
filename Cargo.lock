@@ -3357,6 +3357,7 @@ dependencies = [
  "hod-server",
  "hod-store",
  "hod-tls",
+ "ipnet",
  "jiff 0.2.39",
  "jsonwebtoken",
  "libc",

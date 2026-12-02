@@ -24,6 +24,7 @@ pub mod api;
 pub mod auth;
 pub mod blobs;
 pub mod cache;
+pub mod client_ip;
 pub mod components;
 pub mod concurrency;
 pub mod config;

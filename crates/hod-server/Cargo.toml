@@ -42,6 +42,8 @@ hod-oci.workspace = true
 hod-log.workspace = true
 hod-store.workspace = true
 hod-auth.workspace = true
+# Trusted proxy ranges (client_ip.rs).
+ipnet.workspace = true
 hod-tls.workspace = true
 libc.workspace = true
 object_store.workspace = true
