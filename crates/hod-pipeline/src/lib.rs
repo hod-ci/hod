@@ -46,9 +46,9 @@ pub const PIPELINE_SCHEMA: &str = include_str!("../schema/pipeline.json");
 pub const JOBS_SCHEMA: &str = include_str!("../schema/jobs.json");
 #[cfg(feature = "compile")]
 pub use compile::{
-    MAX_GROUP_FILE_BYTES, MAX_GROUP_FILES, MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, component_refs,
-    export_problem, group_path, group_refs, is_service_name, parse_duration, published_refs,
-    published_refs_with,
+    GroupPathError, MAX_GROUP_FILE_BYTES, MAX_GROUP_FILES, MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES,
+    component_refs, export_problem, group_path, group_refs, is_service_name, parse_duration,
+    published_refs, published_refs_with,
 };
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};

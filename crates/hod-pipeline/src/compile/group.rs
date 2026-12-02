@@ -66,30 +66,58 @@ pub(super) fn field<'a>(job: &'a Node, key: &str) -> Option<&'a Node> {
     })
 }
 
+/// Why a `from:` path can't name a group file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupPathError {
+    /// It doesn't start with `./`.
+    NotFromRoot(String),
+    /// It uses `..`.
+    Parent(String),
+    /// It isn't under `.hod/jobs/`.
+    OutsideJobs(String),
+    /// It isn't a `.yaml` or `.yml` file.
+    NotYaml(String),
+}
+
+impl std::fmt::Display for GroupPathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFromRoot(p) => write!(
+                f,
+                "{p:?}: write a group file's path from the repository root, starting with ./, such as ./.hod/jobs/test.yaml"
+            ),
+            Self::Parent(p) => write!(f, "{p:?}: a group file's path can't use \"..\""),
+            Self::OutsideJobs(p) => write!(
+                f,
+                "{p:?}: group files are under ./{GROUP_DIR}, such as ./.hod/jobs/test.yaml"
+            ),
+            Self::NotYaml(p) => write!(f, "{p:?}: a group file is a .yaml or .yml file"),
+        }
+    }
+}
+
+impl std::error::Error for GroupPathError {}
+
 /// A `from:` path, normalised and without `./`: `./.hod//jobs/a.yaml` is
-/// `.hod/jobs/a.yaml`. An error says what's wrong with it.
-pub fn group_path(written: &str) -> Result<String, String> {
+/// `.hod/jobs/a.yaml`.
+pub fn group_path(written: &str) -> Result<String, GroupPathError> {
     let Some(rest) = written.strip_prefix("./") else {
-        return Err(format!(
-            "{written:?}: write a group file's path from the repository root, starting with ./, such as ./.hod/jobs/test.yaml"
-        ));
+        return Err(GroupPathError::NotFromRoot(written.to_string()));
     };
     let mut parts = Vec::new();
     for seg in rest.split('/') {
         match seg {
             "" | "." => {}
-            ".." => return Err(format!("{written:?}: a group file's path can't use \"..\"")),
+            ".." => return Err(GroupPathError::Parent(written.to_string())),
             s => parts.push(s),
         }
     }
     let path = parts.join("/");
     if !path.starts_with(GROUP_DIR) || parts.len() < 3 {
-        return Err(format!(
-            "{written:?}: group files are under ./{GROUP_DIR}, such as ./.hod/jobs/test.yaml"
-        ));
+        return Err(GroupPathError::OutsideJobs(written.to_string()));
     }
     if !(path.ends_with(".yaml") || path.ends_with(".yml")) {
-        return Err(format!("{written:?}: a group file is a .yaml or .yml file"));
+        return Err(GroupPathError::NotYaml(written.to_string()));
     }
     Ok(path)
 }
