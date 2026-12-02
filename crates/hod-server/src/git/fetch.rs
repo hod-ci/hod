@@ -365,12 +365,14 @@ impl Git {
         })
     }
 
-    /// The files of the local components `pipeline` uses, from the commit's
-    /// tree: every path under each one's directory, with its kind, each
-    /// `component.yaml`, and the symlinks there with what they point to
-    /// inside the repository, followed as `hod local run` follows them
-    /// (`hod_pipeline::files::resolve`). A component that isn't there is
-    /// left to the compiler to report.
+    /// The files of the local components and group files `pipeline` uses,
+    /// from the commit's tree: every path under each component's directory,
+    /// with its kind, each `component.yaml`, each group file
+    /// (`from: ./.hod/jobs/…`) and the components it uses, and the symlinks
+    /// on the way with what they point to inside the repository, followed as
+    /// `hod local run` follows them (`hod_pipeline::files::resolve`). A
+    /// component or group file that isn't there is left to the compiler to
+    /// report.
     fn components(
         &self,
         repo: &gix::Repository,
@@ -379,11 +381,15 @@ impl Git {
         tree: &gix::Tree<'_>,
         pipeline: &str,
     ) -> Result<hod_pipeline::MapFiles, Error> {
-        use hod_pipeline::Files as _;
+        use hod_pipeline::{FileKind, Files as _};
         let mut files = hod_pipeline::MapFiles::default();
         let dirs = hod_pipeline::component_refs(pipeline);
-        // A local template may use published components too.
-        if !hod_pipeline::published_refs(pipeline).is_empty() || !dirs.is_empty() {
+        let groups = hod_pipeline::group_refs(pipeline);
+        // A local template or a group file may use published components too.
+        if !hod_pipeline::published_refs(pipeline).is_empty()
+            || !dirs.is_empty()
+            || !groups.is_empty()
+        {
             self.lock_file(repo, url, interrupt, tree, &mut files)?;
         }
         if dirs.len() > MAX_COMPONENTS {
@@ -391,20 +397,44 @@ impl Git {
                 "{PIPELINE_FILE} uses more than {MAX_COMPONENTS} local components"
             )));
         }
+        if groups.len() > hod_pipeline::MAX_GROUP_FILES {
+            return Err(Error::Pipeline(format!(
+                "{PIPELINE_FILE} uses more than {} group files",
+                hod_pipeline::MAX_GROUP_FILES
+            )));
+        }
         let mut found = Found::default();
-        // Templates' own local components count towards the limit too.
+        // Templates' and group files' own local components count towards
+        // the limit too.
         let (dirs_len, mut nested) = (dirs.len(), 0usize);
         let mut todo = dirs;
+        // Group files not read yet, as written in `from:`.
+        let mut pending = groups;
         // Each round records paths, then reads the links found, whose
         // targets are the next round's paths.
         for _ in 0..=MAX_LINKS {
             for path in std::mem::take(&mut todo) {
-                record(tree, &path, &mut files, &mut found)?;
+                record(tree, &path, &mut files, &mut found, true)?;
+            }
+            // A group file's path, one directory at a time up to a link,
+            // without what else is in them.
+            for g in &pending {
+                let mut prefix = String::new();
+                for seg in g.split('/') {
+                    prefix = if prefix.is_empty() {
+                        seg.to_string()
+                    } else {
+                        format!("{prefix}/{seg}")
+                    };
+                    if files.kind(&prefix).is_none() {
+                        record(tree, &prefix, &mut files, &mut found, false)?;
+                    }
+                    if files.kind(&prefix) != Some(hod_pipeline::FileKind::Dir) {
+                        break;
+                    }
+                }
             }
             let links = std::mem::take(&mut found.links);
-            if links.is_empty() && found.manifests.is_empty() {
-                break;
-            }
             let blobs = links.iter().chain(&found.manifests).map(|(_, id)| *id);
             self.fetch_blobs(repo, url, interrupt, blobs)?;
             for (path, id) in links {
@@ -445,6 +475,49 @@ impl Git {
                     )));
                 }
                 files.files.insert(path, data);
+            }
+            // Group files whose path now leads to a file: read them, and
+            // queue the components they use. One that doesn't lead
+            // anywhere yet may once the links found are followed.
+            let mut ready = Vec::new();
+            pending.retain(|g| match hod_pipeline::files::resolve(&files, g) {
+                Ok(None) => true,
+                Ok(Some((real, kind @ (FileKind::File | FileKind::Executable)))) => {
+                    ready.push((real, kind));
+                    false
+                }
+                // A directory, or a link out of the repository: the
+                // compiler reports it.
+                _ => false,
+            });
+            let mut blobs = Vec::new();
+            for (real, kind) in ready {
+                if files.files.contains_key(&real) {
+                    continue;
+                }
+                let entry = tree
+                    .lookup_entry_by_path(&real)
+                    .map_err(|e| Error::Fetch(format!("{real}: {}", hod_git::describe(&e))))?;
+                if let Some(entry) = entry {
+                    blobs.push((real, kind, entry.object_id()));
+                }
+            }
+            self.fetch_blobs(repo, url, interrupt, blobs.iter().map(|(_, _, id)| *id))?;
+            for (real, kind, id) in blobs {
+                let max = hod_pipeline::MAX_GROUP_FILE_BYTES as u64;
+                let data = read_blob(repo, &real, id, max)?;
+                for dir in hod_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
+                    if files.kind(&dir).is_none() && !todo.contains(&dir) {
+                        todo.push(dir);
+                        nested += 1;
+                    }
+                }
+                if dirs_len + nested > MAX_COMPONENTS {
+                    return Err(Error::Pipeline(format!(
+                        "{PIPELINE_FILE} and its templates and group files use more than {MAX_COMPONENTS} local components"
+                    )));
+                }
+                files.insert(&real, data, kind == FileKind::Executable);
             }
             if todo.is_empty() {
                 break;
@@ -660,13 +733,14 @@ struct Found {
     links: Vec<(String, ObjectId)>,
 }
 
-/// Records what `path` is in `tree`, and everything under it for a
-/// directory; links and `component.yaml` files go to `found`.
+/// Records what `path` is in `tree`, and with `descend` everything under
+/// it for a directory; links and `component.yaml` files go to `found`.
 fn record(
     tree: &gix::Tree<'_>,
     path: &str,
     files: &mut hod_pipeline::MapFiles,
     found: &mut Found,
+    descend: bool,
 ) -> Result<(), Error> {
     use hod_pipeline::FileKind;
     let d = |e: &dyn std::fmt::Display| Error::Fetch(format!("components: {e}"));
@@ -697,7 +771,7 @@ fn record(
         files.add_kind(&path, kind);
     };
     add(files, path.to_string(), mode, entry.object_id());
-    if !mode.is_tree() {
+    if !mode.is_tree() || !descend {
         return Ok(());
     }
     let sub = entry

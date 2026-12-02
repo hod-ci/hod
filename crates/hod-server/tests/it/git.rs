@@ -313,3 +313,79 @@ async fn fetches_the_links_in_components_and_their_targets() {
     .join()
     .unwrap();
 }
+
+/// Group files (`from:`) come with the pipeline, through symlinks too, and
+/// so do the local components they use and `hod.lock` for the published
+/// ones; nothing else under `.hod/jobs/` does.
+#[tokio::test]
+async fn fetches_group_files_and_what_they_use() {
+    use hod_pipeline::{FileKind, Files};
+    let pipeline = "version: 0\non: [push]\njobs:\n  test:\n    from: ./.hod/jobs/test.yaml\n  lint:\n    from: [./.hod/jobs/alias.yaml, ./.hod/jobs/shared/lint.yaml]\n";
+    let test = "jobs:\n  unit:\n    steps:\n      - uses: ./.hod/components/tool\n      - uses: hod/hello@v1\n";
+    let lint = "jobs:\n  clippy:\n    steps: [{run: cargo clippy}]\n";
+    let shared = "jobs:\n  fmt:\n    steps: [{run: cargo fmt}]\n";
+    let repo = Fixture::new(
+        "groups",
+        &[
+            (".hod/pipeline.yaml", pipeline),
+            (".hod/jobs/test.yaml", test),
+            (".hod/jobs/lint.yaml", lint),
+            (".hod/jobs/unused.yaml", "jobs: {}\n"),
+            (".hod/lib/lint.yaml", shared),
+            (
+                ".hod/components/tool/component.yaml",
+                "name: tool\nruns: job\nentrypoint: run\nshell: sh\n",
+            ),
+            (".hod/components/tool/run", "true\n"),
+            ("hod.lock", "components: {}\n"),
+        ],
+    );
+    std::os::unix::fs::symlink("lint.yaml", repo.dir.join(".hod/jobs/alias.yaml")).unwrap();
+    std::os::unix::fs::symlink("../lib", repo.dir.join(".hod/jobs/shared")).unwrap();
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "--quiet", "-m", "groups"]);
+    repo.git(&["config", "uploadpack.allowFilter", "true"]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let f = Git::new(&["file".into()])
+        .fetch_pipeline(&repo.url(), &sha, "")
+        .await
+        .unwrap();
+    let c = &f.components;
+    assert_eq!(
+        c.read(".hod/jobs/test.yaml").unwrap(),
+        Some(test.as_bytes().to_vec())
+    );
+    assert_eq!(c.read(".hod/jobs/lint.yaml").unwrap(), Some(lint.into()));
+    assert_eq!(c.link(".hod/jobs/alias.yaml").as_deref(), Some("lint.yaml"));
+    assert_eq!(
+        hod_pipeline::files::resolve(c, ".hod/jobs/shared/lint.yaml").unwrap(),
+        Some((".hod/lib/lint.yaml".into(), FileKind::File))
+    );
+    assert_eq!(c.read(".hod/lib/lint.yaml").unwrap(), Some(shared.into()));
+    assert!(
+        c.read(".hod/components/tool/component.yaml")
+            .unwrap()
+            .is_some()
+    );
+    assert!(c.read("hod.lock").unwrap().is_some(), "the lock comes too");
+    assert_eq!(c.kind(".hod/jobs/unused.yaml"), None);
+}
+
+#[tokio::test]
+async fn refuses_too_many_group_files() {
+    let mut pipeline = String::from("version: 0\non: [push]\njobs:\n");
+    for i in 0..=hod_pipeline::MAX_GROUP_FILES {
+        pipeline.push_str(&format!("  g{i}:\n    from: ./.hod/jobs/g{i}.yaml\n"));
+    }
+    let repo = Fixture::new("too-many-groups", &[(".hod/pipeline.yaml", &pipeline)]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let err = Git::new(&["file".into()])
+        .fetch_pipeline(&repo.url(), &sha, "")
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        matches!(&err, Error::Pipeline(m) if m.contains("more than 64 group files")),
+        "{err}"
+    );
+}
