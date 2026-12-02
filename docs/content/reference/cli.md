@@ -806,7 +806,7 @@ Options:
           Repository URL, for example https://github.com/acme/app [default: this checkout's origin]
 
       --sha <SHA>
-          Full commit SHA to build: the ref's current tip, or the server refuses the run [default: in a checkout, its HEAD; with --repo, the ref's tip]
+          Full commit SHA to build: the ref's current tip, or the server refuses the run [default: this checkout's HEAD; with --repo, or a --ref other than this checkout's branch, the ref's tip]
 
       --ref <REF>
           Branch or tag the run is for (main, refs/tags/v1.0) [default: this checkout's branch; with --repo, the repository's default branch]

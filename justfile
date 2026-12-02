@@ -178,9 +178,10 @@ dev-runner *args:
 dev-push:
     . .dev/env && git -c "http.extraHeader=Authorization: token $HOD_FORGEJO_TOKEN" push --force "$HOD_DEV_REPO" "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/main/')"
 
-# Push HEAD to the dev Forgejo and start a run of it
+# Push HEAD to the dev Forgejo and start a run of it, on the branch it was
+# pushed to (a manual run's commit must be its ref's tip)
 dev-trigger: dev
-    . .dev/env && cargo run --quiet -p hod -- run trigger --repo "$HOD_DEV_REPO" --sha "$(git rev-parse HEAD)"
+    . .dev/env && cargo run --quiet -p hod -- run trigger --repo "$HOD_DEV_REPO" --sha "$(git rev-parse HEAD)" --ref "$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/main/')"
 
 # Regenerate sqlx's offline query cache (.sqlx/) after changing queries or migrations
 sqlx-prepare: db

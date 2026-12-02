@@ -947,8 +947,10 @@ export interface paths {
     get: operations['list_runs']
     put?: never
     /**
-     * Start a manual run of a repository at a commit.
-     * @description The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and
+     * Start a manual run of a repository's branch or tag.
+     * @description The run is of the ref's current commit; a `sha` that isn't it is
+     *     refused, so a commit can't run with a ref's secrets, OIDC claims and
+     *     cache. The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and
      *     stores the run with its jobs; jobs with nothing to wait for are queued at
      *     once. The project is created on the first trigger for a repository URL,
      *     which needs the org's `member` role; an existing project's runs need its
@@ -3205,8 +3207,10 @@ export interface components {
       repo_url: string
       /**
        * @description Full commit SHA (40 lowercase hex characters). SHA-256 repositories
-       *     aren't supported yet. Empty or absent: the commit `ref` points to
-       *     now, which the server reads from the repository.
+       *     aren't supported yet. It must be the commit `ref` points to now, or
+       *     the run is refused: a commit can't run as a ref it isn't the tip of.
+       *     Empty or absent: that commit, which the server reads from the
+       *     repository.
        */
       sha?: string
     }
@@ -6002,7 +6006,7 @@ export interface operations {
           'application/json': components['schemas']['Run']
         }
       }
-      /** @description Bad repository URL, SHA or ref, or a pipeline that doesn't compile */
+      /** @description Bad repository URL, SHA or ref, a SHA that isn't the ref's tip, or a pipeline that doesn't compile */
       400: {
         headers: {
           [name: string]: unknown

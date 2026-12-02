@@ -70,8 +70,8 @@ pub(crate) struct TriggerArgs {
     #[arg(long)]
     repo: Option<String>,
     /// Full commit SHA to build: the ref's current tip, or the server
-    /// refuses the run [default: in a checkout, its HEAD; with --repo, the
-    /// ref's tip]
+    /// refuses the run [default: this checkout's HEAD; with --repo, or a
+    /// --ref other than this checkout's branch, the ref's tip]
     #[arg(long)]
     sha: Option<String>,
     /// Branch or tag the run is for (main, refs/tags/v1.0) [default: this
@@ -97,12 +97,18 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
                 "not in a git checkout: pass --repo, for example --repo https://github.com/acme/app --ref main",
             ).map_err(anyhow::Error::msg)?;
             let repo = checkout.remote_url()?.to_string();
+            // Another ref than the checkout's branch: its tip, which the
+            // server takes for an empty SHA. HEAD wouldn't be it.
+            let other_ref = args.git_ref.as_ref().is_some_and(|r| {
+                checkout.branch.as_deref() != Some(r.strip_prefix("refs/heads/").unwrap_or(r))
+            });
             let sha = match sha {
                 Some(s) => s,
+                None if other_ref => String::new(),
                 None => {
                     if !checkout.head_is_pushed() {
                         eprintln!(
-                            "warning: HEAD isn't on any remote branch, and the server runs only a branch's tip; git push first"
+                            "warning: HEAD isn't on any remote branch, so the server can't run it; git push first"
                         );
                     }
                     checkout
