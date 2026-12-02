@@ -62,8 +62,7 @@ pub(super) struct InputInfo {
 /// One of a template's or a group's jobs, as the pipeline job that makes
 /// it (its caller) sets it up.
 pub(super) struct Caller<'a> {
-    /// Its name in the pipeline: `<key>/<job>`, or for a one-job template
-    /// the caller's key.
+    /// Its name in the pipeline: `<key>/<job>`.
     pub name: String,
     /// Where it comes from, for `hod plan`.
     pub origin: ir::JobTemplate,
@@ -155,19 +154,14 @@ impl Compiler<'_> {
         let mut names = Vec::new();
         if let Some(t) = manifest.as_ref().and_then(|m| m.template.as_ref()) {
             for j in &t.jobs {
-                let name = if t.jobs.len() == 1 {
-                    e.key.clone()
-                } else {
-                    format!("{}/{}", e.key, j.key)
-                };
+                // Always `<key>/<job>`, so adding a job never renames the
+                // others (design/job-groups.md, section 4).
+                let name = format!("{}/{}", e.key, j.key);
                 self.job_outputs
                     .insert(name.clone(), super::declared_outputs(&j.value));
                 self.job_names.push(name.clone());
                 names.push((j.key.clone(), name));
             }
-        }
-        if names.is_empty() {
-            self.job_names.push(e.key.clone());
         }
         self.templates
             .insert(e.key.clone(), Call { manifest, names });
@@ -175,14 +169,12 @@ impl Compiler<'_> {
     }
 
     /// `needs:` with each job that uses a template, and each group, replaced
-    /// by the jobs it makes. A group that makes none (reported) is dropped.
+    /// by the jobs it makes. One that makes none (reported) is dropped.
     pub(super) fn expand_needs(&self, needs: Vec<String>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for n in needs {
             let names: Vec<&String> = match (self.templates.get(&n), self.groups.get(&n)) {
-                (Some(call), _) if !call.names.is_empty() => {
-                    call.names.iter().map(|(_, name)| name).collect()
-                }
+                (Some(call), _) => call.names.iter().map(|(_, name)| name).collect(),
                 (_, Some(g)) => g.jobs.iter().map(|(_, _, name)| name).collect(),
                 _ => vec![&n],
             };

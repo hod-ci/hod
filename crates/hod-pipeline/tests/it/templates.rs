@@ -117,10 +117,10 @@ jobs:
 fn a_template_makes_its_jobs() {
     let p = compile(PIPELINE, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
     let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
-    assert_eq!(names, ["lint", "report", "svc/build", "svc/publish"]);
+    assert_eq!(names, ["lint/lint", "report", "svc/build", "svc/publish"]);
 
-    // A one-job template takes the caller's key.
-    let lint = job(&p, "lint");
+    // A one-job template's job is named <key>/<job> too.
+    let lint = job(&p, "lint/lint");
     let t = lint.template.as_option().unwrap();
     assert_eq!(
         (t.key.as_str(), t.job.as_str(), t.origin.as_str()),
@@ -135,9 +135,9 @@ fn a_template_makes_its_jobs() {
         ".hod/components/rust-service/component.yaml"
     );
     // The caller's needs apply to every job; siblings are renamed.
-    assert_eq!(build.needs, ["lint"]);
+    assert_eq!(build.needs, ["lint/lint"]);
     let publish = job(&p, "svc/publish");
-    assert_eq!(publish.needs, ["svc/build", "lint"]);
+    assert_eq!(publish.needs, ["svc/build", "lint/lint"]);
     // A need on the caller's key waits for all of its jobs.
     assert_eq!(job(&p, "report").needs, ["svc/build", "svc/publish"]);
 
@@ -214,12 +214,12 @@ jobs:
 "#;
     let p = compile(src, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
     let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
-    assert_eq!(names, ["after", "lint (linux)", "lint (macos)"]);
+    assert_eq!(names, ["after", "lint/lint (linux)", "lint/lint (macos)"]);
     assert_eq!(
-        job(&p, "lint (linux)").matrix.as_option().unwrap().job,
-        "lint"
+        job(&p, "lint/lint (linux)").matrix.as_option().unwrap().job,
+        "lint/lint"
     );
-    assert_eq!(job(&p, "after").needs, ["lint"]);
+    assert_eq!(job(&p, "after").needs, ["lint/lint"]);
 }
 
 #[test]
@@ -240,7 +240,7 @@ jobs:
 "#;
     let p = compile(src, &files(&[(".hod/components/t/component.yaml", t)]))
         .unwrap_or_else(|d| panic!("{d}"));
-    let g = &job(&p, "x").steps[0].secrets[0];
+    let g = &job(&p, "x/j").steps[0].secrets[0];
     assert_eq!(
         (g.name.as_str(), g.file.as_str()),
         ("ORG_REGISTRY", "registry")
@@ -338,7 +338,7 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
             ".hod/components/nest/component.yaml",
             "name: n\njobs:\n  j:\n    uses: ./.hod/components/lint\n    steps: [{run: x}]\n",
         )],
-        &["job x: uses: a template's job can't use another template; templates don't nest"],
+        &["job x/j: uses: a template's job can't use another template; templates don't nest"],
     ),
     (
         "a step component as a job's uses",
@@ -359,7 +359,7 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
             ".hod/components/m/component.yaml",
             "name: m\njobs:\n  j:\n    matrix: {v: [1, 2]}\n    steps: [{run: x}]\n",
         )],
-        &["job x: matrix: the job that uses the template has a matrix:"],
+        &["job x/j: matrix: the job that uses the template has a matrix:"],
     ),
     (
         "a step component's keys in a template",
@@ -396,7 +396,7 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
             "name: b\ninputs: {more: {type: steps, default: []}}\njobs:\n  j:\n    steps:\n      - run: x\n      - steps: ${{ inputs.mroe }}\n",
         )],
         &[
-            r#"job x: steps: "mroe" isn't one of the template's steps inputs (did you mean "more"?)"#,
+            r#"job x/j: steps: "mroe" isn't one of the template's steps inputs (did you mean "more"?)"#,
         ],
     ),
     (
@@ -513,7 +513,7 @@ fn a_published_template_compiles_from_the_lock() {
     let pl =
         hod_pipeline::compile_with_published(".hod/pipeline.yaml", src, &f, &p, &mut checker())
             .unwrap_or_else(|d| panic!("{d}"));
-    let j = job(&pl, "svc");
+    let j = job(&pl, "svc/build");
     let t = j.template.as_option().unwrap();
     assert_eq!(t.origin, "acme/svc@v3");
     assert_eq!(t.published.as_option().unwrap().digest, T_DIGEST);
@@ -629,7 +629,10 @@ jobs:
     let p = compile(src, &f).unwrap_or_else(|d| panic!("{d}"));
     let read = |n: &str| p.outputs_read(job(&p, n));
     assert_eq!(read("deploy"), [("plan".to_string(), "tag".to_string())]);
-    assert_eq!(read("lint"), [("plan".to_string(), "strict".to_string())]);
+    assert_eq!(
+        read("lint/lint"),
+        [("plan".to_string(), "strict".to_string())]
+    );
 }
 
 /// A template whose inputs are partly known when the run is planned:
@@ -683,11 +686,11 @@ fn an_input_not_known_yet_leaves_the_others_known() {
     let ev = push_main();
     let vars = p.eval_vars(&ev).unwrap();
     let group = |n: &str| p.job_group(job(&p, n), &ev, &vars).unwrap().unwrap().name;
-    assert_eq!(group("prod"), "deploy-prod");
-    assert_eq!(group("staging"), "deploy-staging");
+    assert_eq!(group("prod/deploy"), "deploy-prod");
+    assert_eq!(group("staging/deploy"), "deploy-staging");
     // What reads the unknown input waits for it.
-    let ctx = p.context(Some(job(&p, "prod")), &ev, &vars, None);
-    let env = &job(&p, "prod").env;
+    let ctx = p.context(Some(job(&p, "prod/deploy")), &ev, &vars, None);
+    let env = &job(&p, "prod/deploy").env;
     assert!(!p.template(env.get("V"), &ctx).unwrap().1);
 }
 
@@ -706,11 +709,43 @@ fn an_input_that_fails_fails_the_job_instead_of_skipping_it() {
             ..Default::default()
         },
     )]);
-    match decide_job(&p, job(&p, "prod"), &ev, &vars, &failed) {
+    match decide_job(&p, job(&p, "prod/deploy"), &ev, &vars, &failed) {
         Decision::Fail(r) => assert!(
             r.contains("inputs.count") && r.contains("plan ended with failure"),
             "{r}"
         ),
         d => panic!("{d:?}"),
+    }
+}
+
+/// A template's job reads a sibling's outputs by its short name, whatever
+/// the caller's key; the stored expression names the full one.
+#[test]
+fn a_template_job_reads_a_siblings_outputs() {
+    let t = r#"name: t
+jobs:
+  build:
+    steps:
+      - run: x
+        outputs: {version: string}
+  publish:
+    needs: [build]
+    if: jobs.build.outputs.version != ""
+    env: {V: '${{ jobs["build"].outputs.version }}'}
+    steps: [{run: x}]
+"#;
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    uses: ./.hod/components/t\n  b:\n    uses: ./.hod/components/t\n";
+    let p = compile(src, &files(&[(".hod/components/t/component.yaml", t)]))
+        .unwrap_or_else(|d| panic!("{d}"));
+    for key in ["a", "b"] {
+        let publish = job(&p, &format!("{key}/publish"));
+        assert_eq!(
+            publish.condition.as_option().unwrap().source,
+            format!(r#"jobs["{key}/build"].outputs.version != """#)
+        );
+        assert_eq!(
+            p.outputs_read(publish),
+            [(format!("{key}/build"), "version".to_string())]
+        );
     }
 }

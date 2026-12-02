@@ -49,7 +49,7 @@ Decided for C2 on 2026-11-28, after more research ([research](research/component
 - **Pipeline `registries:`** (credentials for private job, service and component images) is not in C2. Components need only the server's registry credentials, since runners fetch them through the server.
 
 Decided for C3 on 2026-11-28, after more research ([research](research/components.md), "C3 deep-dive: templates" and "C3 deep-dive: the egress guard"):
-- **A template makes any number of jobs.** Each is named `<key>/<job>`, and `needs: [<key>]` means all of them, as with a matrix key. (Built: a one-job template takes the caller's key. Decided 2026-12-02, not built: always `<key>/<job>`, like job groups, [ADR-0022](adr/0022-job-groups.md).)
+- **A template makes any number of jobs.** Each is named `<key>/<job>`, even when there's only one, like job groups ([ADR-0022](adr/0022-job-groups.md)), and `needs: [<key>]` means all of them, as with a matrix key.
 - **Next to `uses:`, a caller may set only `needs`, `if`, `matrix`, `with` and `secrets`.** Nothing is merged into the template's jobs (GitLab's deep merge silently replaces lists). Anything else a template wants to vary, it exposes as an input.
 - **A `steps` input type,** placed in the template's steps with `- steps: ${{ inputs.<name> }}`, as Azure's `stepList` and CircleCI's `steps` are. That's how a platform template sets up, runs the caller's steps, then scans.
 - **Secrets are mapped, never inherited.** A template's grants use the template's own names, and the caller maps them to the org's (`secrets: {registry: CRATES_TOKEN}`). An unmapped name is a compile error. GitHub's `secrets: inherit` passes every secret, even ones the template never declared.
@@ -320,7 +320,8 @@ jobs:
 ```
 
 - **A template is a `component.yaml` with `jobs:`** in place of `runs:`. Its jobs take every job key except `uses:` and `with:`, since templates don't nest. It has no `on:`, `vars:` or top-level `concurrency:`.
-- **Names:** each job is `<key>/<job>` (`svc/build`, `svc/publish`). *Not built yet:* today a one-job template takes the caller's key; decided 2026-12-02 to always prefix, so a template growing from one job to two doesn't rename its job or its status check, and so job groups ([job-groups.md](job-groups.md)) name jobs alike.
+- **Names:** each job is `<key>/<job>` (`svc/build`, `svc/publish`), even for a one-job template, so a template growing from one job to two doesn't rename its job or its status check, and so job groups ([job-groups.md](job-groups.md)) name jobs alike (changed 2026-12-02; before, a one-job template took the caller's key).
+- **Short names:** inside the template, a job names its siblings by their template names, in `needs:` and in expressions (`jobs.build.outputs.version`); the compiler stores the full names. A caller's `needs:` that a template job's name would hide is an error.
   - `needs:` between a template's jobs use the template's own names.
   - The caller's `needs:` applies to every job of the template.
   - `needs: [svc]` in the pipeline waits for all of them, as with a matrix key.
