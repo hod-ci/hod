@@ -110,7 +110,7 @@ docs-deploy: docs-install
     set -euo pipefail
     [ "$(git branch --show-current)" = main ] || { echo "docs-deploy: deploy from main"; exit 1; }
     git diff --quiet HEAD || { echo "docs-deploy: commit or stash local changes first"; exit 1; }
-    [ -z "$(git ls-files --others --exclude-standard -- docs/content docs/theme)" ] || { echo "docs-deploy: untracked pages in docs/"; exit 1; }
+    [ -z "$(git ls-files --others --exclude-standard -- docs/content docs/theme docs/scripts)" ] || { echo "docs-deploy: untracked files in docs/"; exit 1; }
     cd docs
     pnpm build
     pnpm exec wrangler deploy

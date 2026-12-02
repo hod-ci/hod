@@ -13,7 +13,7 @@ for (const file of readdirSync(out, { recursive: true })) {
   if (!file.endsWith('.html')) continue
   const html = readFileSync(new URL(file, out), 'utf8')
   for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
-    if (/\bsrc=/.test(attrs) || body.trim() === '') continue
+    if (/(?:^|\s)src\s*=/.test(attrs) || body.trim() === '') continue
     hashes.add(`'sha256-${createHash('sha256').update(body).digest('base64')}'`)
   }
 }
