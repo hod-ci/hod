@@ -15,6 +15,7 @@ cd "$(dirname "$0")/.."
 limits='
 hod-api 3
 hod-cel 1
+hod-client-ip 0
 hod-engine 52
 hod-executor 0
 hod-forge 2

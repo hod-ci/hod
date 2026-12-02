@@ -512,7 +512,8 @@ impl Config {
             env("HOD_TRUSTED_PROXIES"),
             f.trusted_proxies,
             env("HOD_CLIENT_IP_HEADER").or(f.client_ip_header),
-        )?;
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Config {
             listen,
             public_url,
@@ -547,6 +548,20 @@ impl Config {
     }
 }
 
+/// A client-IP setting that isn't valid.
+#[derive(Debug, thiserror::Error)]
+enum ClientIpError {
+    #[error("HOD_TRUSTED_PROXIES (trusted_proxies): {0}")]
+    Proxies(hod_client_ip::Error),
+    #[error("HOD_CLIENT_IP_HEADER (client_ip_header): {0}")]
+    Header(hod_client_ip::Error),
+    #[error(
+        "HOD_CLIENT_IP_HEADER (client_ip_header) is {0:?} but no proxy is trusted: \
+         set HOD_TRUSTED_PROXIES (trusted_proxies) to the proxies that set it"
+    )]
+    NoProxies(String),
+}
+
 /// The trusted proxies, from `HOD_TRUSTED_PROXIES` (comma-separated) or
 /// the file's list, and the header they set. A header with no proxies
 /// would do nothing, so it's refused.
@@ -554,7 +569,7 @@ fn client_ip(
     env_proxies: Option<String>,
     file_proxies: Option<Vec<String>>,
     header: Option<String>,
-) -> Result<crate::client_ip::ClientIpConfig, String> {
+) -> Result<crate::client_ip::ClientIpConfig, ClientIpError> {
     use crate::client_ip::{ClientIpConfig, Source, TrustedProxies};
     let proxies = match env_proxies {
         Some(v) => v
@@ -565,17 +580,10 @@ fn client_ip(
             .collect(),
         None => file_proxies.unwrap_or_default(),
     };
-    let proxies = TrustedProxies::parse(&proxies)
-        .map_err(|e| format!("HOD_TRUSTED_PROXIES (trusted_proxies): {e}"))?;
+    let proxies = TrustedProxies::parse(&proxies).map_err(ClientIpError::Proxies)?;
     let source = match header {
-        Some(h) if proxies.is_empty() => {
-            return Err(format!(
-                "HOD_CLIENT_IP_HEADER (client_ip_header) is {h:?} but no proxy is trusted: \
-                 set HOD_TRUSTED_PROXIES (trusted_proxies) to the proxies that set it"
-            ));
-        }
-        Some(h) => Source::parse(&h)
-            .map_err(|e| format!("HOD_CLIENT_IP_HEADER (client_ip_header): {e}"))?,
+        Some(h) if proxies.is_empty() => return Err(ClientIpError::NoProxies(h)),
+        Some(h) => Source::parse(&h).map_err(ClientIpError::Header)?,
         None => Source::default(),
     };
     Ok(ClientIpConfig { proxies, source })

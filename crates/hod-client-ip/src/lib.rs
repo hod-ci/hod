@@ -10,6 +10,26 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use http::{HeaderMap, HeaderName};
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 
+/// A setting that isn't valid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// A trusted proxy that isn't an address, a CIDR or [`PRIVATE_RANGES`].
+    Proxy(String),
+    /// A client-IP header that isn't a header name.
+    Header(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Proxy(e) => write!(f, "{e:?} is not an address, a CIDR or {PRIVATE_RANGES}"),
+            Error::Header(n) => write!(f, "{n:?} is not a header name"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
 /// The keyword for the loopback and private ranges in `trusted_proxies`.
 pub const PRIVATE_RANGES: &str = "private_ranges";
 
@@ -20,7 +40,7 @@ pub struct TrustedProxies(Vec<IpNet>);
 impl TrustedProxies {
     /// Reads addresses, CIDRs and the [`PRIVATE_RANGES`] keyword. The
     /// error names the entry that isn't one.
-    pub fn parse<S: AsRef<str>>(entries: &[S]) -> Result<TrustedProxies, String> {
+    pub fn parse<S: AsRef<str>>(entries: &[S]) -> Result<TrustedProxies, Error> {
         let mut nets = Vec::new();
         for entry in entries {
             let entry = entry.as_ref().trim();
@@ -31,9 +51,7 @@ impl TrustedProxies {
             } else if let Ok(ip) = entry.parse::<IpAddr>() {
                 nets.push(IpNet::from(normalize(ip)));
             } else {
-                return Err(format!(
-                    "{entry:?} is not an address, a CIDR or {PRIVATE_RANGES}"
-                ));
+                return Err(Error::Proxy(entry.to_string()));
             }
         }
         Ok(TrustedProxies(nets))
@@ -86,9 +104,9 @@ pub enum Source {
 impl Source {
     /// `X-Forwarded-For` (in any case) walks the list; any other name
     /// holds one address.
-    pub fn parse(name: &str) -> Result<Source, String> {
-        let name = HeaderName::try_from(name.trim())
-            .map_err(|_| format!("{name:?} is not a header name"))?;
+    pub fn parse(name: &str) -> Result<Source, Error> {
+        let name =
+            HeaderName::try_from(name.trim()).map_err(|_| Error::Header(name.to_string()))?;
         Ok(if name == "x-forwarded-for" {
             Source::XForwardedFor
         } else {

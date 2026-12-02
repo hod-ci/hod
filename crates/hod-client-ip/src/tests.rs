@@ -23,8 +23,17 @@ fn headers(name: &str, lines: &[&str]) -> HeaderMap {
     h
 }
 
-/// (case, trusted proxies, peer, X-Forwarded-For lines, client)
-const XFF: &[(&str, &[&str], &str, &[&str], &str)] = &[
+/// A case: its name, the trusted proxies, the peer, the X-Forwarded-For
+/// lines, and the client.
+type Case = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+);
+
+const XFF: &[Case] = &[
     (
         "no proxies: the peer",
         &[],
@@ -278,7 +287,8 @@ fn trusted_proxies_parse() {
     }
     for bad in ["10.0.0.0/33", "example.com", "", "private-ranges"] {
         let e = TrustedProxies::parse(&[bad]).unwrap_err();
-        assert!(e.contains(&format!("{bad:?}")), "{e}");
+        assert_eq!(e, Error::Proxy(bad.into()));
+        assert!(e.to_string().contains(&format!("{bad:?}")), "{e}");
     }
 }
 
@@ -292,13 +302,16 @@ fn sources_parse() {
         Source::parse("CF-Connecting-IP").unwrap(),
         Source::Single(HeaderName::from_static("cf-connecting-ip"))
     );
-    assert!(Source::parse("not a header").is_err());
+    assert_eq!(
+        Source::parse("not a header"),
+        Err(Error::Header("not a header".into()))
+    );
 }
 
 fn any_ip() -> impl Strategy<Value = IpAddr> {
     prop_oneof![
-        any::<[u8; 4]>().prop_map(|b| IpAddr::from(b)),
-        any::<[u8; 16]>().prop_map(|b| IpAddr::from(b)),
+        any::<[u8; 4]>().prop_map(IpAddr::from),
+        any::<[u8; 16]>().prop_map(IpAddr::from),
         // Mostly inside the trusted 10/8, so walks go further.
         any::<[u8; 3]>().prop_map(|b| IpAddr::from([10, b[0], b[1], b[2]])),
     ]
