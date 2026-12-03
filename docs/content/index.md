@@ -1,13 +1,10 @@
 ---
 title: Install
 description: "Install the hod command line and run Hod pipelines on your own machine."
+illustration: install
 ---
 
-import { Illustration } from '../theme/Illustration'
-
 # Install
-
-<Illustration name="install" />
 
 Hod is a CI/CD system in early development. Its server isn't ready for other people yet, but the `hod` command line already runs Hod pipelines on your machine, in Docker, with the same engine the server uses. This guide is for the first people trying the pipeline format: write a `.hod/pipeline.yaml` for a project of yours, run it, and tell us what was hard to express ([Feedback](#feedback)).
 

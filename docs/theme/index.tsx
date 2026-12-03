@@ -1,7 +1,7 @@
 // Hod's changes to Rspress's default theme (design/mockups/hod-docs.figcraft).
 // Search sits at the top of the sidebar, above the pages it searches, instead
 // of in the top bar. On narrow screens the sidebar is the menu drawer, so
-// search is in there.
+// search is in there. A section's first page opens with its illustration.
 import { ThemeContext } from '@rspress/core/runtime'
 import {
   Layout as BaseLayout,
@@ -12,6 +12,7 @@ import {
   SvgWrapper,
 } from '@rspress/core/theme-original'
 import { useContext, useEffect, useState } from 'react'
+import { Illustration } from './Illustration'
 
 // The top bar renders `Search` from the theme; it gets nothing, so there is
 // one search box and one ⌘K handler.
@@ -25,6 +26,7 @@ const Layout = (props: LayoutProps) => (
         <BaseSearch />
       </div>
     }
+    beforeDocContent={<Illustration />}
   />
 )
 

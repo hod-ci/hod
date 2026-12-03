@@ -1,6 +1,7 @@
 ---
 title: Events and conditions
 description: "Which events start runs (on), and when jobs and steps run (if, vars, changed())."
+illustration: pipelines
 ---
 
 # Events and conditions

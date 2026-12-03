@@ -1,6 +1,7 @@
 ---
 title: Pipeline reference
 description: "Every key of .hod/pipeline.yaml: its type, its default, and where it is explained."
+illustration: reference
 ---
 
 # Pipeline reference

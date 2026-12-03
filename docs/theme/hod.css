@@ -40,7 +40,7 @@
   --rp-c-brand-darker: #000000;
   --rp-c-brand-tint: rgb(22 24 27 / 0.07);
 
-  /* Section illustrations: wet mortar. */
+  /* Section illustrations: wet mortar and smoke. */
   --hod-illo-mortar: #cfcac2;
 
   --rp-radius: 10px;
@@ -196,10 +196,10 @@ html.dark {
    it stays put while the page list scrolls under it. */
 .hod-sidebar-search {
   position: sticky;
-  top: 0;
+  top: -20px; /* over the sidebar's own 20px top padding too */
   z-index: 1;
-  margin: -4px 0 16px;
-  padding: 4px 0 8px;
+  margin: -24px 0 16px;
+  padding: 24px 0 8px;
   background: var(--rp-c-bg);
 }
 
@@ -270,12 +270,12 @@ html.dark {
   text-decoration-thickness: 2px;
 }
 
-/* Section illustrations (theme/Illustration.tsx): brush drawings under a
+/* Section illustrations (theme/Illustration.tsx): brush drawings above a
    section's first page title. Ink follows the text colour; the bricks keep
    their colour in both themes. */
 .hod-illo {
   max-width: 680px;
-  margin: 8px 0 28px;
+  margin: 0 0 20px;
   color: var(--rp-c-text-1);
 }
 

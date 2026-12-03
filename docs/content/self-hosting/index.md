@@ -1,6 +1,7 @@
 ---
 title: Quick start
 description: "Run hod-server, a runner and Postgres with Docker Compose, and start a first run."
+illustration: self-hosting
 ---
 
 # Quick start
