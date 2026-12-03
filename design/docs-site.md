@@ -60,14 +60,15 @@ docs/                          the Rspress project (published)
   theme/                       Hod's colours and fonts
   content/                     the pages
     public/                    static files; openapi.json copied in at build
-    _meta.json                 one sidebar: Pipelines, Self-hosting, Reference
-    index.md, *.md             Pipelines: writing and running them (from getting-started.md);
-                               index.md is Install, the site's first page
-    self-hosting/              running Hod for a team (from self-hosting.md)
+    _meta.json                 one sidebar: Get started, Writing pipelines, Self-hosting, Reference
+    index.md, *.md             Get started; index.md is Install, the site's first page
+    pipelines/                 Writing pipelines: one page per part of the format
+    self-hosting/              running Hod for a team; forges/ is a collapsible sub-folder
     reference/
-      pipeline.md              hand-written (phase 1)
+      pipeline.md              every key, in tables (hand-written)
+      expressions.md           CEL, event fields and the variables Hod sets
       cli.md, runner.md        generated (just cli-docs)
-      lock.md
+      lock.md, licences.md
       api.mdx                  Scalar over openapi.json
   examples/                    pipeline examples, compiled by the tests
 
@@ -85,15 +86,23 @@ design/                        internal, not published
 
 ## 4. Pages
 
-One sidebar for the whole site, in three groups: **Pipelines** (writing and running them), **Self-hosting** (running Hod for a team; named for the reader, as Dagger does, so that people on a hosted Hod know to skip it) and **Reference** (every key, command and API operation), and no section links in the top bar. There is no home page either: "/" is Install, the first Pipelines page, the way most docs sites open on their first page. The pitch (what Hod is, its features) is the landing page's job, on `hod.sh`. That's how Drone and Woodpecker lay theirs out: Woodpecker has Usage, Administration and CLI in one sidebar, and Drone has Installation, Usage, Addons and Reference. Pipelines come first because most readers write pipelines, and `hod local run` needs no server; Woodpecker, GitLab and Dagger also put usage before hosting (2026-12-03; before, the top bar had Get started, Self-hosting and Reference, each with its own sidebar, under a marketing home page from when the docs were to be Hod's only public page). The root `_meta.json` lists the Pipelines pages under a `section-header` and the two folders as `dir-section-header` entries, which makes Rspress build one sidebar for every page; `llms.txt` is grouped the same way (`rspress.config.ts`). Within a group, pages are split by Diátaxis, and each existing file was split along its `##` sections, so one page answers one question.
+One sidebar for the whole site, in four groups, and no section links in the top bar: **Get started**, **Writing pipelines**, **Self-hosting** and **Reference**. There is no home page: "/" is Install, the way most docs sites open on their first page. The pitch (what Hod is, its features) is the landing page's job, on `hod.sh`.
 
-| Group | Pages | From |
-|---|---|---|
-| Pipelines (the root) | Install · A first pipeline · Running it · Editor support · Troubleshooting · Coming from GitHub Actions | getting-started.md |
-| Self-hosting (`self-hosting/`) | Quick start · Configuration · Database · TLS · Runners · GitHub · GitLab · Forgejo and Gitea · Users and roles · Web UI · Secrets · OIDC identity · Components · REST API · Upgrading and stopping · Licences | self-hosting.md |
-| Reference (`reference/`) | Pipeline · CLI · `hod.lock` · Runner · REST API | reference/, pipeline-format.md, api/openapi.json |
+How the sidebar is shaped follows docs sites people point to as good ones (read 2026-12-03: uv, Bun, Deno, Tailwind, Docker Compose, Buildkite, Dagger, Fly.io, Biome; and for CI, Drone and Woodpecker, which put usage, administration and reference in one sidebar):
 
-Secrets, OIDC identity and Components are under Self-hosting because those pages are about setting them up; the pipeline keys for them are in the pipeline reference, which links there.
+- **A few groups, two levels.** Biome has six groups of 3 to 10 pages; uv and Deno nest a third level only in a few places. Here the groups are `section-header` and `dir-section-header` entries in the root `_meta.json`, which Rspress shows as one flat list of headers, so a group can't have sub-headers; the one sub-group, the three forges, is a collapsible folder.
+- **Short task pages, one topic each.** Dagger's pages have an H2 per task; Buildkite has a page per step type. Writing pipelines has a page per part of the format (events and conditions, jobs and steps, files and outputs, caching, matrix, services, secrets and identity, concurrency, failures, job groups, components), and A first pipeline is only a tutorial that links to them. Long pages have H2s, so the on-page outline works.
+- **The reference is regular.** Biome's and Bun's configuration references are one long page with a heading or row per key, its type and its default. The pipeline reference is tables of keys, each linking to the page that explains it, with no explanation of its own to keep in step.
+- **Pipelines come before hosting** because most readers write pipelines, and `hod local run` needs no server; Woodpecker, GitLab and Dagger do the same. **Self-hosting** is named for its reader, as Dagger names it, so people on a hosted Hod know to skip it. Its server pages (Quick start, Configuration, Database, TLS, Runners, Upgrading) and org pages (forges, users, secrets, OIDC, components) may split into Self-hosting and Administration when a hosted Hod exists.
+
+Before 2026-12-03 the top bar had Get started, Self-hosting and Reference, each with its own sidebar, under a marketing home page from when the docs were to be Hod's only public page; A first pipeline held most of the format, and the pipeline reference the rest. `llms.txt` is grouped like the sidebar (`rspress.config.ts`), since Rspress groups it by top-bar item and leaves out the root page.
+
+| Group | Pages |
+|---|---|
+| Get started (the root) | Install · A first pipeline · Running locally · Editor support · Coming from GitHub Actions · Troubleshooting |
+| Writing pipelines (`pipelines/`) | Events and conditions · Jobs and steps · Files and outputs · Caching · Matrix · Services · Secrets and cloud identity · Concurrency · Timeouts, retries and failures · Job groups · Components |
+| Self-hosting (`self-hosting/`) | Quick start · Configuration · Database · TLS · Runners · Forges (GitHub, GitLab, Forgejo and Gitea) · Users and roles · Web UI · Secrets · OIDC identity · Components · Upgrading and stopping |
+| Reference (`reference/`) | Pipeline · Expressions and values · CLI · Runner · `hod.lock` · REST API · Licences |
 
 Explanation pages (how the engine schedules, why CEL, how secrets are masked) aren't in phase 1. When they come, they are written for users from the design docs and ADRs, not published copies of them.
 

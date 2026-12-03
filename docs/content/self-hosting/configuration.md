@@ -49,9 +49,9 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `hod-server rotate-key` has moved off them |
 | `HOD_RUNNER_DOWNLOADS` | `/usr/share/hod/runners` in the image | The `hod-runner` builds the server hands out ([Runners](./runners.md)) |
 | `HOD_OIDC_ISSUER_URL` | `HOD_PUBLIC_URL` | Where clouds fetch the OIDC discovery document and JWKS ([OIDC identity](./oidc.md)) |
-| `HOD_FORGEJO_*` | | [Forgejo](./forgejo.md) |
-| `HOD_GITLAB_*` | | [GitLab](./gitlab.md) |
-| `HOD_GITHUB_*` | | [GitHub](./github.md) |
+| `HOD_FORGEJO_*` | | [Forgejo](forges/forgejo.md) |
+| `HOD_GITLAB_*` | | [GitLab](forges/gitlab.md) |
+| `HOD_GITHUB_*` | | [GitHub](forges/github.md) |
 | `HOD_AUTH_SERVER_ADMINS` | | Server admins by identity, comma-separated (`github:<id>`, `<provider>:<subject>`); sign-in providers are `[[auth.providers]]` in the file ([Users and roles](./users.md)) |
 | `RUST_LOG` | `info` | Log level |
 | `HOD_LOG_FORMAT` | | `json` for JSON logs |

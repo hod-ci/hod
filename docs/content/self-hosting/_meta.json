@@ -4,15 +4,11 @@
   "database",
   "tls",
   "runners",
-  "github",
-  "gitlab",
-  "forgejo",
+  { "type": "dir", "name": "forges", "label": "Forges", "collapsible": true, "collapsed": false },
   "users",
   "web-ui",
   "secrets",
   "oidc",
   "components",
-  "rest-api",
-  "upgrading",
-  "licences"
+  "upgrading"
 ]

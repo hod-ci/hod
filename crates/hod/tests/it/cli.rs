@@ -88,11 +88,11 @@ fn doc_pipelines_validate() {
     }
 }
 
-/// The page on writing a first pipeline lists every event field and every
+/// The expressions reference lists every event field and every
 /// variable Hod sets.
 #[test]
 fn docs_list_every_event_field_and_variable() {
-    const PAGE: &str = "docs/content/first-pipeline.md";
+    const PAGE: &str = "docs/content/reference/expressions.md";
     let guide = std::fs::read_to_string(repo().join(PAGE)).unwrap();
     let proto = std::fs::read_to_string(repo().join("proto/hod/v1/event.proto")).unwrap();
     let event = proto

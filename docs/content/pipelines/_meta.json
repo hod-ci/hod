@@ -1,0 +1,13 @@
+[
+  "events",
+  "jobs",
+  "files-and-outputs",
+  "caching",
+  "matrix",
+  "services",
+  "secrets",
+  "concurrency",
+  "failures",
+  "job-groups",
+  "components"
+]

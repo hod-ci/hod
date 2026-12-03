@@ -82,7 +82,7 @@ COPY --from=rootfs --chown=10001:10001 /rootfs/var/lib/hod /var/lib/hod
 COPY --from=build /usr/local/bin/hod-server /usr/local/bin/hod /usr/local/bin/
 # Licences: Hod's own and those of the code compiled into it. The Debian
 # packages of the base image carry theirs in /usr/share/doc/<package>/
-# (docs/content/self-hosting/licences.md).
+# (docs/content/reference/licences.md).
 COPY LICENSE /usr/share/doc/hod/
 COPY LICENSES /usr/share/doc/hod/LICENSES
 COPY --from=build /THIRD-PARTY-NOTICES.txt /usr/share/doc/hod/

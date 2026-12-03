@@ -253,7 +253,7 @@ Steps, a commit each:
 - [x] **CLI:** `hod logs --job <group>`.
 - [x] **Docs:**
   - a `from:` section in `docs/content/reference/pipeline.md`;
-  - "Splitting a pipeline" in `docs/content/first-pipeline.md`;
+  - the Job groups page, `docs/content/pipelines/job-groups.md`;
   - the `hod plan --expand` output.
 - [ ] **Hod's own pipeline** (not done): split `.hod/pipeline.yaml` into groups where it reads better (the nightly jobs, `dist`), as a real test.
 

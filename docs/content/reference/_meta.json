@@ -1,1 +1,1 @@
-["pipeline", "cli", "lock", "runner", "api"]
+["pipeline", "expressions", "cli", "runner", "lock", "api", "licences"]

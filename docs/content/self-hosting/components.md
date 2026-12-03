@@ -14,6 +14,8 @@ Runners get the files from the server, never from the registry. `hod
 component update` on a machine logged in to the server resolves through
 it, under the same policy.
 
+## Policy
+
 ```toml
 [components]
 cooldown_days = 3                                  # third-party versions wait this long
@@ -50,6 +52,8 @@ password_file = "/run/secrets/registry-token"
 - **The policy** is stored per org in Postgres and replaced from this file on
   every start. Blocking a version stops the next run that uses it, even if
   it is already locked.
+## Secrets sealed to components
+
 - **A secret sealed to components** (`hod secret set DEPLOY_KEY
   --component hod/deploy`) is released only to steps running one of them
   with `runs: container`, in a container of its own. Those steps can't set

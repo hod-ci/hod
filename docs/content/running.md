@@ -1,9 +1,9 @@
 ---
-title: Running it
+title: Running locally
 description: "hod local run and hod plan: events, changed files, caches, logs and Docker in jobs."
 ---
 
-# Running it
+# Running locally
 
 ```sh
 hod local run                                  # a push to the current branch

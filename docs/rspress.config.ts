@@ -4,18 +4,25 @@ import { defineConfig } from '@rspress/core'
 
 const content = path.join(import.meta.dirname, 'content')
 
-// The sidebar's groups (content/_meta.json), in order: the Pipelines pages
-// are the site's root.
+// The sidebar's groups (content/_meta.json), in order: the Get started
+// pages are the site's root.
 const groups: [dir: string, heading: string][] = [
-  ['', 'Pipelines'],
+  ['', 'Get started'],
+  ['pipelines/', 'Writing pipelines'],
   ['self-hosting/', 'Self-hosting'],
   ['reference/', 'Reference'],
 ]
 
-// A folder's pages in sidebar order, from its _meta.json.
+// A folder's pages in sidebar order, from its _meta.json, with those of its
+// collapsible sub-folders ({type: 'dir'}) in their place.
 const pagesOf = (dir: string): string[] =>
-  JSON.parse(readFileSync(path.join(content, dir, '_meta.json'), 'utf8')).filter(
-    (entry: unknown) => typeof entry === 'string',
+  JSON.parse(readFileSync(path.join(content, dir, '_meta.json'), 'utf8')).flatMap(
+    (entry: string | { type: string; name?: string }) =>
+      typeof entry === 'string'
+        ? [entry]
+        : entry.type === 'dir'
+          ? pagesOf(`${dir}${entry.name}/`).map((page) => `${entry.name}/${page}`)
+          : [],
   )
 
 // A page's title and description, from its frontmatter.
