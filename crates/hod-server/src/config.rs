@@ -98,6 +98,9 @@ pub struct Config {
     /// Trusted proxies and the header they report the client in
     /// (design/public-exposure.md, section 1).
     pub client_ip: crate::client_ip::ClientIpConfig,
+    /// Connection and request limits (design/public-exposure.md, sections
+    /// 2 and 3): the settable ones from here, the rest their constants.
+    pub limits: crate::limits::Limits,
 }
 
 /// Where the image puts the hod-runner builds.
@@ -212,6 +215,11 @@ struct File {
     auth: Option<auth::AuthFile>,
     trusted_proxies: Option<Vec<String>>,
     client_ip_header: Option<String>,
+    max_connections: Option<usize>,
+    request_timeout: Option<String>,
+    max_requests: Option<usize>,
+    max_runner_requests: Option<usize>,
+    max_webhook_requests: Option<usize>,
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -263,7 +271,10 @@ impl Config {
     /// (comma-separated paths), `HOD_OIDC_ISSUER_URL`,
     /// `HOD_RUNNER_DOWNLOADS` (a directory), `HOD_AUTH_SERVER_ADMINS`
     /// (comma-separated), `HOD_TRUSTED_PROXIES` (comma-separated addresses
-    /// and CIDRs, or `private_ranges`) and `HOD_CLIENT_IP_HEADER`.
+    /// and CIDRs, or `private_ranges`), `HOD_CLIENT_IP_HEADER`,
+    /// `HOD_MAX_CONNECTIONS`, `HOD_REQUEST_TIMEOUT` (a duration),
+    /// `HOD_MAX_REQUESTS`, `HOD_MAX_RUNNER_REQUESTS` and
+    /// `HOD_MAX_WEBHOOK_REQUESTS` (numbers, at least 1).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -439,6 +450,45 @@ impl Config {
             Some(v) => duration("HOD_SHUTDOWN_TIMEOUT", v)?,
             None => std::time::Duration::from_secs(25),
         };
+        let mut limits = crate::limits::Limits::default();
+        if let Some(v) = env("HOD_REQUEST_TIMEOUT").or(f.request_timeout) {
+            limits.request_timeout = duration("HOD_REQUEST_TIMEOUT", v)?;
+        }
+        let count = |name: &str, env_value: Option<String>, file_value: Option<usize>| match (
+            env_value, file_value,
+        ) {
+            (Some(v), _) => v
+                .parse()
+                .ok()
+                .filter(|n| *n >= 1)
+                .map(Some)
+                .ok_or_else(|| format!("{name}={v}: want a number, at least 1")),
+            (None, Some(0)) => Err(format!("{name} must be at least 1")),
+            (None, n) => Ok(n),
+        };
+        let counts = [
+            (
+                "HOD_MAX_CONNECTIONS",
+                f.max_connections,
+                &mut limits.max_connections,
+            ),
+            ("HOD_MAX_REQUESTS", f.max_requests, &mut limits.max_requests),
+            (
+                "HOD_MAX_RUNNER_REQUESTS",
+                f.max_runner_requests,
+                &mut limits.max_runner_requests,
+            ),
+            (
+                "HOD_MAX_WEBHOOK_REQUESTS",
+                f.max_webhook_requests,
+                &mut limits.max_webhook_requests,
+            ),
+        ];
+        for (name, file_value, slot) in counts {
+            if let Some(n) = count(name, env(name), file_value)? {
+                *slot = n;
+            }
+        }
         let mut database = hod_store::DbSettings::default();
         match env("HOD_DATABASE_MAX_CONNECTIONS") {
             Some(v) => {
@@ -544,6 +594,7 @@ impl Config {
             component_registries,
             auth,
             client_ip,
+            limits,
         })
     }
 }

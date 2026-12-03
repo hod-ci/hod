@@ -31,6 +31,7 @@ pub mod config;
 pub mod events;
 pub mod forges;
 pub mod git;
+pub mod limits;
 mod log_stream;
 pub mod logs;
 pub mod oidc;
@@ -147,6 +148,9 @@ pub struct App {
     /// Which proxies to believe about the client's address
     /// (design/public-exposure.md, section 1).
     pub client_ip: Arc<client_ip::ClientIpConfig>,
+    /// Connection and request limits (design/public-exposure.md, sections
+    /// 2 and 3).
+    pub limits: limits::Limits,
 }
 
 impl App {
@@ -302,6 +306,7 @@ impl App {
             components,
             stopping: tokio_util::sync::CancellationToken::new(),
             shutdown_timeout: config.shutdown_timeout,
+            limits: config.limits.clone(),
         })
     }
 }
@@ -544,21 +549,32 @@ pub(crate) async fn serve_with(
     // The peer's address, for the client's IP (client_ip.rs).
     let routes = router(app.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let listener = listener.into_std()?;
+    // Every connection is guarded (limits/conn.rs): a cap, and deadlines
+    // hyper doesn't have.
+    let max_connections = limits::raise_nofile(app.limits.max_connections);
     let server: futures_util::future::BoxFuture<'static, std::io::Result<()>> = match &app.tls {
-        None => Box::pin(
-            axum_server::from_tcp(listener)?
-                .handle(handle.clone())
-                .serve(routes),
-        ),
+        None => {
+            let mut server = axum_server::from_tcp(listener)?
+                .acceptor(limits::conn::Guard::new(
+                    axum_server::accept::DefaultAcceptor,
+                    &app.limits,
+                    max_connections,
+                ))
+                .handle(handle.clone());
+            limits::conn::configure(server.http_builder(), &app.limits);
+            Box::pin(server.serve(routes))
+        }
         Some(files) => {
             let (config, reload) = tls::serving(files).map_err(std::io::Error::other)?;
             tasks.spawn("tls::reload", reload);
             tracing::info!(cert = %files.cert.display(), "serving https");
-            Box::pin(
-                axum_server::from_tcp_rustls(listener, config)?
-                    .handle(handle.clone())
-                    .serve(routes),
-            )
+            let tls = axum_server::tls_rustls::RustlsAcceptor::new(config)
+                .handshake_timeout(app.limits.tls_handshake);
+            let mut server = axum_server::from_tcp(listener)?
+                .acceptor(limits::conn::Guard::new(tls, &app.limits, max_connections))
+                .handle(handle.clone());
+            limits::conn::configure(server.http_builder(), &app.limits);
+            Box::pin(server.serve(routes))
         }
     };
     tokio::pin!(server);

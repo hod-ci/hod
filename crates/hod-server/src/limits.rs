@@ -1,0 +1,142 @@
+//! Connection and request limits (design/public-exposure.md, sections 2
+//! and 3): the server protects itself without a proxy in front.
+//!
+//! - conn.rs: a connection cap, deadlines for a connection's first bytes,
+//!   for idleness and for stalled writes, and hyper's HTTP/1 and HTTP/2
+//!   settings.
+//! - request.rs: requests in flight, in three pools, each request's
+//!   deadline, and how long a body may go quiet.
+
+pub(crate) mod conn;
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+/// The server's limits. The ones operators can set come from the config;
+/// the rest are documented constants, fields here so tests can shrink
+/// them.
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// Open connections, TLS handshakes included (`HOD_MAX_CONNECTIONS`).
+    pub max_connections: usize,
+    /// How long a TLS handshake may take.
+    pub tls_handshake: Duration,
+    /// From accept (after TLS) until the protocol is known: the bytes
+    /// stop matching the HTTP/2 preface, or all of it came.
+    pub first_bytes: Duration,
+    /// How long an HTTP/1 request head may take to arrive, also from the
+    /// end of the last response: so it is HTTP/1's idle timeout too.
+    pub header_read: Duration,
+    /// How long a connection with nothing in flight stays open (HTTP/2 in
+    /// practice: HTTP/1 hits `header_read` first).
+    pub idle: Duration,
+    /// How often an HTTP/2 connection is pinged.
+    pub h2_ping_interval: Duration,
+    /// How long a ping may go unanswered before the connection closes.
+    pub h2_ping_timeout: Duration,
+    /// Concurrent streams per HTTP/2 connection.
+    pub h2_max_streams: u32,
+    /// How long a write may make no progress before the connection
+    /// closes.
+    pub write_stall: Duration,
+    /// How long an ordinary request may take to answer
+    /// (`HOD_REQUEST_TIMEOUT`).
+    pub request_timeout: Duration,
+    /// What the runner protocol gets on top of its long poll.
+    pub runner_margin: Duration,
+    /// Requests in flight for the API, UI, auth and OIDC
+    /// (`HOD_MAX_REQUESTS`).
+    pub max_requests: usize,
+    /// Requests in flight for the runner protocol
+    /// (`HOD_MAX_RUNNER_REQUESTS`).
+    pub max_runner_requests: usize,
+    /// Requests in flight for forge webhooks (`HOD_MAX_WEBHOOK_REQUESTS`).
+    pub max_webhook_requests: usize,
+    /// How long a request body may go without a frame.
+    pub body_idle: Duration,
+}
+
+/// `HOD_MAX_CONNECTIONS`'s default.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 4096;
+/// `HOD_REQUEST_TIMEOUT`'s default.
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// `HOD_MAX_REQUESTS`'s default.
+pub const DEFAULT_MAX_REQUESTS: usize = 256;
+/// `HOD_MAX_RUNNER_REQUESTS`'s default.
+pub const DEFAULT_MAX_RUNNER_REQUESTS: usize = 512;
+/// `HOD_MAX_WEBHOOK_REQUESTS`'s default.
+pub const DEFAULT_MAX_WEBHOOK_REQUESTS: usize = 64;
+
+/// An HTTP/2 connection's header list: hyper's default, set explicitly.
+pub(crate) const H2_MAX_HEADER_LIST: u32 = 16 << 10;
+/// Streams a client may reset before the server accepts them: h2's
+/// default (CVE-2023-44487, Rapid Reset).
+pub(crate) const H2_MAX_PENDING_RESETS: usize = 20;
+/// Streams the server may reset for a client's errors: hyper's default.
+pub(crate) const H2_MAX_LOCAL_RESETS: usize = 1024;
+/// File descriptors kept for everything but connections: the database
+/// pool, blob files, the forge clients.
+const RESERVED_FDS: usize = 256;
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            tls_handshake: Duration::from_secs(10),
+            first_bytes: Duration::from_secs(30),
+            header_read: Duration::from_secs(30),
+            idle: Duration::from_secs(60),
+            h2_ping_interval: Duration::from_secs(30),
+            h2_ping_timeout: Duration::from_secs(20),
+            h2_max_streams: 100,
+            write_stall: Duration::from_secs(60),
+            request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            runner_margin: Duration::from_secs(30),
+            max_requests: DEFAULT_MAX_REQUESTS,
+            max_runner_requests: DEFAULT_MAX_RUNNER_REQUESTS,
+            max_webhook_requests: DEFAULT_MAX_WEBHOOK_REQUESTS,
+            body_idle: Duration::from_secs(30),
+        }
+    }
+}
+
+/// Raises the soft limit on open files to the hard one, as Go does, and
+/// returns how many connections fit under it: `want`, or fewer (with a
+/// warning) when the hard limit is too low.
+pub(crate) fn raise_nofile(want: usize) -> usize {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes to the struct it is given, which lives
+    // across the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return want;
+    }
+    if lim.rlim_cur < lim.rlim_max {
+        let raised = libc::rlimit {
+            rlim_cur: lim.rlim_max,
+            rlim_max: lim.rlim_max,
+        };
+        // SAFETY: setrlimit reads the struct it is given, which lives
+        // across the call.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+            lim.rlim_cur = lim.rlim_max;
+        }
+    }
+    let open = usize::try_from(lim.rlim_cur).unwrap_or(usize::MAX);
+    let fit = open.saturating_sub(RESERVED_FDS).max(1);
+    if want > fit {
+        tracing::warn!(
+            max_connections = want,
+            open_files = open,
+            serving = fit,
+            "the open-file limit is too low for HOD_MAX_CONNECTIONS: serving fewer connections \
+             (raise the limit, such as with `ulimit -n` or the container's nofile)"
+        );
+        return fit;
+    }
+    want
+}

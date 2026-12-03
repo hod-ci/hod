@@ -16,6 +16,7 @@ mod cron_props;
 mod events;
 mod git;
 mod identity;
+mod limits;
 mod oidc;
 mod openapi;
 mod rows;

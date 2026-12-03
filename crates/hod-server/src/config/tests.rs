@@ -108,6 +108,85 @@ fn shutdown_timeout_defaults_to_25_seconds() {
 }
 
 #[test]
+fn limits_have_defaults_and_take_numbers_and_durations() {
+    use crate::limits::Limits;
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    let d = Limits::default();
+    assert_eq!(c.limits.max_connections, 4096);
+    assert_eq!(c.limits.request_timeout, std::time::Duration::from_secs(30));
+    assert_eq!(
+        (
+            c.limits.max_requests,
+            c.limits.max_runner_requests,
+            c.limits.max_webhook_requests
+        ),
+        (256, 512, 64)
+    );
+    assert_eq!(c.limits.header_read, d.header_read, "constants untouched");
+    let mut vars = base.to_vec();
+    vars.extend([
+        ("HOD_MAX_CONNECTIONS", "10"),
+        ("HOD_REQUEST_TIMEOUT", "1m"),
+        ("HOD_MAX_REQUESTS", "11"),
+        ("HOD_MAX_RUNNER_REQUESTS", "12"),
+        ("HOD_MAX_WEBHOOK_REQUESTS", "13"),
+    ]);
+    let c = Config::load(None, env(&vars)).unwrap();
+    assert_eq!(c.limits.max_connections, 10);
+    assert_eq!(c.limits.request_timeout, std::time::Duration::from_secs(60));
+    assert_eq!(
+        (
+            c.limits.max_requests,
+            c.limits.max_runner_requests,
+            c.limits.max_webhook_requests
+        ),
+        (11, 12, 13)
+    );
+    for (name, bad) in [
+        ("HOD_MAX_CONNECTIONS", "0"),
+        ("HOD_MAX_REQUESTS", "many"),
+        ("HOD_MAX_RUNNER_REQUESTS", "-1"),
+        ("HOD_MAX_WEBHOOK_REQUESTS", "1.5"),
+        ("HOD_REQUEST_TIMEOUT", "0s"),
+    ] {
+        let mut vars = base.to_vec();
+        vars.push((name, bad));
+        let e = Config::load(None, env(&vars)).unwrap_err();
+        assert!(e.contains(name), "{name}={bad}: {e}");
+    }
+}
+
+#[test]
+fn limits_come_from_the_file_and_the_environment_wins() {
+    let dir = std::env::temp_dir().join(format!("hod-config-limits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hod-server.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "database_url = \"x\"\nadmin_token = \"{TOKEN}\"\nmax_connections = 100\n\
+             request_timeout = \"5s\"\nmax_requests = 7\nmax_runner_requests = 8\n\
+             max_webhook_requests = 9\n"
+        ),
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&[("HOD_MAX_REQUESTS", "70")])).unwrap();
+    assert_eq!(c.limits.max_connections, 100);
+    assert_eq!(c.limits.request_timeout, std::time::Duration::from_secs(5));
+    assert_eq!(c.limits.max_requests, 70);
+    assert_eq!(c.limits.max_runner_requests, 8);
+    assert_eq!(c.limits.max_webhook_requests, 9);
+    std::fs::write(
+        &file,
+        format!("database_url = \"x\"\nadmin_token = \"{TOKEN}\"\nmax_connections = 0\n"),
+    )
+    .unwrap();
+    assert!(Config::load(Some(&file), env(&[])).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn secrets_stay_out_of_debug_output() {
     const RUNNER: &str = "a-runner-token-of-32-characters!!";
     let c = Config::load(

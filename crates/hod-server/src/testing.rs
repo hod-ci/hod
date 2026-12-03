@@ -283,6 +283,9 @@ impl TestServer {
         app.forge_settings = opts.forge_settings;
         app.cache = opts.cache;
         app.shutdown_timeout = opts.shutdown_timeout;
+        if let Some(limits) = opts.limits {
+            app.limits = limits;
+        }
         for forge in opts.forge.into_iter().chain(opts.more_forges) {
             app.forges.set(forge);
         }
@@ -518,6 +521,8 @@ pub struct TestOptions {
     pub github: Option<(hod_forge::GitHubApp, String, String)>,
     /// `HOD_TRUSTED_PROXIES`: none by default.
     pub trusted_proxies: Option<String>,
+    /// Connection and request limits instead of the defaults.
+    pub limits: Option<crate::limits::Limits>,
 }
 
 /// A [`TestServer`]'s blob storage.
@@ -559,6 +564,7 @@ impl Default for TestOptions {
             auth: crate::config::AuthConfig::default(),
             github: None,
             trusted_proxies: None,
+            limits: None,
         }
     }
 }

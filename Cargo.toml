@@ -100,6 +100,11 @@ rustls-native-certs = "0.8.5"
 # Roots for machines with no CA bundle (hod-tls).
 webpki-roots = "1.0.12"
 axum-server = { version = "0.8.0", default-features = false, features = ["tls-rustls-no-provider"] }
+# The server's HTTP/1 and HTTP/2 settings and its connection guard
+# (design/public-exposure.md, section 2): the versions axum-server uses.
+hyper-util = { version = "0.1.21", features = ["tokio", "server-auto"] }
+http-body = "1.1.0"
+pin-project-lite = "0.2.17"
 # Test certificates.
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls-pki-types = "1.16.0"
@@ -131,6 +136,7 @@ tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal", "
 tokio-util = { version = "0.7.20", features = ["io"] }
 toml = "1.2.1"
 tower-http = { version = "0.7.1", features = ["trace"] }
+tower-service = "0.3.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 url = "2"
