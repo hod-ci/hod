@@ -31,6 +31,7 @@ pub mod config;
 pub mod events;
 pub mod forges;
 pub mod git;
+mod headers;
 pub mod limits;
 mod log_stream;
 pub mod logs;
@@ -123,6 +124,9 @@ pub struct App {
     pub forge_settings: forges::ForgeSettings,
     /// The server's URL, for links in commit statuses. No trailing slash.
     pub public_url: String,
+    /// HSTS's `max-age` when `public_url` is https; zero for none
+    /// (design/public-exposure.md, section 6).
+    pub hsts_max_age: std::time::Duration,
     /// Cache limits and timings.
     pub cache: cache::CacheSettings,
     /// The certificate and key to serve https with; plain http without.
@@ -332,6 +336,7 @@ impl App {
             forges,
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
+            hsts_max_age: config.hsts_max_age,
             cache: cache::CacheSettings::from_config(config),
             tls: config.tls.clone(),
             runner_downloads,
@@ -357,6 +362,7 @@ pub fn router(app: Arc<App>) -> Router {
     let client_ip = app.client_ip.clone();
     let pools = Arc::new(limits::request::Pools::new(&app.limits));
     let rates_app = app.clone();
+    let security = Arc::new(headers::Headers::new(&app.public_url, app.hsts_max_age));
     let runner_limits = connectrpc::Limits::default()
         .with_max_message_size(limits::RUNNER_MAX_MESSAGE)
         .with_max_request_body_size(limits::RUNNER_MAX_MESSAGE);
@@ -398,6 +404,12 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             rates_app,
             limits::rate::layer,
+        ))
+        // Security headers (headers.rs): outside the limits, so their
+        // refusals get them too.
+        .layer(axum::middleware::from_fn_with_state(
+            security,
+            headers::layer,
         ))
         // Only the method, path and client's address are logged: query
         // strings carry blob URL signatures, and headers carry tokens.

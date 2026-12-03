@@ -105,6 +105,9 @@ pub struct Config {
     /// Connection and request limits (design/public-exposure.md, sections
     /// 2 and 3): the settable ones from here, the rest their constants.
     pub limits: crate::limits::Limits,
+    /// HSTS's `max-age`, sent when `public_url` is https; zero for none
+    /// (design/public-exposure.md, section 6).
+    pub hsts_max_age: std::time::Duration,
 }
 
 /// Where the image puts the hod-runner builds.
@@ -232,6 +235,7 @@ struct File {
     max_streams: Option<usize>,
     max_streams_per_user: Option<usize>,
     max_streams_per_address: Option<usize>,
+    hsts_max_age: Option<String>,
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -290,7 +294,8 @@ impl Config {
     /// `HOD_RATE_LIMIT_SIGN_IN`, `HOD_RATE_LIMIT_ANONYMOUS`,
     /// `HOD_RATE_LIMIT_CALLER` and `HOD_RATE_LIMIT_GIT` (requests a minute,
     /// 0 for no limit), and `HOD_MAX_STREAMS`, `HOD_MAX_STREAMS_PER_USER`
-    /// and `HOD_MAX_STREAMS_PER_ADDRESS` (open streams, 0 for no cap).
+    /// and `HOD_MAX_STREAMS_PER_ADDRESS` (open streams, 0 for no cap), and
+    /// `HOD_HSTS_MAX_AGE` (a duration, `365d` by default, 0 for no HSTS).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -478,6 +483,11 @@ impl Config {
         let shutdown_timeout = match env("HOD_SHUTDOWN_TIMEOUT").or(f.shutdown_timeout) {
             Some(v) => duration("HOD_SHUTDOWN_TIMEOUT", v)?,
             None => std::time::Duration::from_secs(25),
+        };
+        let hsts_max_age = match env("HOD_HSTS_MAX_AGE").or(f.hsts_max_age) {
+            Some(v) if v.trim() == "0" => std::time::Duration::ZERO,
+            Some(v) => duration("HOD_HSTS_MAX_AGE", v)?,
+            None => std::time::Duration::from_secs(365 * 86_400),
         };
         let mut limits = crate::limits::Limits::default();
         if let Some(v) = env("HOD_REQUEST_TIMEOUT").or(f.request_timeout) {
@@ -689,6 +699,7 @@ impl Config {
             auth,
             client_ip,
             limits,
+            hsts_max_age,
         })
     }
 }

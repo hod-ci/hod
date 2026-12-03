@@ -378,7 +378,8 @@ pub(crate) struct Signed {
     sha256: Option<String>,
 }
 
-/// `GET /blobs/{key}`: streams a blob out.
+/// `GET /blobs/{key}`: streams a blob out, as a download a browser won't
+/// sniff, show or run (design/public-exposure.md, section 6).
 pub(crate) async fn get(
     State(app): State<Arc<App>>,
     UrlPath(key): UrlPath<String>,
@@ -391,7 +392,16 @@ pub(crate) async fn get(
         Ok(found) => {
             let size = found.meta.size;
             let body = Body::from_stream(found.into_stream());
-            ([(header::CONTENT_LENGTH, size.to_string())], body).into_response()
+            (
+                [
+                    (header::CONTENT_LENGTH, size.to_string()),
+                    (header::CONTENT_TYPE, "application/octet-stream".into()),
+                    (header::CONTENT_DISPOSITION, "attachment".into()),
+                    (header::CONTENT_SECURITY_POLICY, "sandbox".into()),
+                ],
+                body,
+            )
+                .into_response()
         }
         Err(object_store::Error::NotFound { .. }) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => {

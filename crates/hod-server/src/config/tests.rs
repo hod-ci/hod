@@ -108,6 +108,52 @@ fn shutdown_timeout_defaults_to_25_seconds() {
 }
 
 #[test]
+fn hsts_max_age_defaults_to_a_year_takes_zero_and_comes_from_the_file() {
+    use std::time::Duration;
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(c.hsts_max_age, Duration::from_secs(31_536_000));
+    for (v, want) in [
+        ("0", Duration::ZERO),
+        ("730d", Duration::from_secs(730 * 86_400)),
+        ("30d", Duration::from_secs(30 * 86_400)),
+        ("1d12h", Duration::from_secs(36 * 3600)),
+    ] {
+        let mut vars = base.to_vec();
+        vars.push(("HOD_HSTS_MAX_AGE", v));
+        assert_eq!(
+            Config::load(None, env(&vars)).unwrap().hsts_max_age,
+            want,
+            "{v}"
+        );
+    }
+    for v in ["1y", "0s", "soon"] {
+        let mut vars = base.to_vec();
+        vars.push(("HOD_HSTS_MAX_AGE", v));
+        let e = Config::load(None, env(&vars)).expect_err(v);
+        assert!(e.contains("HOD_HSTS_MAX_AGE"), "{v}: {e}");
+    }
+
+    let dir = std::env::temp_dir().join(format!("hod-config-hsts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hod-server.toml");
+    std::fs::write(
+        &file,
+        format!("database_url = \"x\"\nadmin_token = \"{TOKEN}\"\nhsts_max_age = \"0\"\n"),
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&[])).unwrap();
+    assert_eq!(c.hsts_max_age, Duration::ZERO);
+    let c = Config::load(Some(&file), env(&[("HOD_HSTS_MAX_AGE", "1d")])).unwrap();
+    assert_eq!(
+        c.hsts_max_age,
+        Duration::from_secs(86_400),
+        "the environment wins"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn limits_have_defaults_and_take_numbers_and_durations() {
     use crate::limits::Limits;
     let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
