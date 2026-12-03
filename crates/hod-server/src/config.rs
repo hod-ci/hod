@@ -235,7 +235,24 @@ struct File {
     max_streams: Option<usize>,
     max_streams_per_user: Option<usize>,
     max_streams_per_address: Option<usize>,
-    hsts_max_age: Option<String>,
+    hsts_max_age: Option<NumberOrText>,
+}
+
+/// A file value that may be a bare number (`hsts_max_age = 0`) or text.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum NumberOrText {
+    Number(u64),
+    Text(String),
+}
+
+impl From<NumberOrText> for String {
+    fn from(v: NumberOrText) -> String {
+        match v {
+            NumberOrText::Number(n) => n.to_string(),
+            NumberOrText::Text(s) => s,
+        }
+    }
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -484,7 +501,7 @@ impl Config {
             Some(v) => duration("HOD_SHUTDOWN_TIMEOUT", v)?,
             None => std::time::Duration::from_secs(25),
         };
-        let hsts_max_age = match env("HOD_HSTS_MAX_AGE").or(f.hsts_max_age) {
+        let hsts_max_age = match env("HOD_HSTS_MAX_AGE").or(f.hsts_max_age.map(String::from)) {
             Some(v) if v.trim() == "0" => std::time::Duration::ZERO,
             Some(v) => duration("HOD_HSTS_MAX_AGE", v)?,
             None => std::time::Duration::from_secs(365 * 86_400),

@@ -114,6 +114,8 @@ Every response carries:
 
 API responses (`/api/`) also carry `Cache-Control: no-store`, so neither the browser nor a shared cache keeps them: some show a secret once.
 
-Blob downloads from the server's own storage are `application/octet-stream`, with `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`, so a browser saves them and never runs them as a page. With `s3://` storage, runners fetch blobs from the bucket, and the bucket's settings apply.
+API responses that set their own caching keep it: the OIDC discovery document and JWKS, and `hod-runner` downloads (`public, max-age=300`).
+
+Blob downloads from the server's own storage are `application/octet-stream`, with `Content-Disposition: attachment`, `Content-Security-Policy: sandbox` and `Cache-Control: private, no-store`, so a browser saves them and never runs them as a page. With `s3://` storage, runners fetch blobs from the bucket, and the bucket's settings apply.
 
 If a reverse proxy in front adds its own `Strict-Transport-Security`, set `HOD_HSTS_MAX_AGE=0`, or drop it from the proxy: two HSTS headers on one response are an error some scanners flag, and browsers use only the first.

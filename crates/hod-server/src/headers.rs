@@ -1,7 +1,7 @@
 //! Security headers on every response (design/public-exposure.md,
 //! section 6): nosniff, `Referrer-Policy`, COOP, CORP, a CSP that loads
 //! nothing and can't be framed, `X-Frame-Options`, HSTS when the public
-//! URL is https, and `Cache-Control: no-store` under `/api/`.
+//! URL is https, and `Cache-Control: no-store` under `/api`.
 //!
 //! A header the handler set itself is kept: the UI pages and the login
 //! pages have their own CSPs, and OIDC and the UI's files their own
@@ -59,7 +59,8 @@ impl Headers {
 
 /// The middleware: adds each header the response doesn't already have.
 pub(crate) async fn layer(State(h): State<Arc<Headers>>, req: Request, next: Next) -> Response {
-    let api = req.uri().path().starts_with("/api/");
+    let path = req.uri().path();
+    let api = path == "/api" || path.starts_with("/api/");
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
     for (name, value) in EVERY {
@@ -165,6 +166,8 @@ mod tests {
     #[tokio::test]
     async fn api_responses_get_every_header_and_no_store() {
         let r = router(Headers::new("http://localhost", YEAR));
+        let h = call(&r, "/api").await;
+        assert_eq!(value(&h, "cache-control"), Some("no-store"), "bare /api");
         let h = call(&r, "/api/v1/x").await;
         assert_every(&h);
         assert_eq!(value(&h, "content-security-policy"), Some(CSP));

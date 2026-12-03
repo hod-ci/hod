@@ -397,7 +397,12 @@ pub(crate) async fn get(
                     (header::CONTENT_LENGTH, size.to_string()),
                     (header::CONTENT_TYPE, "application/octet-stream".into()),
                     (header::CONTENT_DISPOSITION, "attachment".into()),
-                    (header::CONTENT_SECURITY_POLICY, "sandbox".into()),
+                    (
+                        header::CONTENT_SECURITY_POLICY,
+                        format!("sandbox; {}", crate::headers::CSP),
+                    ),
+                    // Signed for one caller, for a short while.
+                    (header::CACHE_CONTROL, "private, no-store".into()),
                 ],
                 body,
             )

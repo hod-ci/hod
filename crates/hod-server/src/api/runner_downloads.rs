@@ -80,5 +80,11 @@ pub(crate) async fn get_runner_download(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_static("attachment; filename=\"hod-runner\""),
     );
+    // Public, and the same until the server is upgraded: a proxy may keep
+    // it for a while, instead of the API's `no-store` (headers.rs).
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
     Ok(resp)
 }

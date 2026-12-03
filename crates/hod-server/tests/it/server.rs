@@ -127,8 +127,14 @@ async fn signed_urls_round_trip_a_large_blob() {
     // A download a browser won't sniff, show or run.
     assert_eq!(r.headers()["content-type"], "application/octet-stream");
     assert_eq!(r.headers()["content-disposition"], "attachment");
-    assert_eq!(r.headers()["content-security-policy"], "sandbox");
-    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert!(
+        r.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .starts_with("sandbox; ")
+    );
+    assert_eq!(r.headers()["cache-control"], "private, no-store");
+    assert_security_headers("blob download", &r);
     let got = r.bytes().await.unwrap();
     assert_eq!(got.len(), data.len());
     assert!(got == data, "the blob comes back unchanged");

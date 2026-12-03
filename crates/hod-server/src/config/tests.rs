@@ -150,6 +150,22 @@ fn hsts_max_age_defaults_to_a_year_takes_zero_and_comes_from_the_file() {
         Duration::from_secs(86_400),
         "the environment wins"
     );
+    for (line, want) in [
+        ("hsts_max_age = 0", Some(Duration::ZERO)),
+        (
+            "hsts_max_age = \"30d\"",
+            Some(Duration::from_secs(30 * 86_400)),
+        ),
+        ("hsts_max_age = 5", None),
+    ] {
+        std::fs::write(
+            &file,
+            format!("database_url = \"x\"\nadmin_token = \"{TOKEN}\"\n{line}\n"),
+        )
+        .unwrap();
+        let c = Config::load(Some(&file), env(&[])).map(|c| c.hsts_max_age);
+        assert_eq!(c.ok(), want, "{line}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

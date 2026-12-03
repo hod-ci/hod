@@ -578,7 +578,9 @@ GitLab's docs warn that a proxy adding its own HSTS next to GitLab's sends two h
 - `layer`, an axum middleware like `limits::rate::layer`, notes whether the path starts with `/api/`, runs the request, and adds each header to the response with `entry(..).or_insert(..)`, so a handler's own value stays. `/api/` responses also get `no-store`.
 - In `lib.rs::router` it sits outside the rate limit and the request limits, so their 429s and 503s get the headers too, and inside the trace span.
 - `ui.rs` `secure` also sets COOP itself, next to its CSP.
-- `blobs::get` sets the three blob headers. Runners ignore them. S3 blobs are fetched from the bucket directly and never pass through the server, so they aren't covered: the bucket's own settings decide.
+- The hod-runner download (`/api/v1/runner-downloads/{target}`) is public and changes only with the server, so it sets `public, max-age=300` instead of the API's `no-store` (review, 2026-12-03).
+- In the file, `hsts_max_age` takes a bare `0` as well as a duration string.
+- `blobs::get` sets the three blob headers, its CSP as `sandbox` plus the default one, and `Cache-Control: private, no-store` (a signed URL is for one caller). Runners ignore them. S3 blobs are fetched from the bucket directly and never pass through the server, so they aren't covered: the bucket's own settings decide.
 
 ### Tests
 
