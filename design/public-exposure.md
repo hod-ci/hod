@@ -8,7 +8,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 2. Connection limits | KIL-178 | built 2026-12-03 |
 | 3. Request limits | KIL-179 | built 2026-12-03 |
 | 4. Rate limits | KIL-180 | built 2026-12-03 |
-| Stream caps | KIL-181 | not designed |
+| 5. Stream caps | KIL-181 | designed 2026-12-03 |
 | Security headers | KIL-182 | not designed |
 | Outbound SSRF guard | KIL-183 | not designed |
 | Per-org quotas | KIL-184 | not designed |
@@ -432,3 +432,90 @@ Review changes (2026-12-03): failed or unchecked credentials count per address i
 - [tower_governor](https://docs.rs/tower_governor/latest/tower_governor/), [governor](https://docs.rs/governor/latest/governor/)
 - [draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers)
 - [RFC 6585 (429)](https://www.rfc-editor.org/rfc/rfc6585#section-4)
+
+## 5. Stream caps (KIL-181)
+
+### The problem
+
+The event, log and rows streams (`events.rs`, `log_stream.rs`, `rows_stream.rs`) stay open as long as the client wants. Each one holds a connection or an HTTP/2 stream, a task, a channel, and a subscription to the org's broadcast or the log hub. A log or rows stream with no live chunk for a second reads the database, which happens whenever the job's runner talks to another server or the job is quiet. So a thousand open log streams can cost about a thousand queries a second against a 16-connection pool.
+
+Nothing bounds how many a caller opens:
+
+- the in-flight pools (section 3) let go of a stream once its headers are sent;
+- the caller rate limit (section 4) still lets one user open 1,200 streams a minute;
+- HTTP/2 allows 100 streams on each connection, and the connection cap is 4,096.
+
+Real use is small. A UI tab holds one `/events` stream (`$org.tsx`), plus one rows stream on a job page. `hod logs -f` holds one stream, and `hod run`'s view one or two. Ten tabs and a terminal come to about 25.
+
+### Prior art
+
+| | Per caller | Per address | Per server | Past the cap |
+|---|---|---|---|---|
+| Mercure hub (`subscription_limits`) | per token | per source IP | total | 429 with `Retry-After` 5–10 s; all off by default |
+| Centrifugo | `user_connection_limit`: per user, all their connections, per node | | `connection_limit` | refused; client SDKs reconnect. Off by default |
+| Grafana Live | | | `max_connections` 100 | not documented |
+| GitHub | secondary limit: 100 concurrent requests, REST and GraphQL together | | | 403 or 429 |
+| Gitea, Forgejo | one notifications stream per browser: a SharedWorker shares it across tabs | | | |
+
+Nobody closes a caller's oldest stream to make room: two tabs would keep closing each other's streams.
+
+### Decisions (2026-12-03)
+
+1. **Counted per user,** as the caller rate limit is (section 4). A user's sessions and tokens share one count, the admin token is one key, and anonymous callers count by address (IPv6 by its /64). New tokens don't buy more streams.
+2. **On by default: 64 per user, 32 per anonymous address, 1,024 per server.** Each is a setting, and 0 turns it off.
+3. **Past a cap, 429** problem+json with the code `too_many_streams` and `Retry-After: 5`. Open streams are never closed to make room.
+4. **Counts are per server,** in memory, as for rate limits. With several servers a client may hold up to the caps times the server count.
+
+### Settings
+
+| Variable | File | Default | |
+|---|---|---|---|
+| `HOD_MAX_STREAMS` | `max_streams` | `1024` | Open event, log and rows streams on this server |
+| `HOD_MAX_STREAMS_PER_USER` | `max_streams_per_user` | `64` | The same for one user (all their sessions and tokens), or for the admin token |
+| `HOD_MAX_STREAMS_PER_ADDRESS` | `max_streams_per_address` | `32` | The same for anonymous callers from one address |
+
+`0` turns a cap off.
+
+### How it works
+
+`limits/streams.rs`:
+
+- `StreamCaps`: a total count, and a map from `rate::Key` (`User`, `Admin`, `Ip`) to a count, under one mutex. `take(key)` checks the key's cap and then the total cap, and either raises both counts and returns a `StreamPermit`, or says which cap is full. Dropping the permit lowers both counts and removes a key whose count reaches 0, so the map holds only callers with streams open.
+- `StreamGate::open` takes the caller's key and a permit before anything else, and the returned `StreamEnd` holds the permit. A stream gives back its place however it ends: the client goes away, access changes, the session ends, or the server stops. A stream that is refused after `open` (its session check fails) drops its `StreamEnd` and gives the place back at once.
+- `Caller::stream_end` builds the key from the principal, or from the address for an anonymous caller. An anonymous caller with no known address (no `ConnectInfo`, only in tests) shares one key.
+- A refusal is `ApiError::too_many_streams()`: 429, `too_many_streams`, `Retry-After: 5`, with a message naming which cap was hit ("too many open streams for this user" / "on this server"). It is logged at most once a minute per cap, as for rate limits.
+
+Clients already handle it:
+
+- the UI's event stream (`events/stream.ts`) and rows stream (`log/controller.ts`) treat any non-401 failure, 429 included, as a reason to reconnect with backoff;
+- the CLI sends a GET answered 429 once more after `Retry-After` (section 4), then shows the message.
+
+### Tests
+
+- The test harness keeps the defaults (check that no existing test opens more than 32 anonymous streams from one address). `TestOptions` can set lower caps.
+- Unit: `StreamCaps` (the key's cap, then the total cap, 0 for off, dropping a permit frees the place and removes an empty key); config for each variable.
+- Integration, with caps of 2:
+  - a user's third stream gets 429 `too_many_streams` with `Retry-After`, across two tokens and a session;
+  - once one stream closes, a new one opens;
+  - another user, and an anonymous caller, are not affected;
+  - anonymous streams count per address;
+  - the server cap refuses everyone once it is reached;
+  - a stream ended by an access change gives its place back.
+
+### Docs
+
+`docs/content/self-hosting/configuration.md`, "Limits": the three variables, what a client sees (429, `Retry-After`), and that counts are per server.
+
+### Not in this issue
+
+- One shared event stream across a browser's tabs (a SharedWorker, as Gitea and Forgejo do), which would make the per-user cap even harder to reach.
+- Making a quiet log stream cheaper than a database read a second.
+- Per-org caps by plan (KIL-184), and metrics for refusals (KIL-185).
+
+### Sources
+
+- [Mercure hub configuration](https://mercure.rocks/docs/hub/config)
+- [Centrifugo server configuration](https://centrifugal.dev/docs/server/configuration)
+- [Grafana Live set-up](https://grafana.com/docs/grafana/latest/setup-grafana/set-up-grafana-live/)
+- [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+- [Gitea: move EventSource to a SharedWorker (#12095)](https://github.com/go-gitea/gitea/pull/12095)
