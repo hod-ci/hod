@@ -27,6 +27,11 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
 | `HOD_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
 | `HOD_SHUTDOWN_TIMEOUT` | `25s` | How long a stopping server waits for requests in flight ([Stopping](./upgrading.md#stopping)) |
+| `HOD_MAX_CONNECTIONS` | `4096` | Open connections, TLS handshakes included; past it, new connections are closed at once ([Limits](#limits)) |
+| `HOD_REQUEST_TIMEOUT` | `30s` | How long a request may take to answer; past it, `503` ([Limits](#limits)) |
+| `HOD_MAX_REQUESTS` | `256` | Requests in flight for the API, the web UI and sign-in; past it, `503` with `Retry-After` |
+| `HOD_MAX_RUNNER_REQUESTS` | `512` | The same for runners; each connected runner always holds one |
+| `HOD_MAX_WEBHOOK_REQUESTS` | `64` | The same for forge webhooks |
 | `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
 | `HOD_CLIENT_IP_HEADER` | `X-Forwarded-For` | The header the trusted proxies put the client's address in. `X-Forwarded-For` is read from the right, past the trusted proxies; any other name (`CF-Connecting-IP`, `X-Real-IP`) must hold one address that the proxy always sets. Needs `HOD_TRUSTED_PROXIES` |
 | `HOD_TLS_CERT`, `HOD_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](./tls.md)) |
@@ -40,3 +45,24 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_AUTH_SERVER_ADMINS` | | Server admins by identity, comma-separated (`github:<id>`, `<provider>:<subject>`); sign-in providers are `[[auth.providers]]` in the file ([Users and roles](./users.md)) |
 | `RUST_LOG` | `info` | Log level |
 | `HOD_LOG_FORMAT` | | `json` for JSON logs |
+
+## Limits
+
+The server protects itself without a proxy in front. Besides the settings above, these limits are fixed:
+
+| | |
+|---|---|
+| TLS handshake | 10 s |
+| A new connection's first request | 30 s to send its head |
+| An idle connection | HTTP/1: 30 s after the last response; HTTP/2: 60 s with no request open |
+| A client that stops reading | its connection closes after 60 s without progress |
+| A request body that goes quiet | 30 s between chunks, on every route |
+| Request bodies | API: 5 MiB; runner messages: 4 MiB; blob uploads: the size they were signed for |
+| HTTP/2 | 100 concurrent streams, 16 KiB of headers; pinged every 30 s |
+
+What a client sees:
+
+- **A closed connection**, when the server has too many connections, or when the client is too slow to send a request or read a response.
+- **`503 Service Unavailable`** with an RFC 9457 problem document ([API reference](../reference/api.mdx)). Its `code` is `overloaded`, with `Retry-After: 1`, when too many requests are in flight. It is `timeout` when a request took longer than `HOD_REQUEST_TIMEOUT`. Event streams, downloads, blob uploads and the git proxy are not cut off by it; runners get their long poll plus 30 s.
+
+The server raises its open-file limit to the system's maximum. If that is still too low for `HOD_MAX_CONNECTIONS`, it serves fewer connections and logs a warning: raise the limit (`ulimit -n`, or `nofile` in Docker or systemd).
