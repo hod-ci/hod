@@ -991,3 +991,48 @@ fn trusted_proxies_and_the_client_ip_header() {
     assert!(!c.client_ip.proxies.contains(ip("10.9.9.9")));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn outbound_allow_is_empty_by_default_and_takes_cidrs_names_and_private_ranges() {
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut vars = base.to_vec();
+        vars.extend_from_slice(extra);
+        Config::load(None, env(&vars))
+    };
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+
+    let c = with(&[]).unwrap();
+    assert!(c.outbound_allow.is_empty());
+    assert!(!c.outbound_allow.allows_addr(ip("10.1.2.3")));
+
+    let c = with(&[("HOD_OUTBOUND_ALLOW", "10.1.0.0/16, git.lan,, 192.168.1.5")]).unwrap();
+    assert!(c.outbound_allow.allows_addr(ip("10.1.2.3")));
+    assert!(!c.outbound_allow.allows_addr(ip("10.2.0.1")));
+    assert!(c.outbound_allow.allows_addr(ip("192.168.1.5")));
+    assert!(c.outbound_allow.allows_host("git.lan"));
+
+    let c = with(&[("HOD_OUTBOUND_ALLOW", "private_ranges")]).unwrap();
+    assert!(c.outbound_allow.allows_addr(ip("172.20.0.2")));
+    assert!(!c.outbound_allow.allows_addr(ip("169.254.169.254")));
+
+    let err = with(&[("HOD_OUTBOUND_ALLOW", "10.0.0.0/8,*.lan")]).unwrap_err();
+    assert!(
+        err.contains("HOD_OUTBOUND_ALLOW") && err.contains("*.lan"),
+        "{err}"
+    );
+
+    let dir = std::env::temp_dir().join(format!("hod-config-outbound-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hod-server.toml");
+    std::fs::write(&file, "outbound_allow = [\"10.0.0.0/8\", \"git.lan\"]\n").unwrap();
+    let c = Config::load(Some(&file), env(&base)).unwrap();
+    assert!(c.outbound_allow.allows_addr(ip("10.9.9.9")));
+    assert!(c.outbound_allow.allows_host("git.lan"));
+    // The variable wins over the file.
+    let mut vars = base.to_vec();
+    vars.push(("HOD_OUTBOUND_ALLOW", "127.0.0.1"));
+    let c = Config::load(Some(&file), env(&vars)).unwrap();
+    assert!(!c.outbound_allow.allows_addr(ip("10.9.9.9")));
+    let _ = std::fs::remove_dir_all(dir);
+}

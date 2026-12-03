@@ -101,6 +101,10 @@ pub struct App {
     pub blobs: blobs::Blobs,
     /// Fetches pipelines from repositories.
     pub git: git::Git,
+    /// What repository URLs org members supply may reach beyond public
+    /// addresses: fetches of URLs not under a configured forge are guarded
+    /// with it (design/public-exposure.md, section 7).
+    pub egress: hod_egress::Policy,
     /// Timings of the runner protocol.
     pub runner: runners::RunnerSettings,
     /// Running jobs' logs.
@@ -305,6 +309,17 @@ impl App {
             tracing::info!(provider = %p.name, kind = p.kind, "sign-in on");
         }
         tracing::info!("{}", config.client_ip.describe());
+        if config.outbound_allow.is_empty() {
+            tracing::info!(
+                "repository URLs not on a configured forge may reach public addresses only"
+            );
+        } else {
+            let allowed: Vec<String> = config.outbound_allow.entries().collect();
+            tracing::info!(
+                allowed = %allowed.join(", "),
+                "repository URLs not on a configured forge may reach public addresses and these"
+            );
+        }
         let rates = Arc::new(limits::rate::Rates::new(config.limits.rate, store.clock()));
         Ok(App {
             client_ip: Arc::new(config.client_ip.clone()),
@@ -319,6 +334,7 @@ impl App {
             sessions: hod_store::sessions::SessionLimits::default(),
             blobs,
             git: git::Git::new(&config.git_protocols),
+            egress: config.outbound_allow.clone(),
             runner: runners::RunnerSettings {
                 job_timeout: config.job_timeout,
                 max_job_timeout: config.max_job_timeout,

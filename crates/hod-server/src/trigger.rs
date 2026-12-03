@@ -199,6 +199,9 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         .git
         .clone()
         .with_auth(auth)
+        // A URL not on a configured forge came from an org member: only
+        // public addresses, unless the admin allows more.
+        .guarded(on_forge.is_none().then(|| app.egress.clone()))
         .fetch(&git::Request {
             repo_url: &src.repo_url,
             sha: &src.event.sha,
@@ -349,6 +352,9 @@ pub async fn check_schedule(
         .git
         .clone()
         .with_auth(auth)
+        // A URL not on a configured forge came from an org member: only
+        // public addresses, unless the admin allows more.
+        .guarded(on_forge.is_none().then(|| app.egress.clone()))
         .fetch(&git::Request {
             repo_url,
             sha: "",

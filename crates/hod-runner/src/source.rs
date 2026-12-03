@@ -63,6 +63,9 @@ pub(crate) async fn checkout(
         header: via_proxy.then(|| format!("Authorization: Bearer {}", src.job_token)),
         tls: hod_git::tls_config(if via_proxy { src.ca_cert } else { None })
             .map_err(|e| Chain(&e).to_string())?,
+        // The runner's clones run on the runner's network, which its jobs
+        // reach anyway (design/public-exposure.md, section 7).
+        guard: None,
     };
     let (url, origin, dir) = (url.to_string(), src.url.to_string(), dir.to_path_buf());
     tokio::task::spawn_blocking(move || {

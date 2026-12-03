@@ -108,6 +108,9 @@ pub struct Config {
     /// HSTS's `max-age`, sent when `public_url` is https; zero for none
     /// (design/public-exposure.md, section 6).
     pub hsts_max_age: std::time::Duration,
+    /// What repository URLs org members supply may reach beyond public
+    /// addresses (design/public-exposure.md, section 7).
+    pub outbound_allow: hod_egress::Policy,
 }
 
 /// Where the image puts the hod-runner builds.
@@ -236,6 +239,7 @@ struct File {
     max_streams_per_user: Option<usize>,
     max_streams_per_address: Option<usize>,
     hsts_max_age: Option<NumberOrText>,
+    outbound_allow: Option<Vec<String>>,
 }
 
 /// A file value that may be a bare number (`hsts_max_age = 0`) or text.
@@ -312,7 +316,9 @@ impl Config {
     /// `HOD_RATE_LIMIT_CALLER` and `HOD_RATE_LIMIT_GIT` (requests a minute,
     /// 0 for no limit), and `HOD_MAX_STREAMS`, `HOD_MAX_STREAMS_PER_USER`
     /// and `HOD_MAX_STREAMS_PER_ADDRESS` (open streams, 0 for no cap), and
-    /// `HOD_HSTS_MAX_AGE` (a duration, `365d` by default, 0 for no HSTS).
+    /// `HOD_HSTS_MAX_AGE` (a duration, `365d` by default, 0 for no HSTS),
+    /// and `HOD_OUTBOUND_ALLOW` (comma-separated addresses, CIDRs and host
+    /// names, or `private_ranges`).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -684,6 +690,7 @@ impl Config {
             env("HOD_CLIENT_IP_HEADER").or(f.client_ip_header),
         )
         .map_err(|e| e.to_string())?;
+        let outbound_allow = outbound_allow(env("HOD_OUTBOUND_ALLOW"), f.outbound_allow)?;
         Ok(Config {
             listen,
             public_url,
@@ -717,8 +724,29 @@ impl Config {
             client_ip,
             limits,
             hsts_max_age,
+            outbound_allow,
         })
     }
+}
+
+/// What member-supplied repository URLs may reach beyond public
+/// addresses, from `HOD_OUTBOUND_ALLOW` (comma-separated) or the file's
+/// list.
+fn outbound_allow(
+    env: Option<String>,
+    file: Option<Vec<String>>,
+) -> Result<hod_egress::Policy, String> {
+    let entries: Vec<String> = match env {
+        Some(v) => v
+            .split(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(String::from)
+            .collect(),
+        None => file.unwrap_or_default(),
+    };
+    hod_egress::Policy::parse(&entries)
+        .map_err(|e| format!("HOD_OUTBOUND_ALLOW (outbound_allow): {e}"))
 }
 
 /// A client-IP setting that isn't valid.

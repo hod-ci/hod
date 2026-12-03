@@ -8,6 +8,7 @@ license = "Apache-2.0"
 
 [dependencies]
 gix.workspace = true
+hod-egress.workspace = true
 hod-tls.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 rustls.workspace = true

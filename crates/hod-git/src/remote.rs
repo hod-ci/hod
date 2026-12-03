@@ -27,24 +27,45 @@ pub struct Http {
     pub header: Option<String>,
     /// TLS: the roots to trust.
     pub tls: Arc<rustls::ClientConfig>,
+    /// For a URL an org member supplied: connect only to the addresses
+    /// the guard allows, and follow no redirects (design/public-exposure.md,
+    /// section 7). The caller checks an IP-literal host with
+    /// [`hod_egress::Guard::check_url`] first: the resolver never sees it.
+    pub guard: Option<hod_egress::Guard>,
 }
 
 impl Http {
-    /// No header.
+    /// No header, no guard.
     pub fn new(tls: Arc<rustls::ClientConfig>) -> Http {
-        Http { header: None, tls }
+        Http {
+            header: None,
+            tls,
+            guard: None,
+        }
     }
 
     fn options(&self, timeout: Duration) -> HttpOptions {
         let tls = self.tls.clone();
+        let guard = self.guard.clone();
         let configure: Box<
             gix::protocol::transport::client::blocking_io::http::reqwest::ConfigureClientFn,
         > = Box::new(move |b: reqwest::blocking::ClientBuilder| {
-            Ok(b.tls_backend_preconfigured((*tls).clone()).timeout(timeout))
+            let b = b.tls_backend_preconfigured((*tls).clone()).timeout(timeout);
+            Ok(match &guard {
+                Some(g) => b.dns_resolver(Arc::new(g.clone())),
+                None => b,
+            })
         });
         HttpOptions {
             extra_headers: self.header.iter().cloned().collect(),
-            follow_redirects: FollowRedirects::Initial,
+            // gix puts its own redirect policy back after `configure_client`,
+            // so a guarded client's is set here: a redirect is a new URL,
+            // and one to an IP literal would skip the resolver.
+            follow_redirects: if self.guard.is_some() {
+                FollowRedirects::None
+            } else {
+                FollowRedirects::Initial
+            },
             user_agent: Some(format!("hod/{}", env!("CARGO_PKG_VERSION"))),
             connect_timeout: Some(Duration::from_secs(20).min(timeout)),
             backend: Some(Arc::new(Mutex::new(ReqwestOptions {

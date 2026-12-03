@@ -3227,6 +3227,7 @@ name = "hod-git"
 version = "0.0.0"
 dependencies = [
  "gix",
+ "hod-egress",
  "hod-tls",
  "reqwest",
  "rustls",
@@ -3367,6 +3368,7 @@ dependencies = [
  "hod-auth",
  "hod-cel",
  "hod-client-ip",
+ "hod-egress",
  "hod-executor",
  "hod-forge",
  "hod-git",

@@ -9,7 +9,10 @@
 //! - a fresh bare repository per fetch, deleted afterwards;
 //! - a deadline, after which the fetch stops;
 //! - URLs with credentials in them are refused, so none end up in the
-//!   database.
+//!   database;
+//! - URLs not under a configured forge resolve only to public addresses
+//!   and those `HOD_OUTBOUND_ALLOW` allows, never to cloud metadata, and
+//!   follow no redirects (design/public-exposure.md, section 7).
 //!
 //! Only commits and trees are fetched (`filter blob:none`, where the remote
 //! can filter), then the pipeline file's blob alone.
@@ -120,6 +123,11 @@ pub struct Git {
     protocols: Vec<String>,
     auth: Option<hod_forge::GitAuth>,
     tls: Arc<rustls::ClientConfig>,
+    /// The SSRF guard, for URLs org members supply.
+    egress: Option<hod_egress::Policy>,
+    /// This fetch's guard, made fresh per fetch so its refusal note is
+    /// its own.
+    guard: Option<hod_egress::Guard>,
 }
 
 impl std::fmt::Debug for Git {
@@ -127,6 +135,7 @@ impl std::fmt::Debug for Git {
         f.debug_struct("Git")
             .field("protocols", &self.protocols)
             .field("auth", &self.auth)
+            .field("egress", &self.egress)
             .finish_non_exhaustive()
     }
 }
@@ -151,6 +160,8 @@ impl Git {
         Git {
             protocols: protocols.to_vec(),
             auth: None,
+            egress: None,
+            guard: None,
             tls: hod_git::tls_config(None)
                 .expect("the system's roots and aws-lc-rs's default versions always make a config"),
         }
@@ -160,6 +171,14 @@ impl Git {
     /// can be read. The header goes only to URLs under the forge's.
     pub fn with_auth(mut self, auth: Option<hod_forge::GitAuth>) -> Git {
         self.auth = auth;
+        self
+    }
+
+    /// Guards the fetch with `policy`, if given: the URL must resolve to
+    /// addresses it allows, and redirects aren't followed. For URLs not
+    /// under a configured forge, which org members supply.
+    pub fn guarded(mut self, policy: Option<hod_egress::Policy>) -> Git {
+        self.egress = policy;
         self
     }
 
@@ -188,7 +207,9 @@ impl Git {
 
     /// Fetches [`PIPELINE_FILE`] at a commit, and the files it changes.
     pub async fn fetch(&self, req: &Request<'_>) -> Result<Fetched, Error> {
-        self.check_url(req.repo_url)?;
+        let mut git = self.clone();
+        git.guard = self.egress.as_ref().map(hod_egress::Policy::guard);
+        git.check_url(req.repo_url)?;
         if !req.sha.is_empty() {
             check_sha(req.sha)?;
         }
@@ -213,7 +234,6 @@ impl Git {
             default_branch: req.default_branch.to_string(),
             tip_only: req.tip_only,
         };
-        let git = self.clone();
         tokio::task::spawn_blocking(move || git.fetch_blocking(&owned))
             .await
             .map_err(|e| Error::Fetch(format!("fetching: {e}")))?
@@ -223,11 +243,27 @@ impl Git {
         Http {
             header: self.auth.as_ref().and_then(|a| a.header_for(url)),
             tls: self.tls.clone(),
+            guard: self.guard.clone(),
         }
     }
 
     fn connect(&self, url: &str, interrupt: &Interrupt) -> Result<Session, Error> {
-        Session::connect(url, &self.http(url), interrupt).map_err(|e| timed_out(interrupt, e))
+        Session::connect(url, &self.http(url), interrupt).map_err(|e| self.failed(interrupt, e))
+    }
+
+    /// The error for a failed remote operation: the guard's fixed text if
+    /// it refused the host (gix flattens the resolver's error into its
+    /// own), else what went wrong, or that it timed out.
+    fn failed(&self, interrupt: &Interrupt, e: hod_git::Error) -> Error {
+        Error::Fetch(self.plain(interrupt, e))
+    }
+
+    /// [`Git::failed`]'s text.
+    fn plain(&self, interrupt: &Interrupt, e: hod_git::Error) -> String {
+        match self.guard.as_ref().and_then(hod_egress::Guard::refused) {
+            Some(r) => r.to_string(),
+            None => plain(interrupt, e),
+        }
     }
 
     fn fetch_blocking(&self, req: &Owned) -> Result<Fetched, Error> {
@@ -252,7 +288,7 @@ impl Git {
         let prefixes: Vec<&str> = wanted.iter().map(String::as_str).collect();
         let refs = session
             .ls_refs(&prefixes)
-            .map_err(|e| timed_out(&interrupt, e))?;
+            .map_err(|e| self.failed(&interrupt, e))?;
         let find = |name: &str| refs.iter().find(|r| r.name == name);
         let default_branch = find("HEAD")
             .and_then(|h| h.target.as_deref()?.strip_prefix("refs/heads/"))
@@ -301,7 +337,10 @@ impl Git {
                 &interrupt,
             )
             .map_err(|e| {
-                Error::Fetch(format!("fetching commit {sha}: {}", plain(&interrupt, e)))
+                Error::Fetch(format!(
+                    "fetching commit {sha}: {}",
+                    self.plain(&interrupt, e)
+                ))
             })?;
         let commit = if req.peel_tag {
             repo.find_object(id)
@@ -333,7 +372,7 @@ impl Git {
                 .map_err(|e| {
                     Error::Fetch(format!(
                         "fetching {PIPELINE_FILE}: {}",
-                        plain(&interrupt, e)
+                        self.plain(&interrupt, e)
                     ))
                 })?;
         }
@@ -593,7 +632,7 @@ impl Git {
         }
         self.connect(url, interrupt)?
             .fetch(repo, &missing, Fetch::default(), interrupt)
-            .map_err(|e| Error::Fetch(format!("fetching components: {}", plain(interrupt, e))))
+            .map_err(|e| Error::Fetch(format!("fetching components: {}", self.plain(interrupt, e))))
     }
 
     fn check_url(&self, repo_url: &str) -> Result<(), Error> {
@@ -622,6 +661,14 @@ impl Git {
         }
         if url.scheme() != "file" && url.host_str().is_none_or(str::is_empty) {
             return bad("no host");
+        }
+        // An IP-literal host never reaches the guard's resolver.
+        if let Some(guard) = &self.guard
+            && matches!(url.scheme(), "http" | "https")
+        {
+            guard
+                .check_url(&url)
+                .map_err(|r| Error::Fetch(r.to_string()))?;
         }
         Ok(())
     }
@@ -692,7 +739,7 @@ impl Changed<'_> {
                 },
                 self.interrupt,
             )
-            .map_err(|e| Error::Fetch(plain(self.interrupt, e)))
+            .map_err(|e| Error::Fetch(self.git.plain(self.interrupt, e)))
         });
         if let Err(e) = fetched {
             return self.all_files(format!("can't fetch {name}: {e}"));
@@ -738,11 +785,6 @@ impl Changed<'_> {
             ),
         }
     }
-}
-
-/// The error for a failed remote operation: a timeout says so.
-fn timed_out(interrupt: &Interrupt, e: hod_git::Error) -> Error {
-    Error::Fetch(plain(interrupt, e))
 }
 
 /// The largest symlink target read for a component.

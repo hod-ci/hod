@@ -256,6 +256,7 @@ impl TestServer {
             "HOD_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
             "HOD_SECRETS_KEY_FILE" => Some(secrets_key.display().to_string()),
             "HOD_TRUSTED_PROXIES" => opts.trusted_proxies.clone(),
+            "HOD_OUTBOUND_ALLOW" => Some(opts.outbound_allow.clone()),
             // Never the host's: a directory of the test's own, empty unless
             // the test gives one.
             "HOD_RUNNER_DOWNLOADS" => Some(
@@ -538,6 +539,9 @@ pub struct TestOptions {
     pub limits: Option<crate::limits::Limits>,
     /// Rate limits: off unless set (their `limits.rate` is ignored).
     pub rate_limits: Option<crate::limits::rate::RateLimits>,
+    /// `HOD_OUTBOUND_ALLOW`: loopback by default, since tests fetch from
+    /// local servers that aren't configured forges.
+    pub outbound_allow: String,
 }
 
 /// A [`TestServer`]'s blob storage.
@@ -581,6 +585,7 @@ impl Default for TestOptions {
             trusted_proxies: None,
             limits: None,
             rate_limits: None,
+            outbound_allow: "127.0.0.0/8, ::1".into(),
         }
     }
 }
