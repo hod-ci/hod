@@ -71,7 +71,8 @@ password_file = "/run/secrets/registry-token"
   Repeat `--with` for more inputs, or for more values of one. Values are
   compared exactly, and must be known when the job starts, not read from
   earlier steps. A destination with no default needs a pin. `--component`
-  without `--with` sets no pins, so pins never carry over to other
+  without `--with` keeps the pins if it names the same components, and
+  clears them if it names others, so pins never carry over to other
   components; `--no-with` removes the pins; `--no-components` removes the
   seal and its pins.
 - **A component's `network:` may name an input** (`inputs.registry`): the

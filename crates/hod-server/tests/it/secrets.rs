@@ -596,7 +596,8 @@ async fn without_a_key_the_server_stores_no_secrets() {
 }
 
 /// Input pins come with the seal, are checked, show in the secret, stay
-/// when a new value names none, and go with the seal.
+/// when a new value names none or the same components, and go with the
+/// seal.
 #[tokio::test]
 async fn pins_come_and_go_with_the_seal() {
     use reqwest::Method;
@@ -652,7 +653,10 @@ async fn pins_come_and_go_with_the_seal() {
     assert_eq!(s1.pins["scope"], [""]);
     // A new value alone keeps the seal and its pins.
     let s2 = secret(put(serde_json::json!({}), 200).await);
-    assert_eq!((s2.components, s2.pins), (s1.components, s1.pins));
+    assert_eq!((&s2.components, &s2.pins), (&s1.components, &s1.pins));
+    // The same components again (rotating with --component): they stay.
+    let s5 = secret(put(serde_json::json!({"components": ["hod/npm-publish"]}), 200).await);
+    assert_eq!((s5.components, s5.pins), (s1.components, s1.pins));
     // New components without pins: the old pins don't carry over.
     let s4 = secret(put(serde_json::json!({"components": ["hod/deploy"]}), 200).await);
     assert_eq!(s4.components, ["hod/deploy"]);

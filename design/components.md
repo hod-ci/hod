@@ -289,7 +289,7 @@ jobs:
   - the component must be `runs: container`. A `runs: job` step shares the job's processes, which could read the secret, so the server refuses it;
   - the step's own `env:` and `dir:` are refused;
   - the step gets only Hod's own variables, its inputs and its grants, with its image's PATH: none of the job's `env:` or earlier exports (decided 2026-12-02). The assignment marks the secret sealed, and the engine leaves the rest out;
-  - each of the component's destination inputs (`destination: true`), and every input the secret pins, must hold a value the secret pins (`--with registry=https://npm.acme.internal/`, stored in `secrets.pins`), or else, for a destination with no pin, its default. A destination with neither, and a value that reads earlier steps, are refused as `config`; another value as `secret` (decided 2026-12-03).
+  - each of the component's destination inputs (`destination: true`), and every input the secret pins, must hold a value the secret pins (`--with registry=https://npm.acme.internal/`, stored in `secrets.pins`), or else, for a destination with no pin, its default. A destination with neither, and a value that reads earlier steps, are refused as `config`; another value as `secret` (decided 2026-12-03). Setting the same components again without `--with` keeps the pins; other components clear them, so pins never carry over to another component's inputs.
 
   The seal still fails if the component runs code from the workspace, which earlier steps could have changed: npm lifecycle scripts, a `.cargo/config.toml`, a `Makefile`. A component meant for sealed secrets should run only its own files.
 

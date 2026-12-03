@@ -2186,7 +2186,7 @@ Options:
           Release it to any step granted it again
 
       --with <NAME=VALUE>
-          With --component: steps get it only when their component's input NAME is exactly VALUE (such as registry=https://npm.acme.internal/); repeat for more inputs, or for more values of one. A component's destination inputs with no pin take only their default [default: none with --component, else the current pins]
+          With --component: steps get it only when their component's input NAME is exactly VALUE (such as registry=https://npm.acme.internal/); repeat for more inputs, or for more values of one. A component's destination inputs with no pin take only their default [default: the current pins, or none if --component names other components]
 
       --no-with
           Remove the input pins

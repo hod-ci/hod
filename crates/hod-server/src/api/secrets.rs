@@ -400,6 +400,23 @@ fn check_component(c: &str, prefixes: &hod_oci::Prefixes) -> Result<(), ApiError
     }
 }
 
+/// What a set does to a secret's pins.
+enum PinChange {
+    /// Leave them as they are.
+    Keep,
+    /// Replace them.
+    Set(std::collections::BTreeMap<String, Vec<String>>),
+    /// Keep them if the request's components are the secret's, else clear
+    /// them.
+    KeepIfSameComponents,
+}
+
+/// Whether two component lists name the same components, in any order.
+fn same_set(a: &[String], b: &[String]) -> bool {
+    use std::collections::BTreeSet;
+    a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
+}
+
 /// Input pins: input names, each with one or more exact values.
 fn check_pins(pins: &std::collections::BTreeMap<String, Vec<String>>) -> Result<(), ApiError> {
     const MAX_INPUTS: usize = 32;
@@ -513,26 +530,45 @@ async fn set(
             check_component(c, &prefixes)?;
         }
     }
-    // Pins without the seal would pin nothing: they come with components,
-    // and new components without pins clear them, so pins set for one
-    // component's inputs never carry over to another's of the same name.
+    // Pins without the seal would pin nothing: they come with components.
+    // Other components without pins clear them, so pins set for one
+    // component's inputs never carry over to another's of the same name;
+    // the same components without pins keep them, so rotating a value
+    // with its --component doesn't lose them.
     let pins = match (&req.components, req.pins) {
-        (Some(cs), _) if cs.is_empty() => Some(Default::default()),
-        (_, Some(p)) if p.is_empty() => Some(p),
+        (Some(cs), _) if cs.is_empty() => PinChange::Set(Default::default()),
+        (_, Some(p)) if p.is_empty() => PinChange::Set(p),
         (Some(_), Some(p)) => {
             check_pins(&p)?;
-            Some(p)
+            PinChange::Set(p)
         }
         (None, Some(_)) => {
             return Err(ApiError::bad_request(
                 "pins come with the components they pin: give components too",
             ));
         }
-        (Some(_), None) => Some(Default::default()),
-        (None, None) => None,
+        (Some(_), None) => PinChange::KeepIfSameComponents,
+        (None, None) => PinChange::Keep,
     };
     for _ in 0..ATTEMPTS {
-        let expected = app.store.secret_version(org, project, name).await?;
+        let (expected, pins) = match &pins {
+            PinChange::Keep => (app.store.secret_version(org, project, name).await?, None),
+            PinChange::Set(p) => (
+                app.store.secret_version(org, project, name).await?,
+                Some(p.clone()),
+            ),
+            // The version comes from the same read as the components it's
+            // compared with: if they change before the write, it's refused
+            // and this runs again.
+            PinChange::KeepIfSameComponents => {
+                let now = app.store.get_secret(org, project, name).await?;
+                let same = now.as_ref().is_some_and(|s| {
+                    same_set(&s.components, req.components.as_deref().unwrap_or_default())
+                });
+                let pins = if same { None } else { Some(Default::default()) };
+                (now.map(|s| s.version), pins)
+            }
+        };
         let ctx = SecretContext {
             org,
             project,
@@ -550,7 +586,7 @@ async fn set(
             sealed,
             rule: rule.clone(),
             components: req.components.clone(),
-            pins: pins.clone(),
+            pins,
             by: w.by.clone(),
         };
         let status = match app.store.put_secret(org, put).await? {

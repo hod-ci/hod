@@ -1447,8 +1447,9 @@ pub struct SetSecret {
     /// by input name (`{"registry": ["https://npm.acme.internal/"]}`); each
     /// value exactly, several allowed. A component's destination inputs
     /// with no pin take only their default. Empty for none; needs
-    /// `components` in the same request. Absent: with `components`, none;
-    /// without, the current ones stay (none, for a new secret).
+    /// `components` in the same request. Absent: the current ones stay
+    /// (none, for a new secret), unless `components` names other
+    /// components than now, which clears them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins: Option<BTreeMap<String, Vec<String>>>,
 }
