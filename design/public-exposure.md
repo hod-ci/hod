@@ -363,12 +363,12 @@ Each limit is one number, N per minute, and all N may come at once: a bucket of 
 
 | Limit | Keyed by | Counts | Default |
 |---|---|---|---|
-| sign-in | IP | `GET /login/{provider}`, its callback, `POST /api/v1/sessions`, `POST /api/v1/tokens/exchange` | 10 |
+| sign-in | IP | `GET /login/{provider}`, `POST /api/v1/sessions`, `POST /api/v1/tokens/exchange` | 10 |
 | anonymous | IP | the UI, OIDC discovery and JWKS, the OpenAPI document, and API requests without credentials or with credentials that fail | 300 |
 | caller | user (the admin token is one key) | API requests with good credentials: a user's tokens and sessions share one bucket, as on GitHub and Buildkite | 1,200 |
 | git | job | git proxy requests with a good job credential | 120 |
 
-Not limited: `/healthz`, `/readyz`, blobs (signed URLs, bounded by their size), the runner protocol and forge webhooks.
+Not limited: `/healthz`, `/readyz`, the UI's hashed static files (`/assets/`), blobs (signed URLs, bounded by their size), the runner protocol and forge webhooks. The sign-in callback counts as anonymous traffic: refusing it would waste the provider's one-time code, and a sign-in is counted once, at its start.
 
 An IPv6 address counts by its /64, since one host usually holds a whole /64. Behind a proxy Hod doesn't trust (section 1), every anonymous client shares the proxy's address and its bucket. The self-hosting docs say to set `trusted_proxies`.
 
@@ -384,6 +384,8 @@ An IPv6 address counts by its /64, since one host usually holds a whole /64. Beh
 Requests per minute; `0` turns the limit off. Per-org limits by plan come with KIL-184.
 
 ### How it works
+
+Review changes (2026-12-03): failed or unchecked credentials count per address in a bucket of their own, the anonymous limit's size ("unchecked"). The middleware and the git proxy look at it before any credentials are checked, so once it runs out, a flood of made-up tokens costs no lookups. The price is that good credentials from that address wait too, for up to a minute. A stored arrival time is read as at most an empty bucket, so a wall clock that steps back locks no one out. A good caller over their limit still costs one token or session lookup before the 429: who they are is known only after it.
 
 `limits/rate.rs`:
 

@@ -333,7 +333,10 @@ impl Api {
     /// fix it.
     pub(crate) fn request(&self, req: RequestBuilder) -> Result<Response> {
         let (client, req) = req.build_split();
-        let req = req?;
+        let req = req.map_err(|e| {
+            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+            anyhow::anyhow!("{server}: {e}")
+        })?;
         // A read refused for a moment (429, or 503 when the server is
         // busy) is sent once more after a short Retry-After.
         let again = (req.method() == reqwest::Method::GET)

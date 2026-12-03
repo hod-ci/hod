@@ -285,6 +285,35 @@ mod rates {
     }
 
     #[test]
+    fn a_peek_counts_nothing() {
+        let g = Gcra::new(1, Clock::test());
+        let k = Key::Admin;
+        assert!(g.peek(&k).is_ok() && g.peek(&k).is_ok());
+        assert!(g.check(&k).is_ok());
+        assert!(g.peek(&k).is_err() && g.check(&k).is_err());
+    }
+
+    #[test]
+    fn a_clock_that_steps_back_locks_no_one_out() {
+        let clock = Clock::test();
+        // Ten minutes ahead, then back: as NTP correcting a fast clock.
+        clock.advance(Duration::from_secs(600));
+        let ahead = Gcra::new(2, clock.clone());
+        let k = Key::Admin;
+        assert!(ahead.check(&k).is_ok() && ahead.check(&k).is_ok());
+        let tat = ahead.shard(&k)[&k];
+        let back = Gcra::new(2, Clock::test());
+        back.shard(&k).insert(k, tat);
+        let wait = back.check(&k).unwrap_err();
+        assert!(
+            wait <= Duration::from_secs(30),
+            "an empty bucket at worst: {wait:?}"
+        );
+        back.sweep();
+        assert_eq!(back.len(), 0, "the sweep forgets it");
+    }
+
+    #[test]
     fn zero_is_no_limit() {
         let g = Gcra::new(0, Clock::test());
         for _ in 0..10_000 {
@@ -357,8 +386,11 @@ mod rates {
             ),
             (Method::GET, "/git/abc/info/refs", Class::Git),
             (Method::POST, "/git/abc/git-upload-pack", Class::Git),
+            (Method::POST, "/git/abc/git-receive-pack", Class::Git),
+            (Method::GET, "/git/a/b/c", Class::Ip),
+            (Method::GET, "/git//info/refs", Class::Ip),
             (Method::GET, "/login/github", Class::SignIn),
-            (Method::GET, "/login/github/callback", Class::SignIn),
+            (Method::GET, "/login/github/callback", Class::Ip),
             (Method::GET, "/login/github/other", Class::Ip),
             (Method::GET, "/login/", Class::Ip),
             (Method::GET, "/login", Class::Ip),
@@ -370,7 +402,7 @@ mod rates {
             (Method::GET, "/api/v1x", Class::Ip),
             (Method::GET, "/oidc/acme/jwks", Class::Ip),
             (Method::GET, "/acme/app/runs/1", Class::Ip),
-            (Method::GET, "/assets/index.js", Class::Ip),
+            (Method::GET, "/assets/index.js", Class::Exempt),
         ];
         for (method, path, want) in cases {
             assert_eq!(classify(&method, path), want, "{method} {path}");

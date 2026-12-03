@@ -18,10 +18,11 @@
 //!
 //! [`layer`] counts what it can by address. A request with credentials
 //! is counted where they are checked: by the [`Caller`] extractor
-//! ([`charge_caller`]) and by the git proxy. A request with credentials
-//! whose handler never checks them is counted against its address once
-//! it is answered, and refused with 429 once that runs out, so a made-up
-//! header doesn't escape the limit.
+//! ([`charge_caller`]) and by the git proxy. Credentials that fail, and
+//! requests whose credentials nothing checked, count against their
+//! address in a bucket of their own ([`Limit::Unchecked`]) that is looked
+//! at before credentials are, so a flood of made-up tokens is refused
+//! without lookups.
 //!
 //! [`Caller`]: crate::api::Caller
 
@@ -159,9 +160,16 @@ impl Gcra {
         u64::try_from(ns).unwrap_or(0)
     }
 
-    fn shard(&self, key: &Key) -> std::sync::MutexGuard<'_, HashMap<Key, u64>> {
+    pub(super) fn shard(&self, key: &Key) -> std::sync::MutexGuard<'_, HashMap<Key, u64>> {
         let i = usize::try_from(self.hasher.hash_one(key) % SHARDS as u64).unwrap_or(0);
         self.shards[i].lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The latest a key's arrival time may be: an empty bucket. One
+    /// further ahead was stored before the wall clock stepped back, and is
+    /// read as this, so a clock correction never locks a client out.
+    fn latest(&self, now: u64) -> u64 {
+        now + self.tolerance + self.interval
     }
 
     /// Counts a request of `key`: `Ok` if it may go on, else how long
@@ -172,7 +180,7 @@ impl Gcra {
         }
         let now = self.now();
         let mut map = self.shard(key);
-        let tat = map.get(key).copied().unwrap_or(now).max(now);
+        let tat = self.tat(&map, key, now);
         let allowed_at = tat.saturating_sub(self.tolerance);
         if now < allowed_at {
             return Err(Duration::from_nanos(allowed_at - now));
@@ -181,12 +189,37 @@ impl Gcra {
         Ok(())
     }
 
-    /// Forgets keys whose bucket is full again.
+    /// How long until `key` may send a request, without counting one:
+    /// `Ok` if it may now.
+    pub(crate) fn peek(&self, key: &Key) -> Result<(), Duration> {
+        if self.interval == 0 {
+            return Ok(());
+        }
+        let now = self.now();
+        let map = self.shard(key);
+        let allowed_at = self.tat(&map, key, now).saturating_sub(self.tolerance);
+        match allowed_at.checked_sub(now) {
+            Some(wait) if wait > 0 => Err(Duration::from_nanos(wait)),
+            _ => Ok(()),
+        }
+    }
+
+    /// `key`'s arrival time, between now (a full bucket) and
+    /// [`Gcra::latest`].
+    fn tat(&self, map: &HashMap<Key, u64>, key: &Key, now: u64) -> u64 {
+        map.get(key)
+            .copied()
+            .unwrap_or(now)
+            .clamp(now, self.latest(now))
+    }
+
+    /// Forgets keys whose bucket is full again, and ones left ahead by a
+    /// clock that stepped back.
     pub(crate) fn sweep(&self) {
         let now = self.now();
         for shard in &self.shards {
             let mut map = shard.lock().unwrap_or_else(|e| e.into_inner());
-            map.retain(|_, tat| *tat > now);
+            map.retain(|_, tat| *tat > now && *tat <= self.latest(now));
             if map.capacity() > 2 * map.len().max(64) {
                 map.shrink_to_fit();
             }
@@ -203,23 +236,39 @@ impl Gcra {
     }
 }
 
-/// Which of the four limits.
+/// Which limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Limit {
     SignIn,
     Anonymous,
     Caller,
     Git,
+    /// Requests whose credentials failed, or that nothing checked, per
+    /// address: the anonymous limit's size, in a bucket of its own. It is
+    /// looked at before credentials are, so once it runs out a flood of
+    /// made-up tokens costs no lookups, and signed-in neighbours behind
+    /// the same address aren't stopped by anonymous traffic.
+    Unchecked,
 }
 
-/// The server's four limiters.
+/// Every limit, for the sweep.
+const LIMITS: [Limit; 5] = [
+    Limit::SignIn,
+    Limit::Anonymous,
+    Limit::Caller,
+    Limit::Git,
+    Limit::Unchecked,
+];
+
+/// The server's limiters.
 pub struct Rates {
     sign_in: Gcra,
     anonymous: Gcra,
     caller: Gcra,
     git: Gcra,
+    unchecked: Gcra,
     /// Logs of refusals, one a minute per limit.
-    logged: [Throttle; 4],
+    logged: [Throttle; 5],
 }
 
 impl Rates {
@@ -230,6 +279,7 @@ impl Rates {
             anonymous: Gcra::new(limits.anonymous, clock.clone()),
             caller: Gcra::new(limits.caller, clock.clone()),
             git: Gcra::new(limits.git, clock.clone()),
+            unchecked: Gcra::new(limits.anonymous, clock.clone()),
             logged: Default::default(),
         }
     }
@@ -240,14 +290,25 @@ impl Rates {
             Limit::Anonymous => &self.anonymous,
             Limit::Caller => &self.caller,
             Limit::Git => &self.git,
+            Limit::Unchecked => &self.unchecked,
         }
     }
 
     /// Counts a request of `key` against `limit`: `Ok`, or the wait in
     /// whole seconds (at least 1), logged at most once a minute.
     pub(crate) fn check(&self, limit: Limit, key: &Key) -> Result<(), u32> {
-        let wait = self.gcra(limit).check(key).err();
-        let Some(wait) = wait else {
+        self.refusal(limit, key, self.gcra(limit).check(key))
+    }
+
+    /// Whether `key` would be refused by `limit`, without counting a
+    /// request: `Ok`, or the wait as [`Rates::check`] gives it.
+    pub(crate) fn peek(&self, limit: Limit, key: &Key) -> Result<(), u32> {
+        self.refusal(limit, key, self.gcra(limit).peek(key))
+    }
+
+    /// A limiter's answer in whole seconds, logged.
+    fn refusal(&self, limit: Limit, key: &Key, answer: Result<(), Duration>) -> Result<(), u32> {
+        let Err(wait) = answer else {
             return Ok(());
         };
         let seconds = u32::try_from(wait.as_secs() + u64::from(wait.subsec_nanos() > 0))
@@ -278,9 +339,18 @@ impl Rates {
         }
     }
 
+    /// [`Rates::peek`] for the address `ip`, as an API answer; an unknown
+    /// address is never refused.
+    pub(crate) fn peek_ip(&self, limit: Limit, ip: Option<IpAddr>) -> Result<(), ApiError> {
+        match ip {
+            Some(ip) => self.peek(limit, &Key::ip(ip)).map_err(refused),
+            None => Ok(()),
+        }
+    }
+
     /// Forgets every key whose bucket is full again.
     pub(crate) fn sweep(&self) {
-        for limit in [Limit::SignIn, Limit::Anonymous, Limit::Caller, Limit::Git] {
+        for limit in LIMITS {
             self.gcra(limit).sweep();
         }
     }
@@ -329,15 +399,16 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
     if path == "/healthz"
         || path == "/readyz"
         || path.starts_with("/blobs/")
+        || path.starts_with("/assets/")
         || path.starts_with(super::request::RUNNER_SERVICE)
         || (method == Method::POST && super::request::is_webhook(path))
     {
         return Class::Exempt;
     }
-    if path.starts_with("/git/") {
+    if is_git(path) {
         return Class::Git;
     }
-    if method == Method::GET && is_login(path) {
+    if method == Method::GET && is_login_start(path) {
         return Class::SignIn;
     }
     if let Some(rest) = path.strip_prefix(hod_api::PREFIX) {
@@ -351,16 +422,24 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
     Class::Ip
 }
 
-/// Whether `path` is `/login/{provider}` or `/login/{provider}/callback`.
-fn is_login(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/login/") else {
+/// Whether `path` is `/login/{provider}`, where a sign-in starts. Its
+/// callback is anonymous traffic: refusing it would waste the provider's
+/// one-time code, and each sign-in is counted once.
+fn is_login_start(path: &str) -> bool {
+    path.strip_prefix("/login/")
+        .is_some_and(|provider| !provider.is_empty() && !provider.contains('/'))
+}
+
+/// Whether `path` is one of the git proxy's routes, which count requests
+/// themselves (git/proxy.rs).
+fn is_git(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/git/") else {
         return false;
     };
-    match rest.split_once('/') {
-        None => !rest.is_empty(),
-        Some((provider, "callback")) => !provider.is_empty(),
-        Some(_) => false,
-    }
+    matches!(
+        rest.split_once('/'),
+        Some((job, "info/refs" | "git-upload-pack" | "git-receive-pack")) if !job.is_empty()
+    )
 }
 
 /// Whether a request carries credentials: a bearer token or the session
@@ -381,8 +460,8 @@ pub(crate) struct Deferred {
 /// Counts an API request against its caller, once, when [`layer`] left
 /// it to the [`Caller`](crate::api::Caller) extractor: `checked` is what
 /// checking its credentials gave. Good credentials count against the
-/// user; failed ones against the address, so made-up tokens don't escape
-/// the limit.
+/// user; failed ones against the address ([`Limit::Unchecked`]), so
+/// made-up tokens don't escape the limit.
 pub(crate) fn charge_caller<T>(
     app: &App,
     deferred: Option<&Deferred>,
@@ -404,7 +483,7 @@ pub(crate) fn charge_caller<T>(
             Ok(caller)
         }
         Err(e) => {
-            app.rates.check_ip(Limit::Anonymous, d.ip)?;
+            app.rates.check_ip(Limit::Unchecked, d.ip)?;
             Err(e)
         }
     }
@@ -419,6 +498,11 @@ pub(crate) async fn layer(State(app): State<Arc<App>>, mut req: Request, next: N
         Class::Ip => Limit::Anonymous,
         Class::Caller if !has_credentials(&app, req.headers()) => Limit::Anonymous,
         Class::Caller => {
+            // An address whose credentials kept failing is refused before
+            // they are looked up again.
+            if let Err(e) = app.rates.peek_ip(Limit::Unchecked, ip) {
+                return e.into_response();
+            }
             let counted = Arc::new(AtomicBool::new(false));
             req.extensions_mut().insert(Deferred {
                 ip,
@@ -427,11 +511,10 @@ pub(crate) async fn layer(State(app): State<Arc<App>>, mut req: Request, next: N
             let res = next.run(req).await;
             if !counted.load(Ordering::Relaxed) {
                 // Nothing checked the credentials: count the request
-                // against its address now, and once that runs out, answer
-                // 429 instead.
-                if let Err(e) = app.rates.check_ip(Limit::Anonymous, ip) {
-                    return e.into_response();
-                }
+                // against its address, which refuses the next ones once
+                // that runs out (the answer itself stands: its work is
+                // done).
+                let _ = app.rates.check_ip(Limit::Unchecked, ip);
             }
             return res;
         }

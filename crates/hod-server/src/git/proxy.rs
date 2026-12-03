@@ -131,13 +131,21 @@ async fn upstream(
     service: Service,
     ip: Option<IpAddr>,
 ) -> Result<Upstream, Refused> {
+    let ip = ip.map(Key::ip);
+    // An address whose tokens kept failing is refused before a lookup.
+    if let Some(ip) = &ip {
+        app.rates
+            .peek(Limit::Unchecked, ip)
+            .map_err(Refused::rate_limited)?;
+    }
     let checked = check_upstream(app, job, headers, service).await;
     if let Err(r) = &checked
         && r.stranger
-        && let Err(seconds) =
-            ip.map_or(Ok(()), |ip| app.rates.check(Limit::Anonymous, &Key::ip(ip)))
+        && let Some(ip) = &ip
     {
-        return Err(Refused::rate_limited(seconds));
+        app.rates
+            .check(Limit::Unchecked, ip)
+            .map_err(Refused::rate_limited)?;
     }
     checked
 }

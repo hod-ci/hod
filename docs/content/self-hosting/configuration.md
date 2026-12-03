@@ -34,7 +34,7 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_MAX_RUNNER_REQUESTS` | `512` | The same for runners; each connected runner always holds one |
 | `HOD_MAX_WEBHOOK_REQUESTS` | `64` | The same for forge webhooks |
 | `HOD_RATE_LIMIT_SIGN_IN` | `10` | Sign-ins a minute per client address; past it, `429` ([Rate limits](#rate-limits)). `0` for no limit, as for the three below |
-| `HOD_RATE_LIMIT_ANONYMOUS` | `300` | Requests a minute per client address without credentials, or with ones that fail |
+| `HOD_RATE_LIMIT_ANONYMOUS` | `300` | Requests a minute per client address without credentials; the same number again for requests whose credentials fail |
 | `HOD_RATE_LIMIT_CALLER` | `1200` | Requests a minute per signed-in user, across all their tokens and sessions |
 | `HOD_RATE_LIMIT_GIT` | `120` | Git proxy requests a minute per job |
 | `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
@@ -79,12 +79,12 @@ Each limit is a number of requests a minute, and all of them may come at once: a
 
 | Limit | Counted per | Counts |
 |---|---|---|
-| `HOD_RATE_LIMIT_SIGN_IN` | client address | starting and finishing a sign-in, signing a browser in, `hod login`'s code exchange |
-| `HOD_RATE_LIMIT_ANONYMOUS` | client address | the web UI, OIDC discovery, and API requests without credentials or with ones that fail |
+| `HOD_RATE_LIMIT_SIGN_IN` | client address | starting a sign-in, signing a browser in, `hod login`'s code exchange |
+| `HOD_RATE_LIMIT_ANONYMOUS` | client address | the web UI's pages, OIDC discovery, and API requests without credentials. Requests whose credentials fail count in a second bucket of the same size; once it runs out, every request with credentials from that address waits, as they are refused before they are checked |
 | `HOD_RATE_LIMIT_CALLER` | user | API requests with good credentials; the admin token counts as one user |
 | `HOD_RATE_LIMIT_GIT` | job | git proxy requests with the job's token |
 
-Health checks, blob transfers, runners and forge webhooks aren't limited. An IPv6 client counts by its `/64`.
+Health checks, the web UI's static files, blob transfers, runners and forge webhooks aren't limited. An IPv6 client counts by its `/64`.
 
 The counts are kept in memory on each server: with several servers behind a load balancer, a client may get up to the limit times the number of servers.
 

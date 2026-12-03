@@ -446,15 +446,38 @@ mod rates {
                 .await,
         )
         .await;
-        // A handler that never checks credentials doesn't let a made-up
-        // header through either.
-        let junk = As::Token("junk".into());
-        refused(t.send(Method::GET, "/server", &junk, None).await).await;
-        // Good credentials from the same address still work.
+        // Refused before any lookup: credentials from that address wait,
+        // good ones too, until the bucket refills.
+        refused(
+            t.send(Method::GET, "/orgs/acme/projects", &As::Admin, None)
+                .await,
+        )
+        .await;
+        t.s.advance(Duration::from_secs(60));
         let r = t
             .send(Method::GET, "/orgs/acme/projects", &As::Admin, None)
             .await;
         assert_eq!(r.status(), StatusCode::OK);
+        // Anonymous traffic has a bucket of its own.
+        let r = t
+            .send(Method::GET, "/orgs/acme/projects", &As::Nobody, None)
+            .await;
+        assert_ne!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // A handler that never checks credentials counts its request
+        // against the address too, and answers it.
+        let junk = As::Token("junk".into());
+        for _ in 0..2 {
+            let r = t
+                .send(Method::GET, "/sessions/providers", &junk, None)
+                .await;
+            assert_eq!(r.status(), StatusCode::OK);
+        }
+        refused(
+            t.send(Method::GET, "/sessions/providers", &junk, None)
+                .await,
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -493,7 +516,11 @@ mod rates {
                                 image: alpine\n    steps:\n      - run: true\n  b:\n    \
                                 image: alpine\n    steps:\n      - run: true\n";
         let Some(s) = TestServer::start_opts(TestOptions {
-            runner: TestServer::settings(),
+            // Leases outlast the test, which renews none and moves the clock.
+            runner: hod_server::runners::RunnerSettings {
+                lease_ttl: Duration::from_secs(3600),
+                ..TestServer::settings()
+            },
             rate_limits: Some(RateLimits {
                 git: 2,
                 anonymous: 3,
@@ -564,9 +591,12 @@ mod rates {
         }
         let r = refs(&b.job_id, "hod_job_nope").await.unwrap();
         assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
-        // The job's own token still works.
+        // That address waits, the job's own token too, and only it.
         let r = refs(&b.job_id, &b.job_token).await.unwrap();
-        assert_ne!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        s.advance(Duration::from_secs(60));
+        let r = refs(&b.job_id, &b.job_token).await.unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
