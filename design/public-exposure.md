@@ -9,7 +9,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 3. Request limits | KIL-179 | built 2026-12-03 |
 | 4. Rate limits | KIL-180 | built 2026-12-03 |
 | 5. Stream caps | KIL-181 | built 2026-12-03 |
-| Security headers | KIL-182 | not designed |
+| 6. Security headers | KIL-182 | designed 2026-12-03 |
 | Outbound SSRF guard | KIL-183 | not designed |
 | Per-org quotas | KIL-184 | not designed |
 | Metrics | KIL-185 | not designed |
@@ -520,3 +520,92 @@ Clients:
 - [Grafana Live set-up](https://grafana.com/docs/grafana/latest/setup-grafana/set-up-grafana-live/)
 - [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 - [Gitea: move EventSource to a SharedWorker (#12095)](https://github.com/go-gitea/gitea/pull/12095)
+
+## 6. Security headers (KIL-182)
+
+### The problem
+
+Security headers are set piecemeal, by the handlers that thought of them:
+
+| Route | CSP | nosniff | Referrer-Policy | Cache-Control | Framing |
+|---|---|---|---|---|---|
+| UI pages (`ui.rs` `secure`) | strict | ✓ | `same-origin` | `no-cache` | `DENY` and `frame-ancestors 'none'` |
+| UI hashed files | | ✓ | | `immutable` | |
+| Login pages (`auth/login.rs`) | `default-src 'none'` | | `no-referrer` | `no-store` | through the CSP |
+| API JSON | | | | `no-store` only on `/sessions` and the event streams | |
+| Blob GET (`blobs.rs`) | | | | | |
+| OIDC discovery and JWKS | | | | `public, max-age` | |
+
+HSTS is sent nowhere, even when the server serves https itself.
+
+Some API answers show a secret once (a new token, a CLI sign-in code), and nothing stops the browser's or a shared cache from keeping them. Run and log URLs name orgs, projects and branches, and nothing stops a browser from sending them to other sites as the `Referer`.
+
+Blob downloads send no `Content-Type` and no `nosniff`, so a browser would sniff the bytes, and a blob that looks like HTML would run as a page on the server's origin, with the signed-in user's cookies. Only runners get blob URLs today, so this can't be exploited yet. It can the day job files are downloadable in a browser.
+
+Nothing in Hod is meant to be embedded or opened by another site: there are no badges, sign-in uses redirects, and the UI's only `window.open` uses `noopener`.
+
+### Prior art
+
+| | HSTS | Referrer-Policy | API Cache-Control |
+|---|---|---|---|
+| GitHub | 1 year, `includeSubdomains; preload` | `origin-when-cross-origin`, stricter on some pages | `private` or `no-cache` |
+| GitLab (Omnibus NGINX) | on with https: 2 years, `includeSubdomains` off; `hsts_max_age = 0` turns it off | `strict-origin-when-cross-origin` | `no-store` on the API |
+| Grafana | off by default; 1 day when on; only over https | none | none |
+| Gitea, Forgejo | left to the proxy | none | `no-store` on private pages |
+| OWASP REST cheat sheet | | | `no-store` on every API response, plus `nosniff` and `frame-ancestors 'none'` |
+
+GitLab's docs warn that a proxy adding its own HSTS next to GitLab's sends two headers; turning GitLab's off is the fix. Browsers ignore HSTS over plain http (RFC 6797, section 8.1), so the public scheme is enough to decide.
+
+### Decisions (2026-12-03)
+
+1. **HSTS whenever `HOD_PUBLIC_URL` is https**, so it also covers TLS that ends at a proxy, with `max-age=31536000` (1 year). No `includeSubDomains` or `preload`: a self-hosted server shouldn't decide for other hosts on its domain, and an operator who wants them sets them at their proxy.
+2. **`Cache-Control: no-store` on all of `/api`**, unless the response set its own.
+3. **`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`** on every response.
+4. **On every response:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and `X-Frame-Options: DENY`. A header the handler already set is kept, so the UI's and the login pages' CSPs, the login pages' `no-referrer`, and the OIDC and UI-file cache headers win.
+5. **Blobs** are served as `application/octet-stream`, with `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`.
+
+### Settings
+
+| Variable | File | Default | |
+|---|---|---|---|
+| `HOD_HSTS_MAX_AGE` | `hsts_max_age` | `365d` | HSTS `max-age`, a duration such as `30d`; `0` turns HSTS off. Sent only when `HOD_PUBLIC_URL` is https |
+
+### How it works
+
+`headers.rs`:
+
+- `Headers::new(public_url, max_age)` builds the HSTS value once: `max-age=N` when the public URL is https and the age isn't 0, else none.
+- `layer`, an axum middleware like `limits::rate::layer`, notes whether the path starts with `/api/`, runs the request, and adds each header to the response with `entry(..).or_insert(..)`, so a handler's own value stays. `/api/` responses also get `no-store`.
+- In `lib.rs::router` it sits outside the rate limit and the request limits, so their 429s and 503s get the headers too, and inside the trace span.
+- `ui.rs` `secure` also sets COOP itself, next to its CSP.
+- `blobs::get` sets the three blob headers. Runners ignore them. S3 blobs are fetched from the bucket directly and never pass through the server, so they aren't covered: the bucket's own settings decide.
+
+### Tests
+
+- Unit (`headers.rs`): `Headers::new` with an https URL, an http URL and an age of 0; the layer on a small router: an `/api/` response gets every header and `no-store`, any other gets them without `no-store`, a handler's own CSP and `Cache-Control` stay, HSTS only when set.
+- Config: the default, `0`, other durations, a bad value naming the variable, the file value.
+- Integration (`tests/it/server.rs`), one table over every route group: health check, an API answer, a 401, an unknown API path, a UI page, the OIDC discovery document, a blob with a bad signature, and a 429 from the rate limit. Each has nosniff, Referrer-Policy, COOP, CORP and `frame-ancestors 'none'`; the API ones have `no-store`; the UI page keeps its own CSP, and OIDC its `public, max-age`.
+- Over TLS, HSTS is `max-age=31536000`; over plain http there is none.
+- A blob download is `application/octet-stream`, `attachment`, `sandbox`.
+
+### Docs
+
+`docs/content/self-hosting/configuration.md`: `HOD_HSTS_MAX_AGE`, and a "Security headers" section with what every response carries, and that a proxy in front shouldn't add its own HSTS as well, or else set `HOD_HSTS_MAX_AGE=0`.
+
+### Not in this issue
+
+- A tighter, per-route CSP for the UI: it already has its own.
+- `includeSubDomains` and `preload`: a choice for the operator's proxy.
+- `Cross-Origin-Embedder-Policy`: it would break nothing today, but adds nothing without a need for cross-origin isolation.
+- Status badges, which other sites embed: a badge route will set CORP `cross-origin` itself.
+- Headers on S3 blob downloads.
+
+### Sources
+
+- [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)
+- [OWASP REST Security Cheat Sheet: security headers](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#security-headers)
+- [OWASP Secure Headers Project](https://owasp.org/www-project-secure-headers/)
+- [GitLab: NGINX settings (HSTS, Referrer-Policy)](https://docs.gitlab.com/omnibus/settings/nginx.html)
+- [Grafana: configuration, `[security]`](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#security)
+- [RFC 6797: HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797)
+- [web.dev: security headers quick reference](https://web.dev/articles/security-headers)
