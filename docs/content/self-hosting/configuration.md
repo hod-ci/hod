@@ -114,7 +114,9 @@ A refused URL gets one fixed message, `<host> resolves to an address Hod doesn't
 
 To fetch from a git server on your own network that isn't a configured forge, allow it with `HOD_OUTBOUND_ALLOW` (`outbound_allow = [...]` in the file): by name (`git.lan`, matched exactly, and then any address it resolves to), by address or CIDR (`10.1.0.0/16`), or `private_ranges` for all of loopback and the private ranges. Cloud metadata services are never fetched from, whatever the setting says: `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200` and `192.0.0.192`.
 
-With `HTTPS_PROXY` (or `HTTP_PROXY`) set, the server only sees the proxy's address, so the proxy decides what can be reached: restrict it there.
+With `HTTPS_PROXY` (or `HTTP_PROXY`, `ALL_PROXY`) set, the server only sees the proxy's address, so the proxy decides what can be reached: restrict it there. The proxy's own name is allowed, even when it resolves to a private address.
+
+`file://` URLs, which only `HOD_GIT_PROTOCOLS=file` allows, read repositories on the server's own disk and aren't checked: don't allow `file` on a server members you don't trust can reach.
 
 Repositories on configured forges, forge APIs, sign-in providers and component registries are set by the admin and aren't checked.
 

@@ -65,14 +65,12 @@ fn v6_global(a: Ipv6Addr) -> bool {
     if let Some(v4) = embedded_v4(a) {
         return v4_global(v4);
     }
-    let s = a.segments();
     // Teredo, 2001::/32: the server's address, and the client's,
     // obfuscated (inverted).
-    if s[0] == 0x2001 && s[1] == 0 {
-        let server = Ipv4Addr::from((u32::from(s[2]) << 16) | u32::from(s[3]));
-        let client = Ipv4Addr::from(!((u32::from(s[6]) << 16) | u32::from(s[7])));
+    if let Some((server, client)) = teredo_v4(a) {
         return v4_global(server) && v4_global(client);
     }
+    let s = a.segments();
     // Outside global unicast: `::/8` (loopback, unspecified, the
     // discard prefix `100::/64`), NAT64's local-use `64:ff9b:1::/48`,
     // `fc00::/7`, `fe80::/10`, `fec0::/10`, multicast `ff00::/8`, SRv6
@@ -107,9 +105,24 @@ pub fn is_metadata(ip: IpAddr) -> bool {
         return true;
     }
     match ip {
-        IpAddr::V6(a) => embedded_v4(a).is_some_and(|v4| METADATA.contains(&IpAddr::V4(v4))),
+        IpAddr::V6(a) => {
+            let meta = |v4: Ipv4Addr| METADATA.contains(&IpAddr::V4(v4));
+            embedded_v4(a).is_some_and(meta)
+                || teredo_v4(a).is_some_and(|(s, c)| meta(s) || meta(c))
+        }
         IpAddr::V4(_) => false,
     }
+}
+
+/// The server's and the client's IPv4 address in a Teredo one,
+/// `2001::/32`.
+fn teredo_v4(a: Ipv6Addr) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let s = a.segments();
+    (s[0] == 0x2001 && s[1] == 0).then(|| {
+        let server = Ipv4Addr::from((u32::from(s[2]) << 16) | u32::from(s[3]));
+        let client = Ipv4Addr::from(!((u32::from(s[6]) << 16) | u32::from(s[7])));
+        (server, client)
+    })
 }
 
 /// An allowlist entry that isn't one.
@@ -157,6 +170,27 @@ impl Policy {
             }
         }
         Ok(policy)
+    }
+
+    /// Allows the outbound proxy named in `proxy_url` (`HTTPS_PROXY` and
+    /// the like, with or without a scheme), so its own name passes the
+    /// resolver: with a proxy, the resolver sees the proxy's name, not the
+    /// target's, and the proxy decides. An IP-literal proxy needs nothing:
+    /// clients don't resolve it. Returns the name added, if any.
+    pub fn allow_proxy(&mut self, proxy_url: &str) -> Option<String> {
+        let proxy_url = proxy_url.trim();
+        let parsed = url::Url::parse(proxy_url)
+            .ok()
+            .filter(|u| u.host().is_some())
+            .or_else(|| url::Url::parse(&format!("http://{proxy_url}")).ok())?;
+        let Some(url::Host::Domain(name)) = parsed.host() else {
+            return None;
+        };
+        let name = host_name(name)?;
+        if !self.hosts.contains(&name) {
+            self.hosts.push(name.clone());
+        }
+        Some(name)
     }
 
     /// Whether nothing beyond public addresses is allowed.

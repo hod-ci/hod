@@ -690,7 +690,14 @@ impl Config {
             env("HOD_CLIENT_IP_HEADER").or(f.client_ip_header),
         )
         .map_err(|e| e.to_string())?;
-        let outbound_allow = outbound_allow(env("HOD_OUTBOUND_ALLOW"), f.outbound_allow)?;
+        let mut outbound_allow = outbound_allow(env("HOD_OUTBOUND_ALLOW"), f.outbound_allow)?;
+        // The proxies the server's clients go through (reqwest reads these):
+        // the guard's resolver sees their names, not the targets'.
+        for var in PROXY_VARS {
+            if let Some(proxy) = env(var).filter(|v| !v.trim().is_empty()) {
+                outbound_allow.allow_proxy(&proxy);
+            }
+        }
         Ok(Config {
             listen,
             public_url,
@@ -728,6 +735,16 @@ impl Config {
         })
     }
 }
+
+/// The variables an outbound proxy is set in, as reqwest reads them.
+const PROXY_VARS: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
 
 /// What member-supplied repository URLs may reach beyond public
 /// addresses, from `HOD_OUTBOUND_ALLOW` (comma-separated) or the file's

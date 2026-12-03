@@ -1035,4 +1035,18 @@ fn outbound_allow_is_empty_by_default_and_takes_cidrs_names_and_private_ranges()
     let c = Config::load(Some(&file), env(&vars)).unwrap();
     assert!(!c.outbound_allow.allows_addr(ip("10.9.9.9")));
     let _ = std::fs::remove_dir_all(dir);
+
+    // The proxies' own names pass the resolver: with a proxy, it decides.
+    let c = with(&[
+        ("HTTPS_PROXY", "http://Proxy.Corp:3128"),
+        ("http_proxy", "egress.lan:8080"),
+        ("ALL_PROXY", "socks5://10.0.0.9:1080"),
+    ])
+    .unwrap();
+    assert!(c.outbound_allow.allows_host("proxy.corp"));
+    assert!(c.outbound_allow.allows_host("egress.lan"));
+    assert!(
+        !c.outbound_allow.allows_addr(ip("10.0.0.9")),
+        "literals skip the resolver"
+    );
 }

@@ -681,7 +681,9 @@ In hod-git, `Http` gets an optional guard. With one, gix's reqwest client gets i
 
 In `git/fetch.rs`, `Git::guarded(guard)` sets it, and `trigger.rs` passes one when the URL isn't on a configured forge (`on_forge` is `None`), for runs and for schedule checks. `check_url` runs the guard's `check_url` on http(s) URLs. Each fetch gets a fresh guard, so its refusal note is its own; when a connect, ref listing or fetch fails and the guard noted a refusal, the error is the refusal's fixed text, not gix's.
 
-With `HTTPS_PROXY` set, the resolver sees the proxy's name, not the target's, so the proxy decides, as in Gitea. The docs say so.
+With `HTTPS_PROXY` set, the resolver sees the proxy's name, not the target's, so the proxy decides, as in Gitea. reqwest resolves the proxy's name through the guard too, so config adds the names in `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` (either case) to the policy's allowed names; an IP-literal proxy skips the resolver (review, 2026-12-03). The docs say so.
+
+`file://` URLs, which only `HOD_GIT_PROTOCOLS=file` allows (tests use it), run git-upload-pack on the server and aren't guarded; the docs warn against allowing `file` on a shared server.
 
 ### Tests
 

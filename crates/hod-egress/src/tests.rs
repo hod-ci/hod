@@ -172,6 +172,41 @@ fn allowlist() {
 }
 
 #[test]
+fn proxies() {
+    let mut p = Policy::default();
+    assert_eq!(
+        p.allow_proxy("http://Proxy.Corp:3128/"),
+        Some("proxy.corp".into())
+    );
+    assert_eq!(p.allow_proxy("egress.lan:8080"), Some("egress.lan".into()));
+    assert_eq!(
+        p.allow_proxy("socks5h://user:pw@socks.lan"),
+        Some("socks.lan".into())
+    );
+    assert_eq!(p.allow_proxy("http://10.0.0.9:3128"), None);
+    assert_eq!(p.allow_proxy("http://[fd00::1]:3128"), None);
+    assert_eq!(p.allow_proxy("proxy.corp"), Some("proxy.corp".into()));
+    assert_eq!(
+        p.entries().collect::<Vec<_>>(),
+        ["proxy.corp", "egress.lan", "socks.lan"]
+    );
+    assert!(!p.allows_addr(ip("10.0.0.9")));
+}
+
+#[test]
+fn teredo_metadata() {
+    let wide = Policy::parse(&["::/0"]).unwrap();
+    // Server 169.254.169.254; client 169.254.169.254, inverted.
+    for a in [
+        "2001:0:a9fe:a9fe::ffff:ffff",
+        "2001:0:808:808:0:0:5601:5601",
+    ] {
+        assert!(is_metadata(ip(a)), "{a}");
+        assert!(!wide.allows_addr(ip(a)), "{a}");
+    }
+}
+
+#[test]
 fn literal_urls() {
     let guard = Policy::default().guard();
     for u in [
