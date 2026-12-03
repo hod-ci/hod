@@ -46,3 +46,7 @@ hod run list -o json        # this project's runs, as the REST API's JSON (-o ya
 Outside a checkout, a command that needs a run offers a list of recent ones on a terminal, and when piped says which to pass; it never waits for input.
 
 `hod run trigger` asks the server for a manual run. The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch. `hod login` saves the server and its token (mode 0600) and makes it the current server; `hod logout` forgets it. `--server` or `HOD_SERVER`, and `HOD_TOKEN`, win over what's saved, so CI sets those instead. Scripts can log in with `echo $TOKEN | hod login URL --with-token`.
+
+## Reporting a vulnerability
+
+Report vulnerabilities in Hod privately, as [SECURITY.md](https://github.com/hod-ci/hod/blob/main/SECURITY.md) describes, not in a public issue. A Hod server doesn't serve a `/.well-known/security.txt` of its own: the admin is the contact for their install, so serve one at your proxy if you want one.

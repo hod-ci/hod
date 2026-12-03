@@ -88,7 +88,7 @@ The user docs in `docs/content/` are also a site: `just docs-dev` serves it loca
 
 ## Feedback and contributing
 
-Tell us what was hard to express with the **Pipeline format** [issue template](https://github.com/hod-ci/hod/issues/new/choose). To build Hod and work on it, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Tell us what was hard to express with the **Pipeline format** [issue template](https://github.com/hod-ci/hod/issues/new/choose). To build Hod and work on it, see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md); please don't open a public issue.
 
 ## License
 
