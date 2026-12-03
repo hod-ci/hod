@@ -332,20 +332,20 @@ impl Api {
     /// Sends a request; a failed response becomes an error that says how to
     /// fix it.
     pub(crate) fn request(&self, req: RequestBuilder) -> Result<Response> {
-        let resp = req
-            .send()
-            .map_err(|e| {
-                let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
-                let mut msg = format!("{server}: {e}");
-                if e.is_connect() || e.is_timeout() {
-                    msg.push_str(&format!(
-                        "\n  is the server running? (this server came from {})",
-                        self.from
-                    ));
-                }
-                msg
-            })
-            .map_err(anyhow::Error::msg)?;
+        let (client, req) = req.build_split();
+        let req = req?;
+        // A read refused for a moment (429, or 503 when the server is
+        // busy) is sent once more after a short Retry-After.
+        let again = (req.method() == reqwest::Method::GET)
+            .then(|| req.try_clone())
+            .flatten();
+        let mut resp = self.execute(&client, req)?;
+        if let Some(again) = again
+            && let Some(wait) = short_retry_after(&resp)
+        {
+            std::thread::sleep(wait);
+            resp = self.execute(&client, again)?;
+        }
         if resp.status().is_success() {
             return Ok(resp);
         }
@@ -357,6 +357,46 @@ impl Api {
         }
         Err(anyhow::Error::msg(msg))
     }
+
+    /// Sends `req`; a failed connection becomes an error that says where
+    /// the server came from.
+    fn execute(&self, client: &Client, req: reqwest::blocking::Request) -> Result<Response> {
+        client
+            .execute(req)
+            .map_err(|e| {
+                let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+                let mut msg = format!("{server}: {e}");
+                if e.is_connect() || e.is_timeout() {
+                    msg.push_str(&format!(
+                        "\n  is the server running? (this server came from {})",
+                        self.from
+                    ));
+                }
+                msg
+            })
+            .map_err(anyhow::Error::msg)
+    }
+}
+
+/// The longest `Retry-After` a read waits out by itself.
+const RETRY_WAIT: Duration = Duration::from_secs(10);
+
+/// How long to wait before sending a refused read again: its
+/// `Retry-After` in seconds, for a 429 or 503 that asks for at most
+/// [`RETRY_WAIT`].
+fn short_retry_after(resp: &Response) -> Option<Duration> {
+    if !matches!(resp.status().as_u16(), 429 | 503) {
+        return None;
+    }
+    let seconds: u64 = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(Duration::from_secs(seconds)).filter(|d| *d <= RETRY_WAIT)
 }
 
 /// A failed response as a message: the problem's detail when the server sent
@@ -369,3 +409,6 @@ pub(crate) fn error(resp: Response) -> String {
         Err(_) => format!("{status}: {}", text.trim()),
     }
 }
+
+#[cfg(test)]
+mod tests;
