@@ -536,6 +536,11 @@ async fn set(
     // the same components without pins keep them, so rotating a value
     // with its --component doesn't lose them.
     let pins = match (&req.components, req.pins) {
+        (Some(cs), Some(p)) if cs.is_empty() && !p.is_empty() => {
+            return Err(ApiError::bad_request(
+                "pins come with the components they pin: an empty components list takes none",
+            ));
+        }
         (Some(cs), _) if cs.is_empty() => PinChange::Set(Default::default()),
         (_, Some(p)) if p.is_empty() => PinChange::Set(p),
         (Some(_), Some(p)) => {

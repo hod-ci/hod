@@ -3123,8 +3123,8 @@ export interface components {
        * @description The values steps running those components may give their inputs,
        *     by input name (`{"registry": ["https://npm.acme.internal/"]}`); each
        *     value exactly, several allowed. A component's destination inputs
-       *     with no pin take only their default. Empty for none; needs
-       *     `components` in the same request. Absent: the current ones stay
+       *     with no pin take only their default. Empty for none; others need
+       *     non-empty `components` in the same request. Absent: the current ones stay
        *     (none, for a new secret), unless `components` names other
        *     components than now, which clears them.
        */

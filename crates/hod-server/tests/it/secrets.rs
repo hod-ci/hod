@@ -623,6 +623,13 @@ async fn pins_come_and_go_with_the_seal() {
     )
     .await;
     assert!(e.contains("give components too"), "{e}");
+    // Nor with an empty list of them: refused, not dropped.
+    let e = put(
+        serde_json::json!({"components": [], "pins": {"registry": ["https://a/"]}}),
+        400,
+    )
+    .await;
+    assert!(e.contains("an empty components list takes none"), "{e}");
     for (pins, why) in [
         (serde_json::json!({"1x": ["a"]}), "isn't an input name"),
         (serde_json::json!({"registry": []}), "one to 32 values"),
