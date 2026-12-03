@@ -181,10 +181,43 @@ html.dark {
   line-height: 20px;
 }
 
+/* Search: the first thing in the sidebar (theme/index.tsx), full width, and
+   it stays put while the page list scrolls under it. */
+.hod-sidebar-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: -4px 0 16px;
+  padding: 4px 0 8px;
+  background: var(--rp-c-bg);
+}
+
 .rp-search-button {
+  width: 100%;
+  height: 34px;
   border: 1px solid var(--rp-c-divider-light);
   border-radius: 8px;
   background: var(--rp-c-bg-soft);
+  backdrop-filter: none;
+}
+
+.rp-search-button__icon {
+  font-size: 16px;
+  color: var(--rp-c-text-3);
+}
+
+.rp-search-button__word {
+  color: var(--rp-c-text-3);
+  font-weight: 400;
+}
+
+/* In the drawer on phones too, the full box rather than Rspress's icon. */
+.hod-sidebar-search .rp-search-button {
+  display: flex;
+}
+
+.hod-sidebar-search .rp-search-button--mobile {
+  display: none;
 }
 
 .rp-search-button__hotkey {
@@ -374,4 +407,9 @@ html.dark {
 
 .rp-prev-next-page__item:hover {
   border-color: var(--rp-c-brand);
+}
+
+/* Search left the top bar; nothing is left for this divider to separate. */
+.rp-nav__others .rp-nav-menu__divider {
+  display: none;
 }
