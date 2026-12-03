@@ -150,7 +150,7 @@ Each entry is a preset name or a map:
 | `paths` | list | Directories to keep. Expanded in the job's environment, so `$HOME` and the image's variables work, and `~/` is `$HOME/`. A relative path is inside the workspace |
 | `key_files` | list of globs | Files whose contents make the key, such as lock files |
 
-The presets are `npm`, `pip`, `go` and `rust` (cargo's registry and git checkouts). `hod plan --expand` shows what a preset becomes. Without an entry for the key, the newest entry of the same paths, job and image is restored, and a new one is saved when the job succeeds. Tag runs don't use the dependency cache.
+The presets are `npm`, `pip`, `go` and `rust` (cargo's registry and git checkouts). `hod plan --expand` shows what a preset becomes. Without an entry for the key, the newest entry of the same paths, job and image is restored, and a new one is saved when the job succeeds. Tag runs, and jobs that hold a secret, an identity or `push:`, don't use the dependency cache or the step cache: they build from scratch, so nothing another job wrote reaches what they release.
 
 ```yaml
 version: 0

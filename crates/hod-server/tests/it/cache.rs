@@ -16,7 +16,7 @@ use hod_server::testing::{GitRepo, TestOptions, TestServer};
 use hod_server::trigger::{self, Source, Started};
 use sha2::{Digest, Sha256};
 
-use crate::runners::Runner;
+use crate::runners::{Runner, assigned};
 
 const PIPELINE: &str = r#"version: 0
 on: [push, pull_request]
@@ -40,12 +40,16 @@ impl Fixture {
     }
 
     async fn with(name: &str, cache: CacheSettings) -> Option<Fixture> {
+        Fixture::of(name, cache, PIPELINE).await
+    }
+
+    async fn of(name: &str, cache: CacheSettings, pipeline: &str) -> Option<Fixture> {
         let s = TestServer::start_opts(TestOptions {
             cache,
             ..Default::default()
         })
         .await?;
-        let repo = GitRepo::new(name, &[(".hod/pipeline.yaml", PIPELINE)]);
+        let repo = GitRepo::new(name, &[(".hod/pipeline.yaml", pipeline)]);
         Some(Fixture {
             s,
             repo,
@@ -344,6 +348,53 @@ async fn tag_runs_get_no_cache() {
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
     let err = commit(&r, &a, &key(2), &blob).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument); // not its own upload either
+}
+
+#[tokio::test]
+async fn jobs_holding_credentials_get_no_cache() {
+    // `push:` is a credential outside pull requests; secrets and identity
+    // count the same (hod_pipeline::holds_credentials).
+    let pipeline = r#"version: 0
+on: [push, pull_request]
+jobs:
+  build:
+    steps: [{run: make}]
+  release:
+    steps: [{run: make release, push: [refs/tags/v*]}]
+"#;
+    let Some(f) = Fixture::of("cache-credentialed", CacheSettings::default(), pipeline).await
+    else {
+        return;
+    };
+    let r = Runner::register(&f.s, &["linux"]).await;
+    f.on_main().await;
+    let mut both = assigned(&r.sync(&[], 2).await);
+    assert_eq!(both.len(), 2);
+    let (a, b) = (both.remove(0), both.remove(0));
+    let name = |a: &rp::JobAssignment| a.job.as_option().unwrap().name.clone();
+    let (build, release) = if name(&a) == "build" { (a, b) } else { (b, a) };
+    assert_eq!(name(&release), "release");
+    assert_eq!(scopes(&build), (MAIN.into(), vec![MAIN.into()]));
+    let blob = f.upload(&r, &build, "x").await;
+    assert!(commit(&r, &build, &key(1), &blob).await.unwrap());
+
+    // The release job restores nothing the build job wrote, and stores nothing.
+    assert!(release.cache.is_unset());
+    let err = lookup(&r, &release, &key(1)).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    assert!(err.message.unwrap_or_default().contains("from scratch"));
+    let err = r
+        .job(&release)
+        .prepare_upload(rp::PrepareUploadRequest {
+            job_id: release.job_id.clone(),
+            kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
+            size: 1,
+            sha256: "0".repeat(64),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
 }
 
 #[tokio::test]

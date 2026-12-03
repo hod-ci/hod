@@ -216,6 +216,9 @@ pub struct NewJob {
     /// It runs alone on its runner: it has secrets and may run on the host
     /// (secrets.md, phase S5).
     pub alone: bool,
+    /// It holds credentials in its run (a secret, an identity, or `push:`
+    /// outside pull requests), so it uses no cache (KIL-197).
+    pub credentialed: bool,
 }
 
 /// A run to create.
@@ -922,11 +925,11 @@ impl RunTx {
                                      matrix_of, matrix_index, fail_fast, max_parallel,
                                      concurrency_group, concurrency_policy, retry_running,
                                      timeout_ms, alone, status, result, reason_code, reason,
-                                     finished_at, post_ms)
+                                     finished_at, post_ms, credentialed)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,
                            $17, $18, CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
                            $14, $15, coalesce($16, ''),
-                           CASE WHEN $14::text IS NULL THEN NULL ELSE hod_now() END, $19)"#,
+                           CASE WHEN $14::text IS NULL THEN NULL ELSE hod_now() END, $19, $20)"#,
                 org,
                 Uuid::now_v7(),
                 id,
@@ -945,7 +948,8 @@ impl RunTx {
                 error.as_ref().map(|e| e.reason.as_str()),
                 job.timeout_ms,
                 job.alone,
-                job.post_ms
+                job.post_ms,
+                job.credentialed
             )
             .execute(&mut *self.tx)
             .await?;

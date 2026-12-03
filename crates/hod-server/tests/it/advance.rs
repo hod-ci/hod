@@ -75,7 +75,7 @@ async fn plan_src(store: &Store, org: OrgId, branch: &str, src: &'static str) ->
         git_ref: event.r#ref.clone(),
         event: event.encode_to_vec(),
         pipeline_ir: p.ir.encode_to_vec(),
-        jobs: hod_server::trigger::new_jobs(&p.ir),
+        jobs: hod_server::trigger::new_jobs(&p.ir, &event),
     };
     advance::plan_run(store, org, run).await.unwrap()
 }
@@ -675,7 +675,7 @@ async fn plan_in(
         .await
         .unwrap()
         .0;
-    let mut jobs = hod_server::trigger::new_jobs(&p.ir);
+    let mut jobs = hod_server::trigger::new_jobs(&p.ir, &event);
     let group = hod_server::trigger::with_groups(&p.ir, &event, &project.name, None, &mut jobs);
     let run = NewRun {
         project_id: project.id,

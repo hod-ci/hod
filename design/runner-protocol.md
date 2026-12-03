@@ -177,10 +177,12 @@ An upload URL accepts one content only: `PrepareUpload` takes the blob's size an
 | Push or manual run on another branch `B` | `refs/heads/B` | `refs/heads/B`, then the default branch's |
 | Pull request `N`, from a fork or not | `refs/pull/N` | `refs/pull/N`, then the default branch's |
 | Tag, or any other trigger | nothing | nothing |
+| A job holding a secret, an identity, or `push:` (outside pull requests), in any run | nothing | nothing |
 
 - Only runs on the default branch write its scope. A pull request whose head branch is called `main` still writes `refs/pull/N`.
 - A manual run without a ref runs the default branch, so it writes the default branch's scope. Only users who may trigger runs can do this.
 - Tag runs use no cache, so releases are built from scratch (SLSA L3: one build must not be able to inject entries into another's cache). Unknown triggers are refused the same way, so a new trigger has no cache until it's given a row here.
+- **A job that holds credentials builds from scratch** (KIL-197). Any job of a branch writes its scope, and the server can't check what an entry holds, only its blob's prefix and size. So a compromised low-trust job on the default branch could plant a dependency or step cache entry that the release job, which holds the publishing token, then restores and runs: TanStack's 2026 compromise went this way. Which jobs hold credentials is decided from the pipeline when the run is planned (`jobs.credentialed`, `hod_pipeline::holds_credentials`), whether or not the steps' `if:` would let them run.
 - Without `JobAssignment.cache`, the runner runs with caching off; the server also refuses that job's cache lookups, commits and uploads.
 
 Scopes live inside an org and project ([ADR-0011](adr/0011-multi-org.md)). Retention is the server's: entries unused for 7 days are deleted, and each scope has a size cap (10 GiB by default) that evicts that scope's least recently used entries, so a pull request can only evict its own.

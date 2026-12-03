@@ -249,7 +249,7 @@ cache:
 - It is restored just before the first step that runs: a job whose steps all hit the step cache restores nothing. It never skips work; the step cache does that (`cache.inputs` on a step).
 - Restoring is best effort: a miss or a failed download only makes the job slower. Only the declared paths are restored.
 - On the host executor only paths inside the workspace are cached; the host keeps its own caches.
-- It shares the step cache's scopes and retention, and tag runs don't use it ([runner-protocol.md](runner-protocol.md), section 8).
+- It shares the step cache's scopes and retention. Tag runs don't use it, and nor do jobs that hold a secret, an identity or `push:` ([runner-protocol.md](runner-protocol.md), section 8).
 
 **`annotate: tsc`** (not built yet) applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
 

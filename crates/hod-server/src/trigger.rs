@@ -290,7 +290,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         (None, None) => None,
     };
     let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
-    let mut jobs = new_jobs(&pipeline_ir);
+    let mut jobs = new_jobs(&pipeline_ir, &event);
     let group = with_groups(
         &pipeline_ir,
         &event,
@@ -509,10 +509,11 @@ fn project_name(full_name: &str) -> String {
     }
 }
 
-/// The jobs of a run of `ir`, to create `pending`. Their needs name jobs,
-/// with each matrix expanded into its instances, so a job waits for every
-/// instance of a matrix it needs.
-pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
+/// The jobs of a run of `ir` for `event`, to create `pending`. Their needs
+/// name jobs, with each matrix expanded into its instances, so a job waits
+/// for every instance of a matrix it needs.
+pub fn new_jobs(ir: &ir::Pipeline, event: &ir::Event) -> Vec<NewJob> {
+    let pull_request = event.pull_request.is_set();
     let mut instances: std::collections::HashMap<&str, Vec<&str>> = Default::default();
     for j in &ir.jobs {
         instances
@@ -551,6 +552,8 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
                 // Host jobs share the runner's OS user: one with secrets
                 // runs alone (secrets.md, phase S5).
                 alone: hod_pipeline::has_secrets(j) && hod_pipeline::may_run_on_host(j),
+                // It restores no cache another job could have written.
+                credentialed: hod_pipeline::holds_credentials(j, pull_request),
             }
         })
         .collect()

@@ -792,6 +792,23 @@ fn identity_grants_expand_from_the_job_into_every_step() {
 }
 
 #[test]
+fn credentials_are_secrets_identity_and_push_outside_pull_requests() {
+    let src = "version: 0\non: [push]\njobs:\n  secret:\n    steps: [{run: x, secrets: [NPM_TOKEN]}]\n  identity:\n    steps: [{run: x, identity: {audience: sts.amazonaws.com}}]\n  push:\n    steps: [{run: x, push: [refs/tags/v*]}]\n  none:\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let holds = |name: &str, pr: bool| {
+        let job = p.ir.jobs.iter().find(|j| j.name == name).unwrap();
+        hod_pipeline::holds_credentials(job, pr)
+    };
+    for pr in [false, true] {
+        assert!(holds("secret", pr));
+        assert!(holds("identity", pr));
+        assert!(!holds("none", pr));
+    }
+    assert!(holds("push", false));
+    assert!(!holds("push", true), "pull requests get no push token");
+}
+
+#[test]
 fn secret_grants_expand_from_the_job_into_every_step() {
     let src = "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [x, y]}\n    secrets: [NPM_TOKEN, {name: SLACK, env: SLACK_TOKEN}]\n    steps:\n      - run: x\n      - run: y\n        secrets: [DEPLOY_KEY, {name: NPM_TOKEN, env: NODE_AUTH_TOKEN}]\n  b:\n    steps: [{run: z}]\n";
     let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));

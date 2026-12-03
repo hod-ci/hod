@@ -47,6 +47,8 @@ pub struct CacheContext {
     pub event: Vec<u8>,
     /// The project's default branch.
     pub default_branch: String,
+    /// The job holds credentials in its run, so it uses no cache.
+    pub credentialed: bool,
 }
 
 /// A stored entry.
@@ -99,7 +101,8 @@ impl Store {
     /// The run context of `job`, if the job exists.
     pub async fn cache_context(&self, org: OrgId, job: Uuid) -> Result<Option<CacheContext>> {
         let row = sqlx::query!(
-            r#"SELECT r.project_id, j.name, r.trigger, r.ref, r.event, p.default_branch
+            r#"SELECT r.project_id, j.name, r.trigger, r.ref, r.event, p.default_branch,
+                      j.credentialed
                FROM jobs j
                JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
                JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
@@ -116,6 +119,7 @@ impl Store {
             git_ref: r.r#ref,
             event: r.event,
             default_branch: r.default_branch,
+            credentialed: r.credentialed,
         }))
     }
 

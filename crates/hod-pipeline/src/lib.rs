@@ -206,6 +206,13 @@ pub fn has_secrets(job: &ir::Job) -> bool {
         .any(|s| !s.secrets.is_empty() || !s.identities.is_empty())
 }
 
+/// Whether `job` holds credentials in a run: a secret, an OIDC identity,
+/// or `push:` (which pull requests never get). Such a job uses no cache:
+/// another job could have written what it would restore (KIL-197).
+pub fn holds_credentials(job: &ir::Job, pull_request: bool) -> bool {
+    has_secrets(job) || (!pull_request && job.steps.iter().any(|s| !s.push.is_empty()))
+}
+
 /// The name a granted secret's file has in `$HOD_SECRETS`: the secret's
 /// own name, or, for a template's grant that the caller mapped to one of
 /// its secrets, the template's name for it.

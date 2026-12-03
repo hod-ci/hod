@@ -104,7 +104,14 @@ pub fn access(trigger: &str, git_ref: &str, event: &ir::Event, default_branch: &
     Access::On { write: own, read }
 }
 
-/// A job's project and cache access, from its stored run.
+/// Why a job that holds credentials gets no cache.
+pub const CREDENTIALED: &str =
+    "jobs holding secrets, identity or push build from scratch, with no cache";
+
+/// A job's project and cache access, from its stored run. A job that holds
+/// credentials gets none: any job of its branch could have written what it
+/// would restore, and a compromised one could plant code there for the
+/// release job to run (KIL-197). Tag runs already get none.
 pub(crate) async fn job_access(
     app: &App,
     org: OrgId,
@@ -117,7 +124,11 @@ pub(crate) async fn job_access(
         .ok_or_else(|| format!("no job {job}"))?;
     let event = ir::Event::decode_from_slice(&ctx.event)
         .map_err(|e| format!("the run's event is unreadable: {e}"))?;
-    let a = access(&ctx.trigger, &ctx.git_ref, &event, &ctx.default_branch);
+    let a = if ctx.credentialed {
+        Access::Off(CREDENTIALED)
+    } else {
+        access(&ctx.trigger, &ctx.git_ref, &event, &ctx.default_branch)
+    };
     Ok((ctx.project_id, a))
 }
 
