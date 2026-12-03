@@ -8,7 +8,7 @@ use super::{Api, Server};
 
 /// A server that gives each answer in `answers` to one connection in turn,
 /// and returns the request lines it saw.
-fn serve(answers: Vec<String>) -> (Api, std::thread::JoinHandle<Vec<String>>) {
+pub(crate) fn serve(answers: Vec<String>) -> (Api, std::thread::JoinHandle<Vec<String>>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let t = std::thread::spawn(move || {
@@ -35,7 +35,7 @@ fn serve(answers: Vec<String>) -> (Api, std::thread::JoinHandle<Vec<String>>) {
 }
 
 /// An HTTP/1.1 answer that closes the connection.
-fn answer(status: &str, headers: &str, body: &str) -> String {
+pub(crate) fn answer(status: &str, headers: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\n{headers}connection: close\r\ncontent-length: {}\r\n\r\n{body}",
         body.len()
@@ -43,7 +43,7 @@ fn answer(status: &str, headers: &str, body: &str) -> String {
 }
 
 /// A 429 that asks to wait `seconds`.
-fn limited(seconds: u32) -> String {
+pub(crate) fn limited(seconds: u32) -> String {
     answer(
         "429 Too Many Requests",
         &format!("retry-after: {seconds}\r\ncontent-type: application/problem+json\r\n"),

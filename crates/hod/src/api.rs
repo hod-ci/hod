@@ -387,7 +387,7 @@ const RETRY_WAIT: Duration = Duration::from_secs(10);
 /// How long to wait before sending a refused read again: its
 /// `Retry-After` in seconds, for a 429 or 503 that asks for at most
 /// [`RETRY_WAIT`].
-fn short_retry_after(resp: &Response) -> Option<Duration> {
+pub(crate) fn short_retry_after(resp: &Response) -> Option<Duration> {
     if !matches!(resp.status().as_u16(), 429 | 503) {
         return None;
     }
@@ -414,4 +414,4 @@ pub(crate) fn error(resp: Response) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

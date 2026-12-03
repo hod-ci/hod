@@ -10,7 +10,7 @@ use clap_complete::engine::ArgValueCandidates;
 use hod_api::{Job, JobStatus, LOG_END_EVENT, LOG_EVENT, LogText, Run, RunResult, RunStatus};
 use reqwest::blocking::Response;
 
-use crate::api::{Api, ServerArgs, error};
+use crate::api::{Api, ServerArgs, error, short_retry_after};
 use crate::output::{print_out, run_state};
 use crate::runs::RunArg;
 use crate::{Result, context};
@@ -219,6 +219,8 @@ impl LogStream {
         let mut partial = String::new();
         let mut failures = 0;
         loop {
+            // How long to wait before reconnecting.
+            let mut wait = Duration::from_secs(1);
             let mut req = self.api.stream(&self.path);
             if let Some(id) = &last_id {
                 req = req.header("last-event-id", id);
@@ -231,6 +233,12 @@ impl LogStream {
                         Err(e) => e.to_string(),
                     }
                 }
+                // Too many streams open (or requests sent) for now: wait
+                // as asked, if that is short, and reconnect.
+                Ok(resp) if let Some(after) = short_retry_after(&resp) => {
+                    wait = after.max(wait);
+                    error(resp)
+                }
                 Ok(resp) if resp.status().is_client_error() => {
                     return Err(anyhow::Error::msg(error(resp)));
                 }
@@ -241,7 +249,7 @@ impl LogStream {
             if failures >= 30 {
                 return Err(anyhow::anyhow!("following {}'s log: {err}", self.job));
             }
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(wait);
         }
     }
 
@@ -332,6 +340,28 @@ mod tests {
         assert!(!picks("test", "tests/unit", None));
         assert!(!picks("test", "testing", None));
         assert!(!picks("test/u", "test/unit", None));
+    }
+
+    #[test]
+    fn a_follower_refused_for_a_moment_reconnects() {
+        use crate::api::tests::{answer, limited, serve};
+        let end =
+            format!("event: {LOG_END_EVENT}\ndata: {{\"attempt\":1,\"result\":\"passed\"}}\n\n");
+        let (api, t) = serve(vec![
+            limited(1),
+            answer("200 OK", "content-type: text/event-stream\r\n", &end),
+        ]);
+        let start = std::time::Instant::now();
+        LogStream {
+            api,
+            path: "/log/stream".into(),
+            job: "build".into(),
+            width: 5,
+        }
+        .follow()
+        .unwrap();
+        assert!(start.elapsed() >= Duration::from_secs(1), "it waited");
+        assert_eq!(t.join().unwrap().len(), 2);
     }
 
     #[test]
