@@ -45,8 +45,6 @@ pub struct Limits {
     /// How long an ordinary request may take to answer
     /// (`HOD_REQUEST_TIMEOUT`).
     pub request_timeout: Duration,
-    /// What the runner protocol gets on top of its long poll.
-    pub runner_margin: Duration,
     /// Requests in flight for the API, UI, auth and OIDC
     /// (`HOD_MAX_REQUESTS`).
     pub max_requests: usize,
@@ -97,7 +95,6 @@ impl Default for Limits {
             h2_max_streams: 100,
             write_stall: Duration::from_secs(60),
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
-            runner_margin: Duration::from_secs(30),
             max_requests: DEFAULT_MAX_REQUESTS,
             max_runner_requests: DEFAULT_MAX_RUNNER_REQUESTS,
             max_webhook_requests: DEFAULT_MAX_WEBHOOK_REQUESTS,

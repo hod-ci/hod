@@ -321,10 +321,7 @@ pub fn router(app: Arc<App>) -> Router {
     use hod_runner_proto::connect::hod::runner::v1::RunnerServiceExt;
     let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
     let client_ip = app.client_ip.clone();
-    let pools = Arc::new(limits::request::Pools::new(
-        &app.limits,
-        app.runner.long_poll,
-    ));
+    let pools = Arc::new(limits::request::Pools::new(&app.limits));
     let runner_limits = connectrpc::Limits::default()
         .with_max_message_size(limits::RUNNER_MAX_MESSAGE)
         .with_max_request_body_size(limits::RUNNER_MAX_MESSAGE);

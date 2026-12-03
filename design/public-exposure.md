@@ -229,6 +229,7 @@ At start-up the server raises its soft `RLIMIT_NOFILE` to the hard limit. If tha
 
 - Connections per IP (KIL-180).
 - PROXY protocol (KIL-188).
+- GOAWAY when an idle HTTP/2 connection closes. The guard fails the connection's read, so a request sent just as it closes is reset rather than refused cleanly; a clean close needs hyper's graceful shutdown per connection, which axum-server doesn't expose (KIL-217).
 - `TCP_USER_TIMEOUT` for peers that vanish under a quiet stream; the HTTP/2 ping covers HTTP/2, and the event streams' 15 s keep-alives eventually fill the send buffer on HTTP/1.
 
 ### Sources
@@ -268,7 +269,7 @@ tower and tower-http: `TimeoutLayer` (empty-bodied 408 by default), `Concurrency
 ### Decisions (2026-12-03)
 
 1. **Three in-flight pools:** the runner protocol, forge webhooks, and everything else. A webhook flood or a busy UI can't stop jobs from moving, and runners can't starve the UI.
-2. **The deadline runs until the response headers,** so event streams and downloads aren't cut, and their slot is freed once headers go out. Blob uploads and git are exempt: they are bounded by the body idle timeout instead.
+2. **The deadline runs until the response headers,** so event streams and downloads aren't cut, and their slot is freed once headers go out. Blob uploads and git are exempt: they are bounded by the body idle timeout instead. The runner protocol has no deadline (review, 2026-12-03): a deadline drops the handler where it is, and a `Sync` dropped after it leased a job would lose the lease until it expires. Its long poll ends by itself, and the runner times out its own calls. Elsewhere a timed-out request is like a dropped connection: writes run in transactions, but one that committed may still answer 503.
 3. **503 problem+json for both,** with `code` `overloaded` (and `Retry-After: 1`) or `timeout`, as Go and Envoy do. Not 408, which blames the client.
 4. **The deadline and the caps are configurable;** the body idle timeout and size limits are constants.
 
@@ -276,7 +277,7 @@ tower and tower-http: `TimeoutLayer` (empty-bodied 408 by default), `Concurrency
 
 | Variable | File | Default | |
 |---|---|---|---|
-| `HOD_REQUEST_TIMEOUT` | `request_timeout` | `30s` | How long an ordinary request may take to answer. Not blob uploads or git. The runner protocol gets its long poll plus 30 s |
+| `HOD_REQUEST_TIMEOUT` | `request_timeout` | `30s` | How long an ordinary request may take to answer. Not blob uploads, git or the runner protocol |
 | `HOD_MAX_REQUESTS` | `max_requests` | `256` | Requests in flight for the API, UI, auth and OIDC |
 | `HOD_MAX_RUNNER_REQUESTS` | `max_runner_requests` | `512` | The same for the runner protocol; each connected runner holds one during its long poll |
 | `HOD_MAX_WEBHOOK_REQUESTS` | `max_webhook_requests` | `64` | The same for forge webhooks |
@@ -298,7 +299,7 @@ Constants:
 - `classify(method, path)`: the runner service's path is **runner**; `POST` to `/api/v1/orgs/{org}/webhooks/{github,gitlab,forgejo}` is **webhook**; `/blobs/`, `/git/`, `/healthz` and `/readyz` are **exempt**; everything else is **general**.
 - One middleware, inside `client_ip` and the trace layer, so rejections are logged with the address. It takes a permit from the class's semaphore without waiting (503 `overloaded` if none), then runs the request under the class's deadline (503 `timeout`).
 - `ApiError` gains an optional `Retry-After` and an `unavailable` constructor.
-- `RequestBodyTimeoutLayer` (tower-http's `timeout` feature) on the whole router. Its clock runs only while the body is read, so backpressure from the forge during a push doesn't trip it.
+- `QuietBody` wraps every request body: it fails after the body idle timeout without a frame, its clock running only while the body is read, so backpressure from the forge during a push doesn't trip it. It is tower-http's `TimeoutBody`, but passing on the body's size and end, which `TimeoutBody` hides.
 
 ### Tests
 

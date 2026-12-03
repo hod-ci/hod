@@ -6,8 +6,17 @@
 //! in the pool: an event stream or a download answers at once and then
 //! holds neither. Blob uploads and the git proxy answer only after the
 //! whole body, so they are exempt, bounded by the body timeout instead.
+//!
+//! A deadline drops the handler where it is, as a client that disconnects
+//! does: writes run in transactions, but one that committed may still
+//! answer 503. The runner protocol has no deadline, so a lease is never
+//! made and then lost: its long poll ends by itself, and the runner times
+//! out its own calls.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -16,6 +25,7 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::Semaphore;
+use tokio::time::Sleep;
 
 use super::Limits;
 use crate::api::ApiError;
@@ -74,11 +84,11 @@ fn is_webhook(path: &str) -> bool {
 /// One pool: its slots and its deadline.
 struct Pool {
     slots: Arc<Semaphore>,
-    deadline: Duration,
+    deadline: Option<Duration>,
 }
 
 impl Pool {
-    fn new(size: usize, deadline: Duration) -> Self {
+    fn new(size: usize, deadline: Option<Duration>) -> Self {
         Pool {
             slots: Arc::new(Semaphore::new(size)),
             deadline,
@@ -95,13 +105,12 @@ pub(crate) struct Pools {
 }
 
 impl Pools {
-    /// The pools for `limits`; the runner protocol's deadline covers its
-    /// `long_poll`.
-    pub(crate) fn new(limits: &Limits, long_poll: Duration) -> Self {
+    /// The pools for `limits`.
+    pub(crate) fn new(limits: &Limits) -> Self {
         Pools {
-            general: Pool::new(limits.max_requests, limits.request_timeout),
-            runner: Pool::new(limits.max_runner_requests, long_poll + limits.runner_margin),
-            webhook: Pool::new(limits.max_webhook_requests, limits.request_timeout),
+            general: Pool::new(limits.max_requests, Some(limits.request_timeout)),
+            runner: Pool::new(limits.max_runner_requests, None),
+            webhook: Pool::new(limits.max_webhook_requests, Some(limits.request_timeout)),
             body_idle: limits.body_idle,
         }
     }
@@ -121,7 +130,7 @@ impl Pools {
 pub(crate) async fn layer(State(pools): State<Arc<Pools>>, req: Request, next: Next) -> Response {
     let class = classify(req.method(), req.uri().path());
     let idle = pools.body_idle;
-    let req = req.map(|body| Body::new(tower_http::timeout::TimeoutBody::new(idle, body)));
+    let req = req.map(|body| Body::new(QuietBody::new(body, idle)));
     let Some(pool) = pools.pool(class) else {
         return next.run(req).await;
     };
@@ -135,19 +144,74 @@ pub(crate) async fn layer(State(pools): State<Arc<Pools>>, req: Request, next: N
         .with_retry_after(1)
         .into_response();
     };
-    match tokio::time::timeout(pool.deadline, next.run(req)).await {
+    let Some(deadline) = pool.deadline else {
+        return next.run(req).await;
+    };
+    match tokio::time::timeout(deadline, next.run(req)).await {
         Ok(res) => res,
         Err(_) => {
-            tracing::warn!(?class, deadline = ?pool.deadline, "request timed out: answering 503");
+            tracing::warn!(?class, ?deadline, "request timed out: answering 503");
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                format!(
-                    "the request took longer than {} s",
-                    pool.deadline.as_secs_f64()
-                ),
+                format!("the request took longer than {} s", deadline.as_secs_f64()),
             )
             .with_code("timeout")
             .into_response()
         }
+    }
+}
+
+/// A request body that fails once it goes `idle` without a frame while
+/// it is read. tower-http's `TimeoutBody` does the same but hides the
+/// body's size and end, which this passes on.
+pub(crate) struct QuietBody {
+    body: Body,
+    idle: Duration,
+    /// Runs while a read waits; reset by every frame.
+    timer: Option<Pin<Box<Sleep>>>,
+}
+
+impl QuietBody {
+    pub(crate) fn new(body: Body, idle: Duration) -> Self {
+        QuietBody {
+            body,
+            idle,
+            timer: None,
+        }
+    }
+}
+
+impl http_body::Body for QuietBody {
+    type Data = bytes::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let this = &mut *self;
+        if let Poll::Ready(frame) = Pin::new(&mut this.body).poll_frame(cx) {
+            this.timer = None;
+            return Poll::Ready(frame);
+        }
+        let idle = this.idle;
+        let timer = this
+            .timer
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(idle)));
+        match timer.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Some(Err(axum::Error::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the request body went quiet",
+            ))))),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
     }
 }

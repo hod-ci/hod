@@ -135,8 +135,7 @@ time = { version = "0.3.55", features = ["serde-well-known"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal", "net", "time", "fs"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 toml = "1.2.1"
-# The server's request body timeout (design/public-exposure.md, section 3).
-tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
+tower-http = { version = "0.7.1", features = ["trace"] }
 tower-service = "0.3.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }

@@ -454,16 +454,21 @@ impl Config {
         if let Some(v) = env("HOD_REQUEST_TIMEOUT").or(f.request_timeout) {
             limits.request_timeout = duration("HOD_REQUEST_TIMEOUT", v)?;
         }
+        // Each count sizes a semaphore, which panics past its maximum.
+        let fits = |n: &usize| (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(n);
         let count = |name: &str, env_value: Option<String>, file_value: Option<usize>| match (
             env_value, file_value,
         ) {
-            (Some(v), _) => v
-                .parse()
-                .ok()
-                .filter(|n| *n >= 1)
-                .map(Some)
-                .ok_or_else(|| format!("{name}={v}: want a number, at least 1")),
-            (None, Some(0)) => Err(format!("{name} must be at least 1")),
+            (Some(v), _) => v.parse().ok().filter(fits).map(Some).ok_or_else(|| {
+                format!(
+                    "{name}={v}: want a number from 1 to {}",
+                    tokio::sync::Semaphore::MAX_PERMITS
+                )
+            }),
+            (None, Some(n)) if !fits(&n) => Err(format!(
+                "{name} must be from 1 to {}",
+                tokio::sync::Semaphore::MAX_PERMITS
+            )),
             (None, n) => Ok(n),
         };
         let counts = [

@@ -63,6 +63,6 @@ The server protects itself without a proxy in front. Besides the settings above,
 What a client sees:
 
 - **A closed connection**, when the server has too many connections, or when the client is too slow to send a request or read a response.
-- **`503 Service Unavailable`** with an RFC 9457 problem document ([API reference](../reference/api.mdx)). Its `code` is `overloaded`, with `Retry-After: 1`, when too many requests are in flight. It is `timeout` when a request took longer than `HOD_REQUEST_TIMEOUT`. Event streams, downloads, blob uploads and the git proxy are not cut off by it; runners get their long poll plus 30 s.
+- **`503 Service Unavailable`** with an RFC 9457 problem document ([API reference](../reference/api.mdx)). Its `code` is `overloaded`, with `Retry-After: 1`, when too many requests are in flight. It is `timeout` when a request took longer than `HOD_REQUEST_TIMEOUT`. Event streams, downloads, blob uploads, the git proxy and runners are not cut off by it. A request that times out may still have made its change, as when a connection drops.
 
 The server raises its open-file limit to the system's maximum. If that is still too low for `HOD_MAX_CONNECTIONS`, it serves fewer connections and logs a warning: raise the limit (`ulimit -n`, or `nofile` in Docker or systemd).

@@ -119,7 +119,7 @@ mod requests {
     fn router(limits: &Limits) -> (Router, Arc<tokio::sync::Notify>) {
         let release = Arc::new(tokio::sync::Notify::new());
         let held = release.clone();
-        let pools = Arc::new(Pools::new(limits, Duration::from_secs(1)));
+        let pools = Arc::new(Pools::new(limits));
         let router = Router::new()
             .route(
                 "/slow",
@@ -200,5 +200,41 @@ mod requests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         release.notify_waiters();
         assert_eq!(again.await.unwrap().status(), 200);
+    }
+}
+
+mod bodies {
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use futures_util::StreamExt;
+    use http_body::Body as _;
+
+    use crate::limits::request::QuietBody;
+
+    #[test]
+    fn a_quiet_body_keeps_its_size_and_end() {
+        let body = QuietBody::new(Body::from("hello"), Duration::from_secs(1));
+        assert_eq!(body.size_hint().exact(), Some(5));
+        let empty = QuietBody::new(Body::empty(), Duration::from_secs(1));
+        assert!(empty.is_end_stream());
+    }
+
+    #[tokio::test]
+    async fn a_body_that_goes_quiet_fails() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(1);
+        tx.send(Ok(bytes::Bytes::from_static(b"ab"))).await.unwrap();
+        let stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
+        let body = Body::new(QuietBody::new(
+            Body::from_stream(stream),
+            Duration::from_millis(100),
+        ));
+        let start = std::time::Instant::now();
+        let mut frames = body.into_data_stream();
+        assert_eq!(&frames.next().await.unwrap().unwrap()[..], b"ab");
+        let err = frames.next().await.unwrap().unwrap_err();
+        assert!(err.to_string().contains("quiet"), "{err}");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(tx);
     }
 }

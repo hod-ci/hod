@@ -148,6 +148,7 @@ fn limits_have_defaults_and_take_numbers_and_durations() {
         ("HOD_MAX_REQUESTS", "many"),
         ("HOD_MAX_RUNNER_REQUESTS", "-1"),
         ("HOD_MAX_WEBHOOK_REQUESTS", "1.5"),
+        ("HOD_MAX_CONNECTIONS", "18446744073709551615"),
         ("HOD_REQUEST_TIMEOUT", "0s"),
     ] {
         let mut vars = base.to_vec();
