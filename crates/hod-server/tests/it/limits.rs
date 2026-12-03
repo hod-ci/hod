@@ -626,3 +626,151 @@ mod rates {
         }
     }
 }
+
+/// Stream caps (design/public-exposure.md, section 5), with caps of a
+/// few streams.
+mod streams {
+    use std::time::Duration;
+
+    use hod_api::Problem;
+    use hod_server::limits::Limits;
+    use hod_server::testing::{TestOptions, TestServer};
+    use reqwest::{Method, StatusCode};
+    use serde_json::json;
+
+    use crate::auth::{As, Setup};
+
+    const EVENTS: &str = "/orgs/acme/events";
+    const ROWS: &str = "/orgs/acme/projects/APP/runs/1/jobs/build/rows/stream";
+    const LOG: &str = "/orgs/acme/projects/APP/runs/1/jobs/build/log/stream";
+
+    async fn setup(per_user: usize, per_address: usize, total: usize) -> Option<Setup> {
+        Setup::with(TestOptions {
+            runner: TestServer::settings(),
+            limits: Some(Limits {
+                max_streams_per_user: per_user,
+                max_streams_per_address: per_address,
+                max_streams: total,
+                ..Limits::default()
+            }),
+            ..Default::default()
+        })
+        .await
+    }
+
+    /// Opens the stream at `path` as `who`, which must be let in.
+    async fn open(t: &Setup, path: &str, who: &As) -> reqwest::Response {
+        let r = t.send(Method::GET, path, who, None).await;
+        assert_eq!(r.status(), StatusCode::OK, "GET {path}");
+        r
+    }
+
+    /// Asserts that opening `path` as `who` is refused by the cap `whose`.
+    async fn refused(t: &Setup, path: &str, who: &As, whose: &str) {
+        let r = t.send(Method::GET, path, who, None).await;
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS, "GET {path}");
+        assert_eq!(r.headers()["retry-after"], "5");
+        let p: Problem = r.json().await.unwrap();
+        assert_eq!(p.code.as_deref(), Some("too_many_streams"));
+        assert!(p.detail.contains(whose), "{}", p.detail);
+    }
+
+    /// Opens `path` as `who` once a place is free: the server lets go of
+    /// a stream once it notices its client went away.
+    async fn opens_soon(t: &Setup, path: &str, who: &As) -> reqwest::Response {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let r = t.send(Method::GET, path, who, None).await;
+                if r.status() == StatusCode::OK {
+                    return r;
+                }
+                assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("no place came free")
+    }
+
+    async fn set_public(t: &Setup, public: bool) {
+        let r = t
+            .send(
+                Method::PATCH,
+                "/orgs/acme/projects/APP",
+                &As::Admin,
+                Some(json!({ "public": public })),
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_users_sessions_and_tokens_share_one_cap() {
+        let Some(t) = setup(2, 0, 0).await else {
+            return;
+        };
+        // Users first: adding a member ends the org's open streams.
+        let (_, bob) = t.user("bob", Some("member")).await;
+        let (_, carol) = t.user("carol", Some("member")).await;
+        let token = t.token(&bob, "run").await;
+        let events = open(&t, EVENTS, &bob).await;
+        let _rows = open(&t, ROWS, &token).await;
+        refused(&t, LOG, &bob, "for this user").await;
+        refused(&t, EVENTS, &token, "for this user").await;
+        // Another user, and the admin token, have places of their own.
+        let _c = open(&t, LOG, &carol).await;
+        let _a = open(&t, EVENTS, &As::Admin).await;
+        let _a = open(&t, EVENTS, &As::Admin).await;
+        refused(&t, EVENTS, &As::Admin, "for this user").await;
+        // A closed stream gives its place back.
+        drop(events);
+        let _log = opens_soon(&t, LOG, &bob).await;
+    }
+
+    #[tokio::test]
+    async fn anonymous_streams_count_per_address() {
+        let Some(t) = setup(0, 2, 0).await else {
+            return;
+        };
+        let (_, bob) = t.user("bob", Some("member")).await;
+        set_public(&t, true).await;
+        let _a = open(&t, EVENTS, &As::Nobody).await;
+        let _b = open(&t, ROWS, &As::Nobody).await;
+        refused(&t, LOG, &As::Nobody, "from this address").await;
+        // A signed-in user from the same address isn't held to it.
+        let mut bobs = Vec::new();
+        for _ in 0..3 {
+            bobs.push(open(&t, EVENTS, &bob).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_server_cap_counts_everyone() {
+        let Some(t) = setup(0, 0, 3).await else {
+            return;
+        };
+        let (_, bob) = t.user("bob", Some("member")).await;
+        let (_, carol) = t.user("carol", Some("member")).await;
+        set_public(&t, true).await;
+        let _a = open(&t, EVENTS, &As::Admin).await;
+        let _b = open(&t, EVENTS, &bob).await;
+        let _n = open(&t, EVENTS, &As::Nobody).await;
+        refused(&t, EVENTS, &carol, "on this server").await;
+        refused(&t, EVENTS, &As::Nobody, "on this server").await;
+    }
+
+    #[tokio::test]
+    async fn a_stream_ended_by_an_access_change_gives_its_place_back() {
+        let Some(t) = setup(1, 0, 0).await else {
+            return;
+        };
+        let (_, bob) = t.user("bob", Some("member")).await;
+        let mut s = t.stream(EVENTS, &bob).await;
+        assert_eq!(s.next().await.unwrap().event, "hello");
+        refused(&t, EVENTS, &bob, "for this user").await;
+        // Any access change in the org ends its streams.
+        set_public(&t, true).await;
+        crate::auth::closes(&mut s).await;
+        let _again = opens_soon(&t, EVENTS, &bob).await;
+    }
+}
