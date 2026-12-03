@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { defineConfig } from '@rspress/core'
+import { runOutput } from './theme/run-output'
 
 const content = path.join(import.meta.dirname, 'content')
 
@@ -59,6 +60,9 @@ export default defineConfig({
     outlineTitle: { ...source.outlineTitle, en: 'On this page' },
   }),
   markdown: {
+    // ```output blocks: what `hod` prints, drawn like the app's log
+    // (theme/run-output.ts). The language itself is plain text.
+    shiki: { langAlias: { output: 'text' }, transformers: [runOutput] },
     // Files in public/ are static files, not pages.
     link: {
       checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json', '/schema/jobs.json'] },

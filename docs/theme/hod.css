@@ -549,3 +549,131 @@ html.rp-dark .hod-theme-toggle__moon {
 .rp-sidebar-menu__right:disabled {
   visibility: hidden;
 }
+
+/* RunOutput (theme/run-output.ts): ```output blocks, what `hod` prints.
+   A recessed well rather than the code surface, so output never reads as
+   something to type; rows, marks and the failed wash as in the app's log. */
+:root {
+  --hod-output-bg: #efede9;
+  --hod-failed: #a8322a;
+  --hod-passed: #4a7d60;
+  /* Celadon text needs the darker step on the well (5:1, not 4.1:1). */
+  --hod-passed-text: #3f6e53;
+}
+
+html.rp-dark,
+html.dark {
+  --hod-output-bg: #100f0e;
+  --hod-failed: #e0533f;
+  --hod-passed: #93c2a4;
+  --hod-passed-text: #93c2a4;
+}
+
+.rp-codeblock.language-output .rp-codeblock__content,
+.rp-codeblock.language-output .rp-codeblock__content__scroll-container {
+  --rp-code-block-bg: var(--hod-output-bg);
+  background-color: var(--hod-output-bg);
+}
+
+.shiki.ro {
+  line-height: 1.65;
+}
+
+/* Output is read, not run: no copy or wrap buttons sitting over the end of
+   a long first line. The text can still be selected. */
+.rp-codeblock.language-output .rp-code-button-group {
+  display: none;
+}
+
+/* Every row as wide as the longest line, so the failed wash runs to the end
+   of a row that scrolls. */
+.shiki.ro code {
+  display: inline-block;
+  min-width: 100%;
+}
+
+.shiki.ro .line {
+  width: 100%;
+  color: var(--rp-c-text-1);
+}
+
+/* The command: a faint prompt, the command in full ink. */
+.ro .ro-prompt {
+  color: var(--rp-c-text-3);
+  user-select: none;
+}
+
+.ro .ro-cmd {
+  font-weight: 600;
+}
+
+/* A problem the compiler found: the failed wash and a 2px bar, as an error
+   line in the app's log; the location in the failed colour. */
+.ro .line.ro-line--error {
+  background: color-mix(in srgb, var(--hod-failed) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--hod-failed);
+}
+
+.ro .ro-loc,
+.ro .ro-bad {
+  color: var(--hod-failed);
+  font-weight: 600;
+}
+
+.ro .line.ro-line--failed .ro-text {
+  color: var(--hod-failed);
+}
+
+/* A run's lines: the job in front, faint; ▶ and ▸ as the CLI prints them. */
+.ro .ro-job,
+.ro .ro-pipe,
+.ro .ro-arrow,
+.ro .ro-dim,
+.ro .ro-label {
+  color: var(--rp-c-text-3);
+}
+
+.ro .ro-step {
+  font-weight: 600;
+}
+
+.ro .ro-ok {
+  color: var(--hod-passed-text);
+  font-weight: 600;
+}
+
+/* ✓ and ✗ as brush marks, one character wide; the character stays in the
+   text, unseen, for copying and screen readers. */
+.ro .ro-mark {
+  display: inline-block;
+  width: 1ch;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.ro .ro-mark svg {
+  display: inline-block;
+  /* A character cell is 0.6em wide; the mark overhangs it evenly, and
+     the spaces either side keep their room. */
+  width: 0.9em;
+  height: 0.9em;
+  margin: 0 -0.15em;
+  vertical-align: -0.12em;
+}
+
+.ro .ro-mark--passed {
+  color: var(--hod-passed);
+}
+
+.ro .ro-mark--failed {
+  color: var(--hod-failed);
+}
+
+/* Inline and zero-width rather than absolutely placed, so the line's text
+   (copy, innerText, screen readers) stays one line. */
+.ro .ro-glyph {
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+  vertical-align: top;
+}
