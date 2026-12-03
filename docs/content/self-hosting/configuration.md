@@ -43,6 +43,7 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
 | `HOD_CLIENT_IP_HEADER` | `X-Forwarded-For` | The header the trusted proxies put the client's address in. `X-Forwarded-For` is read from the right, past the trusted proxies; any other name (`CF-Connecting-IP`, `X-Real-IP`) must hold one address that the proxy always sets. Needs `HOD_TRUSTED_PROXIES` |
 | `HOD_HSTS_MAX_AGE` | `365d` | How long browsers keep to https for this host (`Strict-Transport-Security`), a duration such as `30d`; sent only when `HOD_PUBLIC_URL` is https. `0` turns it off ([Security headers](#security-headers)) |
+| `HOD_OUTBOUND_ALLOW` | | Addresses, CIDRs and host names that repository URLs not on a configured forge may reach although they aren't public, comma-separated (`git.lan, 10.1.0.0/16`). `private_ranges` stands for the same ranges as in `HOD_TRUSTED_PROXIES` ([Outbound requests](#outbound-requests)) |
 | `HOD_TLS_CERT`, `HOD_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](./tls.md)) |
 | `HOD_SECRETS_KEY_FILE` | | The key stored secrets are encrypted with; without it, none can be stored ([Secrets](./secrets.md)) |
 | `HOD_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `hod-server rotate-key` has moved off them |
@@ -101,6 +102,21 @@ Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`. Without it every client's add
 Event, log and log-row streams (the web UI's live updates and log view, `hod logs -f`) stay open for as long as the client keeps them. The caps limit how many are open at once: per signed-in user (the admin token counts as one user), per client address for anonymous viewers of public projects, and on the whole server. A browser tab holds one or two; `hod logs -f` holds one per running job.
 
 Past a cap, a new stream gets `429` with `Retry-After: 5`, and streams already open are left alone. The web UI and `hod` try again by themselves. Like rate limits, the counts are kept on each server, and an IPv6 client counts by its `/64`. Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`: without it, all anonymous viewers share the proxy's address, and so one cap of 32 streams.
+
+## Outbound requests
+
+Any org member can trigger a run of any repository URL, and the server fetches the pipeline file from it. So that nobody can use the server to reach the network behind it, a repository URL that isn't under a configured forge's URL ([Forgejo](./forgejo.md), [GitLab](./gitlab.md), [GitHub](./github.md)):
+
+- must resolve to public addresses only: not loopback, private (RFC 1918, `fc00::/7`), link-local, CGNAT (`100.64.0.0/10`) or other special-purpose ranges, in any form, IPv4-mapped IPv6 and NAT64 included. The addresses checked are the ones connected to, so a name that resolves differently the second time gains nothing;
+- follows no redirects.
+
+A refused URL gets one fixed message, `<host> resolves to an address Hod doesn't fetch from (private, loopback or link-local); see HOD_OUTBOUND_ALLOW`, whatever the address was.
+
+To fetch from a git server on your own network that isn't a configured forge, allow it with `HOD_OUTBOUND_ALLOW` (`outbound_allow = [...]` in the file): by name (`git.lan`, matched exactly, and then any address it resolves to), by address or CIDR (`10.1.0.0/16`), or `private_ranges` for all of loopback and the private ranges. Cloud metadata services are never fetched from, whatever the setting says: `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200` and `192.0.0.192`.
+
+With `HTTPS_PROXY` (or `HTTP_PROXY`) set, the server only sees the proxy's address, so the proxy decides what can be reached: restrict it there.
+
+Repositories on configured forges, forge APIs, sign-in providers and component registries are set by the admin and aren't checked.
 
 ## Security headers
 
