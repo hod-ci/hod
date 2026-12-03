@@ -8,7 +8,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 2. Connection limits | KIL-178 | built 2026-12-03 |
 | 3. Request limits | KIL-179 | built 2026-12-03 |
 | 4. Rate limits | KIL-180 | built 2026-12-03 |
-| 5. Stream caps | KIL-181 | designed 2026-12-03 |
+| 5. Stream caps | KIL-181 | built 2026-12-03 |
 | Security headers | KIL-182 | not designed |
 | Outbound SSRF guard | KIL-183 | not designed |
 | Per-org quotas | KIL-184 | not designed |
@@ -485,10 +485,11 @@ Nobody closes a caller's oldest stream to make room: two tabs would keep closing
 - `Caller::stream_end` builds the key from the principal, or from the address for an anonymous caller. An anonymous caller with no known address (no `ConnectInfo`, only in tests) shares one key.
 - A refusal is `ApiError::too_many_streams()`: 429, `too_many_streams`, `Retry-After: 5`, with a message naming which cap was hit ("too many open streams for this user" / "on this server"). It is logged at most once a minute per cap, as for rate limits.
 
-Clients already handle it:
+Clients:
 
-- the UI's event stream (`events/stream.ts`) and rows stream (`log/controller.ts`) treat any non-401 failure, 429 included, as a reason to reconnect with backoff;
-- the CLI sends a GET answered 429 once more after `Retry-After` (section 4), then shows the message.
+- the UI's event stream (`events/stream.ts`) and rows stream (`log/controller.ts`) already treat any non-401 failure, 429 included, as a reason to reconnect with backoff;
+- `hod logs -f` streams outside the CLI's one-retry path (section 4) and gave up on any 4xx. It now waits out a short `Retry-After` and reconnects, within its usual 30 tries;
+- `hod run`'s live view falls back to polling when its event stream is refused, as it does for any refusal.
 
 ### Tests
 
