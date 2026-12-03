@@ -19,6 +19,7 @@ mod identity;
 mod limits;
 mod oidc;
 mod openapi;
+mod outbound;
 mod rows;
 mod runners;
 mod runs;

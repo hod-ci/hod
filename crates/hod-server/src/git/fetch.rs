@@ -1028,4 +1028,106 @@ mod tests {
                 .is_ok()
         );
     }
+
+    /// A guarded fetch of a private address gets the fixed text, whether
+    /// the address is in the URL or a name resolves to it, and connects to
+    /// nothing.
+    #[tokio::test]
+    async fn guarded_fetches_refuse_private_addresses() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let git =
+            Git::new(&["https".into(), "http".into()]).guarded(Some(hod_egress::Policy::default()));
+        for (url, host) in [
+            (format!("https://127.0.0.1:{port}/x"), "127.0.0.1"),
+            (format!("https://2130706433:{port}/x"), "127.0.0.1"),
+            (
+                format!("http://[::ffff:7f00:1]:{port}/x"),
+                "[::ffff:7f00:1]",
+            ),
+            (format!("http://localhost:{port}/x"), "localhost"),
+        ] {
+            let e = git.fetch_pipeline(&url, "", "main").await.unwrap_err();
+            assert_eq!(
+                e,
+                Error::Fetch(format!(
+                    "{host} resolves to an address Hod doesn't fetch from (private, loopback or link-local); see HOD_OUTBOUND_ALLOW"
+                )),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            listener.accept().map(|_| ()).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "nothing connected"
+        );
+
+        // Unguarded, or allowed, it connects (and fails: nothing answers).
+        for git in [
+            Git::new(&["http".into()]),
+            Git::new(&["http".into()]).guarded(Some(
+                hod_egress::Policy::parse(&["127.0.0.0/8", "::1"]).unwrap(),
+            )),
+        ] {
+            let url = format!("http://localhost:{port}/x");
+            let fetch = tokio::spawn(async move { git.fetch_pipeline(&url, "", "main").await });
+            let l = listener.try_clone().unwrap();
+            let conn = tokio::task::spawn_blocking(move || {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    match l.accept() {
+                        Ok((conn, _)) => return Some(conn),
+                        Err(_) if Instant::now() > deadline => return None,
+                        Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(conn.is_some(), "connected");
+            drop(conn);
+            let e = fetch.await.unwrap().unwrap_err();
+            assert!(!e.to_string().contains("HOD_OUTBOUND_ALLOW"), "{e}");
+        }
+    }
+
+    /// gix follows a redirect unguarded, and not guarded, even to an
+    /// allowed address.
+    #[tokio::test]
+    async fn guarded_fetches_follow_no_redirects() {
+        use std::io::{Read as _, Write as _};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for conn in target.incoming() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                drop(conn);
+            }
+        });
+        let redirect = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = redirect.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for conn in redirect.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf);
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/y/info/refs?service=git-upload-pack\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/x");
+        let allowed = hod_egress::Policy::parse(&["127.0.0.0/8"]).unwrap();
+        let guarded = Git::new(&["http".into()]).guarded(Some(allowed));
+        assert!(guarded.fetch_pipeline(&url, "", "main").await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "guarded: not followed");
+        let unguarded = Git::new(&["http".into()]);
+        assert!(unguarded.fetch_pipeline(&url, "", "main").await.is_err());
+        assert!(hits.load(Ordering::SeqCst) > 0, "unguarded: followed");
+    }
 }
