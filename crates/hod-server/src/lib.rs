@@ -151,6 +151,8 @@ pub struct App {
     /// Connection and request limits (design/public-exposure.md, sections
     /// 2 and 3).
     pub limits: limits::Limits,
+    /// Rate limits' counts (design/public-exposure.md, section 4).
+    pub rates: Arc<limits::rate::Rates>,
 }
 
 impl App {
@@ -297,6 +299,7 @@ impl App {
             tracing::info!(provider = %p.name, kind = p.kind, "sign-in on");
         }
         tracing::info!("{}", config.client_ip.describe());
+        let rates = Arc::new(limits::rate::Rates::new(config.limits.rate, store.clock()));
         Ok(App {
             client_ip: Arc::new(config.client_ip.clone()),
             sign_in,
@@ -334,6 +337,7 @@ impl App {
             stopping: tokio_util::sync::CancellationToken::new(),
             shutdown_timeout: config.shutdown_timeout,
             limits: config.limits.clone(),
+            rates,
         })
     }
 }
@@ -349,6 +353,7 @@ pub fn router(app: Arc<App>) -> Router {
     let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
     let client_ip = app.client_ip.clone();
     let pools = Arc::new(limits::request::Pools::new(&app.limits));
+    let rates_app = app.clone();
     let runner_limits = connectrpc::Limits::default()
         .with_max_message_size(limits::RUNNER_MAX_MESSAGE)
         .with_max_request_body_size(limits::RUNNER_MAX_MESSAGE);
@@ -384,6 +389,12 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             pools,
             limits::request::layer,
+        ))
+        // Requests a minute per client (limits/rate.rs): outside the pools,
+        // so a refused flood takes no slots, and inside the trace span.
+        .layer(axum::middleware::from_fn_with_state(
+            rates_app,
+            limits::rate::layer,
         ))
         // Only the method, path and client's address are logged: query
         // strings carry blob URL signatures, and headers carry tokens.
@@ -573,6 +584,7 @@ pub(crate) async fn serve_with(
     }
     tasks.spawn("cache::collect", cache::collect(app.clone()));
     tasks.spawn("logs::archive", logs::archive(app.clone()));
+    tasks.spawn("limits::rate::sweep", limits::rate::sweep(app.clone()));
     tasks.spawn(
         "concurrency::admit_loop",
         concurrency::admit_loop(app.clone()),

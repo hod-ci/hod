@@ -338,3 +338,261 @@ async fn oversized_bodies_are_refused() {
         .unwrap();
     assert_eq!(r.status(), 413);
 }
+
+/// Rate limits (design/public-exposure.md, section 4), with tiny limits
+/// and the test clock.
+mod rates {
+    use std::time::Duration;
+
+    use hod_api::Problem;
+    use hod_server::limits::rate::RateLimits;
+    use hod_server::testing::{GitRepo, TEST_TOKEN, TestOptions, TestServer};
+    use reqwest::{Method, StatusCode};
+    use serde_json::json;
+
+    use crate::auth::{As, Setup};
+    use crate::runners::Runner;
+
+    async fn setup(rate: RateLimits) -> Option<Setup> {
+        Setup::with(TestOptions {
+            runner: TestServer::settings(),
+            rate_limits: Some(rate),
+            ..Default::default()
+        })
+        .await
+    }
+
+    /// Asserts `r` is a 429 with the code `rate_limited` and a wait.
+    async fn refused(r: reqwest::Response) {
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        let wait: u32 = r.headers()["retry-after"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((1..=60).contains(&wait), "{wait}");
+        let p: Problem = r.json().await.unwrap();
+        assert_eq!(p.code.as_deref(), Some("rate_limited"));
+    }
+
+    #[tokio::test]
+    async fn sign_ins_and_anonymous_requests_count_per_address() {
+        let Some(t) = setup(RateLimits {
+            sign_in: 2,
+            anonymous: 3,
+            ..RateLimits::OFF
+        })
+        .await
+        else {
+            return;
+        };
+        let sign_in = || t.send(Method::POST, "/sessions", &As::Nobody, Some(json!({})));
+        for _ in 0..2 {
+            assert_ne!(sign_in().await.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        refused(sign_in().await).await;
+
+        let list = |who| t.send(Method::GET, "/orgs/acme/projects", who, None);
+        for _ in 0..3 {
+            assert_ne!(
+                list(&As::Nobody).await.status(),
+                StatusCode::TOO_MANY_REQUESTS
+            );
+        }
+        refused(list(&As::Nobody).await).await;
+        // Signed in, from the same address: counted by user (off here).
+        assert_eq!(list(&As::Admin).await.status(), StatusCode::OK);
+        // The UI is anonymous traffic too; health checks never count.
+        let ui = t.c.get(format!("{}/acme", t.s.url)).send().await.unwrap();
+        assert_eq!(ui.status(), StatusCode::TOO_MANY_REQUESTS);
+        for _ in 0..10 {
+            let r =
+                t.c.get(format!("{}/healthz", t.s.url))
+                    .send()
+                    .await
+                    .unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+        }
+
+        // A minute later the buckets are full again.
+        t.s.advance(Duration::from_secs(60));
+        assert_ne!(
+            list(&As::Nobody).await.status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_ne!(sign_in().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn made_up_credentials_count_against_the_address() {
+        let Some(t) = setup(RateLimits {
+            anonymous: 2,
+            ..RateLimits::OFF
+        })
+        .await
+        else {
+            return;
+        };
+        // Well formed, but no such token: a lookup, then 401.
+        let fake = As::Token(hod_server::tokens::new(hod_server::tokens::Kind::Personal).unwrap());
+        for _ in 0..2 {
+            let r = t
+                .send(Method::GET, "/orgs/acme/projects", &fake, None)
+                .await;
+            assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        }
+        refused(
+            t.send(Method::GET, "/orgs/acme/projects", &fake, None)
+                .await,
+        )
+        .await;
+        // A handler that never checks credentials doesn't let a made-up
+        // header through either.
+        let junk = As::Token("junk".into());
+        refused(t.send(Method::GET, "/server", &junk, None).await).await;
+        // Good credentials from the same address still work.
+        let r = t
+            .send(Method::GET, "/orgs/acme/projects", &As::Admin, None)
+            .await;
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn signed_in_callers_count_per_user_across_their_tokens() {
+        let Some(t) = setup(RateLimits {
+            caller: 3,
+            ..RateLimits::OFF
+        })
+        .await
+        else {
+            return;
+        };
+        // The admin token has a bucket of its own: refill it between the
+        // setup's calls.
+        t.s.advance(Duration::from_secs(60));
+        let (_, olive) = t.user("olive", Some("member")).await;
+        t.s.advance(Duration::from_secs(60));
+        let (_, pat) = t.user("pat", Some("member")).await;
+        t.s.advance(Duration::from_secs(60));
+
+        let token = t.token(&olive, "run").await; // 1 of olive's 3
+        let me = |who| t.send(Method::GET, "/orgs/acme/projects", who, None);
+        assert_eq!(me(&olive).await.status(), StatusCode::OK);
+        assert_eq!(me(&token).await.status(), StatusCode::OK);
+        // Her session and her token share one bucket.
+        refused(me(&olive).await).await;
+        refused(me(&token).await).await;
+        // Another user, and the admin token, have their own.
+        assert_eq!(me(&pat).await.status(), StatusCode::OK);
+        assert_eq!(me(&As::Admin).await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_git_proxy_counts_per_job() {
+        const TWO_JOBS: &str = "version: 0\non:\n  push: {}\njobs:\n  a:\n    \
+                                image: alpine\n    steps:\n      - run: true\n  b:\n    \
+                                image: alpine\n    steps:\n      - run: true\n";
+        let Some(s) = TestServer::start_opts(TestOptions {
+            runner: TestServer::settings(),
+            rate_limits: Some(RateLimits {
+                git: 2,
+                anonymous: 3,
+                ..RateLimits::OFF
+            }),
+            ..Default::default()
+        })
+        .await
+        else {
+            return;
+        };
+        let repo = GitRepo::new("rates", &[(".hod/pipeline.yaml", TWO_JOBS)]);
+        let c = hod_tls::client();
+        let sha = repo.git(&["rev-parse", "HEAD"]);
+        let r = c
+            .post(format!("{}/api/v1/orgs/acme/runs", s.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&json!({"repo_url": repo.url(), "sha": sha, "ref": "refs/heads/trunk"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            r.status(),
+            StatusCode::CREATED,
+            "{}",
+            r.text().await.unwrap()
+        );
+        // A runner each: a runner's next poll gives up what it didn't
+        // report as running.
+        let (ra, rb) = (
+            Runner::register(&s, &[]).await,
+            Runner::register(&s, &[]).await,
+        );
+        let a = ra.take().await;
+        let b = rb.take().await;
+        let refs = |job: &str, token: &str| {
+            c.get(format!(
+                "{}/git/{job}/info/refs?service=git-upload-pack",
+                s.url
+            ))
+            .bearer_auth(token)
+            .send()
+        };
+        // The repository isn't on a forge, so the proxy answers 404 after
+        // the token checks out: counted against the job.
+        for _ in 0..2 {
+            let r = refs(&a.job_id, &a.job_token).await.unwrap();
+            assert_eq!(
+                r.status(),
+                StatusCode::NOT_FOUND,
+                "{}",
+                r.text().await.unwrap()
+            );
+        }
+        let r = refs(&a.job_id, &a.job_token).await.unwrap();
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(r.headers().contains_key("retry-after"));
+        let r = refs(&b.job_id, &b.job_token).await.unwrap();
+        assert_ne!(
+            r.status(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "another job's own"
+        );
+        // A stranger's refusals count against their address, not the job.
+        for _ in 0..3 {
+            let r = refs(&b.job_id, "hod_job_nope").await.unwrap();
+            assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        }
+        let r = refs(&b.job_id, "hod_job_nope").await.unwrap();
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        // The job's own token still works.
+        let r = refs(&b.job_id, &b.job_token).await.unwrap();
+        assert_ne!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn webhooks_and_runners_are_never_limited() {
+        let Some(t) = setup(RateLimits {
+            sign_in: 1,
+            anonymous: 1,
+            caller: 1,
+            git: 1,
+        })
+        .await
+        else {
+            return;
+        };
+        for _ in 0..5 {
+            let r =
+                t.c.post(format!("{}/api/v1/orgs/acme/webhooks/github", t.s.url))
+                    .body("{}")
+                    .send()
+                    .await
+                    .unwrap();
+            assert_ne!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        let runner = Runner::register(&t.s, &[]).await;
+        for _ in 0..3 {
+            runner.sync(&[], 0).await;
+        }
+    }
+}

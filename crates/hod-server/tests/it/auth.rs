@@ -32,7 +32,16 @@ pub(crate) struct Setup {
 
 impl Setup {
     pub(crate) async fn new() -> Option<Setup> {
-        let s = TestServer::start().await?;
+        Setup::with(TestOptions {
+            runner: TestServer::settings(),
+            ..Default::default()
+        })
+        .await
+    }
+
+    /// [`Setup::new`] on a server started with `opts`.
+    pub(crate) async fn with(opts: TestOptions) -> Option<Setup> {
+        let s = TestServer::start_opts(opts).await?;
         let repo = GitRepo::new("auth", &[(".hod/pipeline.yaml", PIPELINE)]);
         let mut setup = Setup {
             s,

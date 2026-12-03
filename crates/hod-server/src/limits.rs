@@ -6,8 +6,10 @@
 //!   settings.
 //! - request.rs: requests in flight, in three pools, each request's
 //!   deadline, and how long a body may go quiet.
+//! - rate.rs: how many requests a client may send a minute (section 4).
 
 pub(crate) mod conn;
+pub mod rate;
 pub(crate) mod request;
 
 #[cfg(test)]
@@ -55,6 +57,8 @@ pub struct Limits {
     pub max_webhook_requests: usize,
     /// How long a request body may go without a frame.
     pub body_idle: Duration,
+    /// Requests a minute per client (`HOD_RATE_LIMIT_*`).
+    pub rate: rate::RateLimits,
 }
 
 /// `HOD_MAX_CONNECTIONS`'s default.
@@ -119,6 +123,7 @@ impl Default for Limits {
             max_runner_requests: DEFAULT_MAX_RUNNER_REQUESTS,
             max_webhook_requests: DEFAULT_MAX_WEBHOOK_REQUESTS,
             body_idle: Duration::from_secs(30),
+            rate: rate::RateLimits::default(),
         }
     }
 }

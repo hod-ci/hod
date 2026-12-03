@@ -15,21 +15,24 @@
 //! paths, no dumb HTTP.
 
 use hod_api::Chain;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::{Extension, Router};
 use base64::Engine;
 use futures_util::TryStreamExt;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::App;
+use crate::client_ip::ClientIp;
+use crate::limits::rate::{Key, Limit};
 use crate::runners::hash;
 use crate::tokens::Kind;
 
@@ -118,7 +121,29 @@ struct Upstream {
 }
 
 /// Checks the token for `job` and `service`, and finds the repository.
+/// Counts the request against the job's rate limit once the token checks
+/// out, and one refused for its credentials against the address of `ip`
+/// (limits/rate.rs), so a stranger can't spend a job's budget.
 async fn upstream(
+    app: &App,
+    job: &str,
+    headers: &HeaderMap,
+    service: Service,
+    ip: Option<IpAddr>,
+) -> Result<Upstream, Refused> {
+    let checked = check_upstream(app, job, headers, service).await;
+    if let Err(r) = &checked
+        && r.stranger
+        && let Err(seconds) =
+            ip.map_or(Ok(()), |ip| app.rates.check(Limit::Anonymous, &Key::ip(ip)))
+    {
+        return Err(Refused::rate_limited(seconds));
+    }
+    checked
+}
+
+/// [`upstream`], before counting refusals.
+async fn check_upstream(
     app: &App,
     job: &str,
     headers: &HeaderMap,
@@ -126,9 +151,9 @@ async fn upstream(
 ) -> Result<Upstream, Refused> {
     let job: Uuid = job
         .parse()
-        .map_err(|_| Refused::new(StatusCode::NOT_FOUND, "no such job"))?;
+        .map_err(|_| Refused::stranger(StatusCode::NOT_FOUND, "no such job"))?;
     let token = token(headers).ok_or_else(|| {
-        Refused::new(
+        Refused::stranger(
             StatusCode::UNAUTHORIZED,
             "this needs the job's token (Authorization: Bearer hod_job_...)",
         )
@@ -136,7 +161,7 @@ async fn upstream(
     // Job and push tokens share one table: either may clone, only a push
     // token may push.
     if !crate::tokens::valid(Kind::Job, &token) && !crate::tokens::valid(Kind::Push, &token) {
-        return Err(Refused::new(
+        return Err(Refused::stranger(
             StatusCode::UNAUTHORIZED,
             "unknown token, or its job ended or was given to another runner",
         ));
@@ -147,17 +172,20 @@ async fn upstream(
         .await
         .map_err(Refused::internal)?
         .ok_or_else(|| {
-            Refused::new(
+            Refused::stranger(
                 StatusCode::UNAUTHORIZED,
                 "unknown token, or its job ended or was given to another runner",
             )
         })?;
     if t.job != job {
-        return Err(Refused::new(
+        return Err(Refused::stranger(
             StatusCode::FORBIDDEN,
             "this token is for another job",
         ));
     }
+    app.rates
+        .check(Limit::Git, &Key::Job(job))
+        .map_err(Refused::rate_limited)?;
     if service == Service::ReceivePack && t.push.is_none() {
         return Err(Refused::new(
             StatusCode::FORBIDDEN,
@@ -225,6 +253,10 @@ async fn upstream(
 struct Refused {
     status: StatusCode,
     why: String,
+    /// Seconds to wait (`Retry-After`), for a rate-limited request.
+    retry_after: Option<u32>,
+    /// Refused for its credentials: counted against the address.
+    stranger: bool,
 }
 
 impl Refused {
@@ -232,6 +264,27 @@ impl Refused {
         Refused {
             status,
             why: why.to_string(),
+            retry_after: None,
+            stranger: false,
+        }
+    }
+
+    /// Refused for its credentials (or a job that doesn't exist).
+    fn stranger(status: StatusCode, why: &str) -> Refused {
+        Refused {
+            stranger: true,
+            ..Refused::new(status, why)
+        }
+    }
+
+    /// A 429: too many requests, try again in `seconds`.
+    fn rate_limited(seconds: u32) -> Refused {
+        Refused {
+            retry_after: Some(seconds),
+            ..Refused::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                &format!("too many requests; try again in {seconds} s"),
+            )
         }
     }
 
@@ -247,7 +300,12 @@ impl Refused {
 
 impl IntoResponse for Refused {
     fn into_response(self) -> Response {
-        refuse(self.status, &self.why)
+        let mut r = refuse(self.status, &self.why);
+        if let Some(seconds) = self.retry_after {
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        r
     }
 }
 
@@ -350,6 +408,7 @@ async fn info_refs(
     State(app): State<Arc<App>>,
     Path(job): Path<String>,
     Query(q): Query<RefsQuery>,
+    ip: Option<Extension<ClientIp>>,
     headers: HeaderMap,
 ) -> Response {
     let Some(service) = q.service.as_deref().and_then(Service::parse) else {
@@ -358,7 +417,8 @@ async fn info_refs(
             "only git's smart HTTP protocol is served",
         );
     };
-    let up = match upstream(&app, &job, &headers, service).await {
+    let ip = ip.map(|Extension(ClientIp(ip))| ip);
+    let up = match upstream(&app, &job, &headers, service, ip).await {
         Ok(u) => u,
         Err(r) => return r.into_response(),
     };
@@ -393,7 +453,8 @@ async fn receive_pack(
 
 async fn service_post(app: &App, job: &str, request: Request, service: Service) -> Response {
     let (parts, body) = request.into_parts();
-    let up = match upstream(app, job, &parts.headers, service).await {
+    let ip = parts.extensions.get::<ClientIp>().map(|c| c.0);
+    let up = match upstream(app, job, &parts.headers, service, ip).await {
         Ok(u) => u,
         Err(r) => return r.into_response(),
     };

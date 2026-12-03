@@ -273,6 +273,10 @@ impl TestServer {
         config.auth = opts.auth;
         let github_urls = opts.github.as_ref().map(|g| (g.1.clone(), g.2.clone()));
         config.github = opts.github.map(|g| g.0);
+        // Off unless the test sets them: tests send many requests quickly.
+        config.limits.rate = opts
+            .rate_limits
+            .unwrap_or(crate::limits::rate::RateLimits::OFF);
         let mut app = crate::App::new(store, &config).await.unwrap();
         if let Some((web, api)) = github_urls {
             app.sign_in = std::mem::take(&mut app.sign_in).with_github_urls(&web, &api);
@@ -289,7 +293,10 @@ impl TestServer {
         app.cache = opts.cache;
         app.shutdown_timeout = opts.shutdown_timeout;
         if let Some(limits) = opts.limits {
-            app.limits = limits;
+            app.limits = crate::limits::Limits {
+                rate: config.limits.rate,
+                ..limits
+            };
         }
         for forge in opts.forge.into_iter().chain(opts.more_forges) {
             app.forges.set(forge);
@@ -528,6 +535,8 @@ pub struct TestOptions {
     pub trusted_proxies: Option<String>,
     /// Connection and request limits instead of the defaults.
     pub limits: Option<crate::limits::Limits>,
+    /// Rate limits: off unless set (their `limits.rate` is ignored).
+    pub rate_limits: Option<crate::limits::rate::RateLimits>,
 }
 
 /// A [`TestServer`]'s blob storage.
@@ -570,6 +579,7 @@ impl Default for TestOptions {
             github: None,
             trusted_proxies: None,
             limits: None,
+            rate_limits: None,
         }
     }
 }

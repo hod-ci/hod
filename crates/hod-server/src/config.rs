@@ -225,6 +225,10 @@ struct File {
     max_requests: Option<usize>,
     max_runner_requests: Option<usize>,
     max_webhook_requests: Option<usize>,
+    rate_limit_sign_in: Option<u32>,
+    rate_limit_anonymous: Option<u32>,
+    rate_limit_caller: Option<u32>,
+    rate_limit_git: Option<u32>,
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -279,7 +283,10 @@ impl Config {
     /// and CIDRs, or `private_ranges`), `HOD_CLIENT_IP_HEADER`,
     /// `HOD_MAX_CONNECTIONS`, `HOD_REQUEST_TIMEOUT` (a duration),
     /// `HOD_MAX_REQUESTS`, `HOD_MAX_RUNNER_REQUESTS` and
-    /// `HOD_MAX_WEBHOOK_REQUESTS` (numbers, at least 1).
+    /// `HOD_MAX_WEBHOOK_REQUESTS` (numbers, at least 1), and
+    /// `HOD_RATE_LIMIT_SIGN_IN`, `HOD_RATE_LIMIT_ANONYMOUS`,
+    /// `HOD_RATE_LIMIT_CALLER` and `HOD_RATE_LIMIT_GIT` (requests a minute,
+    /// 0 for no limit).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -510,6 +517,38 @@ impl Config {
         for (name, file_value, slot) in counts {
             if let Some(n) = count(name, env(name), file_value)? {
                 *slot = n;
+            }
+        }
+        let rates = [
+            (
+                "HOD_RATE_LIMIT_SIGN_IN",
+                f.rate_limit_sign_in,
+                &mut limits.rate.sign_in,
+            ),
+            (
+                "HOD_RATE_LIMIT_ANONYMOUS",
+                f.rate_limit_anonymous,
+                &mut limits.rate.anonymous,
+            ),
+            (
+                "HOD_RATE_LIMIT_CALLER",
+                f.rate_limit_caller,
+                &mut limits.rate.caller,
+            ),
+            ("HOD_RATE_LIMIT_GIT", f.rate_limit_git, &mut limits.rate.git),
+        ];
+        for (name, file_value, slot) in rates {
+            match env(name) {
+                Some(v) => {
+                    *slot = v.parse().map_err(|_| {
+                        format!("{name}={v}: want a number of requests a minute (0 for no limit)")
+                    })?;
+                }
+                None => {
+                    if let Some(n) = file_value {
+                        *slot = n;
+                    }
+                }
             }
         }
         let mut database = hod_store::DbSettings::default();

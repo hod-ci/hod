@@ -238,3 +238,142 @@ mod bodies {
         drop(tx);
     }
 }
+
+mod rates {
+    use std::net::IpAddr;
+    use std::time::Duration;
+
+    use axum::http::Method;
+    use hod_store::Clock;
+
+    use crate::limits::rate::{Class, Gcra, Key, Limit, RateLimits, Rates, classify, refused};
+
+    fn ip(s: &str) -> Key {
+        Key::ip(s.parse::<IpAddr>().unwrap())
+    }
+
+    #[test]
+    fn n_come_at_once_then_one_every_sixtieth_of_n() {
+        let clock = Clock::test();
+        let g = Gcra::new(3, clock.clone());
+        let k = ip("192.0.2.1");
+        for i in 0..3 {
+            assert!(g.check(&k).is_ok(), "request {i}");
+        }
+        let wait = g.check(&k).unwrap_err();
+        assert!(
+            wait > Duration::from_secs(19) && wait <= Duration::from_secs(20),
+            "{wait:?}"
+        );
+        clock.advance(Duration::from_secs(20));
+        assert!(g.check(&k).is_ok(), "one more after 60/N s");
+        assert!(g.check(&k).is_err(), "and only one");
+        assert!(
+            g.check(&ip("192.0.2.2")).is_ok(),
+            "another key has its own bucket"
+        );
+    }
+
+    #[test]
+    fn a_full_minute_refills_the_whole_bucket() {
+        let clock = Clock::test();
+        let g = Gcra::new(2, clock.clone());
+        let k = Key::Admin;
+        assert!(g.check(&k).is_ok() && g.check(&k).is_ok() && g.check(&k).is_err());
+        clock.advance(Duration::from_secs(120));
+        assert!(g.check(&k).is_ok() && g.check(&k).is_ok() && g.check(&k).is_err());
+    }
+
+    #[test]
+    fn zero_is_no_limit() {
+        let g = Gcra::new(0, Clock::test());
+        for _ in 0..10_000 {
+            assert!(g.check(&Key::Admin).is_ok());
+        }
+        assert_eq!(g.len(), 0, "nothing kept");
+    }
+
+    #[test]
+    fn ipv6_counts_by_its_64_and_mapped_ipv4_as_ipv4() {
+        assert_eq!(ip("2001:db8:1:2:aaaa::1"), ip("2001:db8:1:2:bbbb::9"));
+        assert_ne!(ip("2001:db8:1:2::1"), ip("2001:db8:1:3::1"));
+        assert_eq!(ip("::ffff:192.0.2.7"), ip("192.0.2.7"));
+        assert_ne!(ip("192.0.2.7"), ip("192.0.2.8"));
+    }
+
+    #[test]
+    fn the_sweep_forgets_full_buckets_only() {
+        let clock = Clock::test();
+        let g = Gcra::new(60, clock.clone());
+        g.check(&ip("192.0.2.1")).unwrap();
+        clock.advance(Duration::from_secs(2));
+        g.check(&ip("192.0.2.2")).unwrap();
+        g.sweep();
+        assert_eq!(g.len(), 1, "the first is full again, the second not yet");
+        clock.advance(Duration::from_secs(2));
+        g.sweep();
+        assert_eq!(g.len(), 0);
+    }
+
+    #[test]
+    fn a_refusal_waits_whole_seconds_and_is_a_429() {
+        let clock = Clock::test();
+        let rates = Rates::new(
+            RateLimits {
+                sign_in: 1,
+                ..RateLimits::OFF
+            },
+            &clock,
+        );
+        let k = ip("192.0.2.1");
+        assert!(rates.check(Limit::SignIn, &k).is_ok());
+        assert_eq!(rates.check(Limit::SignIn, &k), Err(60));
+        assert!(rates.check(Limit::Caller, &k).is_ok(), "off");
+        let res = axum::response::IntoResponse::into_response(refused(7));
+        assert_eq!(res.status(), 429);
+        assert_eq!(res.headers()["retry-after"], "7");
+    }
+
+    #[test]
+    fn requests_are_classified_by_path() {
+        let cases = [
+            (Method::GET, "/healthz", Class::Exempt),
+            (Method::GET, "/readyz", Class::Exempt),
+            (Method::GET, "/blobs/abc?sig=x", Class::Exempt),
+            (
+                Method::POST,
+                "/hod.runner.v1.RunnerService/Sync",
+                Class::Exempt,
+            ),
+            (
+                Method::POST,
+                "/api/v1/orgs/acme/webhooks/github",
+                Class::Exempt,
+            ),
+            (
+                Method::GET,
+                "/api/v1/orgs/acme/webhooks/deliveries",
+                Class::Caller,
+            ),
+            (Method::GET, "/git/abc/info/refs", Class::Git),
+            (Method::POST, "/git/abc/git-upload-pack", Class::Git),
+            (Method::GET, "/login/github", Class::SignIn),
+            (Method::GET, "/login/github/callback", Class::SignIn),
+            (Method::GET, "/login/github/other", Class::Ip),
+            (Method::GET, "/login/", Class::Ip),
+            (Method::GET, "/login", Class::Ip),
+            (Method::POST, "/api/v1/sessions", Class::SignIn),
+            (Method::POST, "/api/v1/tokens/exchange", Class::SignIn),
+            (Method::GET, "/api/v1/sessions/current", Class::Caller),
+            (Method::POST, "/api/v1/orgs/acme/runs", Class::Caller),
+            (Method::GET, "/api/v1/openapi.json", Class::Ip),
+            (Method::GET, "/api/v1x", Class::Ip),
+            (Method::GET, "/oidc/acme/jwks", Class::Ip),
+            (Method::GET, "/acme/app/runs/1", Class::Ip),
+            (Method::GET, "/assets/index.js", Class::Ip),
+        ];
+        for (method, path, want) in cases {
+            assert_eq!(classify(&method, path), want, "{method} {path}");
+        }
+    }
+}

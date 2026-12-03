@@ -188,6 +188,66 @@ fn limits_come_from_the_file_and_the_environment_wins() {
 }
 
 #[test]
+fn rate_limits_have_defaults_take_zero_and_come_from_the_file() {
+    use crate::limits::rate::RateLimits;
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(
+        c.limits.rate,
+        RateLimits {
+            sign_in: 10,
+            anonymous: 300,
+            caller: 1200,
+            git: 120
+        }
+    );
+    let mut vars = base.to_vec();
+    vars.extend([
+        ("HOD_RATE_LIMIT_SIGN_IN", "0"),
+        ("HOD_RATE_LIMIT_ANONYMOUS", "1"),
+        ("HOD_RATE_LIMIT_CALLER", "2"),
+        ("HOD_RATE_LIMIT_GIT", "3"),
+    ]);
+    let c = Config::load(None, env(&vars)).unwrap();
+    assert_eq!(
+        c.limits.rate,
+        RateLimits {
+            sign_in: 0,
+            anonymous: 1,
+            caller: 2,
+            git: 3
+        }
+    );
+    for (name, bad) in [
+        ("HOD_RATE_LIMIT_SIGN_IN", "-1"),
+        ("HOD_RATE_LIMIT_ANONYMOUS", "lots"),
+        ("HOD_RATE_LIMIT_CALLER", "1.5"),
+        ("HOD_RATE_LIMIT_GIT", "4294967296"),
+    ] {
+        let mut vars = base.to_vec();
+        vars.push((name, bad));
+        let e = Config::load(None, env(&vars)).unwrap_err();
+        assert!(e.contains(name), "{name}={bad}: {e}");
+    }
+
+    let dir = std::env::temp_dir().join(format!("hod-config-rates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hod-server.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "database_url = \"x\"\nadmin_token = \"{TOKEN}\"\nrate_limit_sign_in = 5\n\
+             rate_limit_git = 0\n"
+        ),
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&[("HOD_RATE_LIMIT_GIT", "7")])).unwrap();
+    assert_eq!((c.limits.rate.sign_in, c.limits.rate.git), (5, 7));
+    assert_eq!(c.limits.rate.caller, 1200);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn secrets_stay_out_of_debug_output() {
     const RUNNER: &str = "a-runner-token-of-32-characters!!";
     let c = Config::load(

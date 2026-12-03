@@ -45,7 +45,7 @@ pub(crate) enum Class {
 }
 
 /// The runner protocol's path prefix (lib.rs, `router`).
-const RUNNER_SERVICE: &str = "/hod.runner.v1.RunnerService/";
+pub(super) const RUNNER_SERVICE: &str = "/hod.runner.v1.RunnerService/";
 
 /// The forges whose webhooks have a route of their own (api.rs).
 const WEBHOOK_FORGES: &[&str] = &["forgejo", "github", "gitlab"];
@@ -69,7 +69,7 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 }
 
 /// Whether `path` is `/api/v1/orgs/{org}/webhooks/{forge}`.
-fn is_webhook(path: &str) -> bool {
+pub(super) fn is_webhook(path: &str) -> bool {
     let Some(rest) = path.strip_prefix(hod_api::PREFIX) else {
         return false;
     };

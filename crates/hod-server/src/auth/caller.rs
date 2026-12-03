@@ -156,7 +156,15 @@ impl FromRequestParts<Arc<App>> for Caller {
             .extensions
             .get::<crate::client_ip::ClientIp>()
             .map(|c| c.0);
-        Caller::from_request(app, &parts.method, &parts.headers, ip).await
+        let checked = Caller::from_request(app, &parts.method, &parts.headers, ip).await;
+        // Requests a minute: by user, or by address when the credentials
+        // failed (limits/rate.rs).
+        crate::limits::rate::charge_caller(
+            app,
+            parts.extensions.get::<crate::limits::rate::Deferred>(),
+            checked,
+            |c: &Caller| c.principal,
+        )
     }
 }
 
