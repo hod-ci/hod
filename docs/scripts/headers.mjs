@@ -52,6 +52,12 @@ const rules = {
     'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'public, max-age=3600',
   },
+  // RFC 9116 asks for this exact type. A day's cache, as each build
+  // renews the file's Expires.
+  '/.well-known/security.txt': {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'public, max-age=86400',
+  },
 }
 
 const lines = Object.entries(rules).flatMap(([path, headers]) => [
