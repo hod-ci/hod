@@ -10,7 +10,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 4. Rate limits | KIL-180 | built 2026-12-03 |
 | 5. Stream caps | KIL-181 | built 2026-12-03 |
 | 6. Security headers | KIL-182 | built 2026-12-03 |
-| Outbound SSRF guard | KIL-183 | not designed |
+| 7. Outbound SSRF guard | KIL-183 | designed 2026-12-03 |
 | Per-org quotas | KIL-184 | not designed |
 | Metrics | KIL-185 | not designed |
 | SECURITY.md, security.txt | KIL-186 | not designed |
@@ -611,3 +611,104 @@ GitLab's docs warn that a proxy adding its own HSTS next to GitLab's sends two h
 - [Grafana: configuration, `[security]`](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#security)
 - [RFC 6797: HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797)
 - [web.dev: security headers quick reference](https://web.dev/articles/security-headers)
+
+## 7. Outbound SSRF guard (KIL-183)
+
+### The problem
+
+The server makes requests of its own. Most go to URLs an admin set, but one goes wherever an org member says:
+
+| Outbound call | Who sets the URL | At risk |
+|---|---|---|
+| **Repository fetch** (`git/fetch.rs`, gix): the pipeline file, when a run is triggered or a schedule fires | **any org Member**: `POST /api/v1/orgs/{org}/runs` with any `repo_url` creates the project and fetches it; schedules re-fetch the stored URL | **yes** |
+| Forge APIs (GitHub, Forgejo, GitLab) | admin config | not yet: per-org forges come with KIL-44 |
+| OIDC and GitHub sign-in | admin config | not yet: per-org IdPs come with KIL-44 |
+| Git proxy upstream | the job's `repo_url`, only when it starts with a configured forge's URL | no |
+| Component registries (`hod-oci`) | only repositories the policy's `sources` allow (admin) | no |
+| Sigstore trust root | fixed URLs | no |
+
+Fetch errors go back to the caller verbatim, in the 422. So a member can point a trigger at `https://10.0.0.5:6443/x`, or any address and port, and read the answer: "connection refused", a TLS error and a timeout each read differently, which makes a port scanner of the server's network. Only https is allowed by default (`HOD_GIT_PROTOCOLS`) and gix refuses https→http redirects, so plain-http services such as cloud metadata are hard to reach, but internal https services (the Kubernetes API, Vault) are not. And gix follows the first redirect under its own policy.
+
+### Prior art
+
+| | Default | Refused | Exceptions | Redirects, DNS rebinding, proxies |
+|---|---|---|---|---|
+| GitLab (webhooks and integrations) | local network blocked | "Private network addresses, including `127.0.0.1`, `::1`, `0.0.0.0`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, and IPv6 site-local (`fec0::/10`)", and the instance's own address. **Cloud metadata is always blocked**, even with the local network allowed, and "cannot be lifted through the allowlist" (since 19.5): `169.254.169.254` (`metadata.google.internal`), `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192` | an allowlist of IPs, CIDRs and domains, with ports, no wildcards; optionally "block all requests, except for" the allowlist | rebinding protection on by default |
+| Forgejo `[webhook] ALLOWED_HOST_LIST` | `external`: "A valid non-private unicast IP" | anything not listed | keywords `loopback` (`127.0.0.0/8`, `::1/128`, `localhost`), `private` (RFC 1918, `FC00::/7`, `100.64.0.0/10`), `external`, `*`; CIDRs; wildcard hosts (`*.example.com`) | |
+| Forgejo `[migrations]` (also pull and push mirrors) | public only | private addresses, unless `ALLOW_LOCALNETWORKS` | `ALLOWED_DOMAINS`, `BLOCKED_DOMAINS` (wildcards); `ALLOW_LOCALNETWORKS` "will be ignored" for an allowed domain | |
+| Gitea `[security] ALLOWED_HOST_LIST`, `EGRESS_MODE` | `lax`: "requires addresses to be allowed only if they are in private ranges, it allows all public ones"; `strict` "requires an explicit allow of all addresses" | "Reserved addresses like link-local and cloud metadata are denied" | keywords `loopback`, `private` (RFC 1918, `FC00::/7`, CGNAT); CIDRs; names match the host and its subdomains; ports. `[migrations]` (migrations and mirrors) has its own `ALLOWED_HOST_LIST` and `BLOCKED_HOST_LIST` | "enforced on direct connections only. When an HTTP proxy is configured, restricting the proxied target is the proxy server's responsibility" |
+| Mastodon | private blocked | its own list | `ALLOWED_PRIVATE_ADDRESSES` | four CVEs in 2026, each a missed form of a private address: an incomplete list (CVE-2026-22245, CVE-2026-46348), IPv4-mapped addresses on old Rubies (CVE-2026-47389), IPv4-compatible addresses (CVE-2026-72916); `::` was reported too |
+| GitBucket (CVE-2026-13540) | clone URLs fetched internal addresses | fixed with "Block sending to private addresses" | an IP allowlist | |
+| Smokescreen (Stripe's egress proxy) | public addresses only | `deny-range` adds | `allow-range` | two deny-list bypass CVEs (CVE-2022-24825, CVE-2022-29188) |
+
+The lessons:
+
+- **Check the address connected to, not the URL.** A name checked once and resolved again at connect time can resolve differently the second time (DNS rebinding).
+- **Check every form of an address.** Mastodon's CVEs all came from forms its list missed: `::`, IPv4-mapped, IPv4-compatible, and ranges left out. The safe list is the IANA special-purpose registries' "globally reachable: false", with the IPv4 inside every IPv6 form that embeds one.
+- **Redirects are new URLs.** A check on the first URL alone is undone by a client that follows a redirect. A redirect to an IP literal also skips any check done in the resolver (below).
+- **Metadata is never wanted.** GitLab refuses it even when the admin allowed the local network.
+- **With a proxy, the proxy decides** (Gitea): the client only sees the proxy's address.
+
+### Decisions (2026-12-03)
+
+1. **Member-supplied URLs only.** Today that's the repository fetch, for URLs not under a configured forge's URL. The guard is a crate of its own, so KIL-44's per-org forges and IdPs can use it. Admin-set URLs stay trusted.
+2. **One allowlist setting**, empty by default: `HOD_OUTBOUND_ALLOW`, with CIDRs, addresses, host names and the keyword `private_ranges` (the one `HOD_TRUSTED_PROXIES` takes: loopback, RFC 1918, `fc00::/7`; not link-local, CGNAT or metadata). Repositories under a configured forge's URL are always allowed. Cloud metadata is always refused, as in GitLab: `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`.
+3. **No redirects** on guarded fetches.
+4. **A fixed text for refusals.** Other fetch errors keep their detail: with non-public addresses refused, they only describe public hosts.
+
+### Settings
+
+| Variable | File | Default | |
+|---|---|---|---|
+| `HOD_OUTBOUND_ALLOW` | `outbound_allow = [...]` | none | Addresses, CIDRs and host names that member-supplied repository URLs may reach although they aren't public, comma-separated in the variable; `private_ranges` adds `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128`, `fc00::/7` |
+
+- A host name matches exactly, ignoring case; no wildcards. Its addresses then pass, whatever they are, except metadata.
+- A bad entry is a start-up error naming the variable and the entry.
+
+### How it works
+
+A new crate, `hod-egress` (Apache-2.0: hod-git, which the CLI links, depends on it):
+
+- `is_global(IpAddr)`: false for every range the IANA IPv4 and IPv6 special-purpose registries mark "globally reachable: false", and for `0.0.0.0/8`, `::`, `::1`, multicast, broadcast, CGNAT `100.64.0.0/10`, benchmarking `198.18.0.0/15`, the documentation ranges, `240.0.0.0/4`, `fe80::/10`, `fc00::/7` and `fec0::/10`. The IPv4 inside IPv4-mapped `::ffff:0:0/96`, IPv4-compatible `::/96`, NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4 `2002::/16` and Teredo `2001::/32` is taken out and checked too.
+- `METADATA`, refused in every form, allowlisted or not.
+- `Policy`: the parsed setting. `allows_addr(ip)`: never metadata; otherwise global or in an allowed CIDR. `allows_host(name)`: an allowlisted name.
+- `Refusal`, whose text is fixed: "`{host}` resolves to an address Hod doesn't fetch from (private, loopback or link-local); see HOD_OUTBOUND_ALLOW".
+- `Guard`: a `Policy` and a note of the last refusal, cheap to clone.
+  - `check_url(&Url)`: an IP-literal host must pass `allows_addr`. hyper-util skips the resolver for IP literals, so they're checked here. `url::Url` normalizes `2130706433`, `0x7f.1` and the like to `127.0.0.1`, as reqwest sees them.
+  - `impl reqwest::dns::Resolve`: looks the name up and keeps only the addresses the policy allows (an allowlisted name keeps all but metadata). With none left it notes the refusal and fails. reqwest connects to exactly the addresses returned, so the address checked is the address used, and rebinding gains nothing.
+
+In hod-git, `Http` gets an optional guard. With one, gix's reqwest client gets it as its `dns_resolver` (through `configure_client`), and redirects are off (`FollowRedirects::None`): gix puts its own redirect policy back after `configure_client`, so it has to be set in gix's options.
+
+In `git/fetch.rs`, `Git::guarded(guard)` sets it, and `trigger.rs` passes one when the URL isn't on a configured forge (`on_forge` is `None`), for runs and for schedule checks. `check_url` runs the guard's `check_url` on http(s) URLs. Each fetch gets a fresh guard, so its refusal note is its own; when a connect, ref listing or fetch fails and the guard noted a refusal, the error is the refusal's fixed text, not gix's.
+
+With `HTTPS_PROXY` set, the resolver sees the proxy's name, not the target's, so the proxy decides, as in Gitea. The docs say so.
+
+### Tests
+
+- Unit (`hod-egress`): an address table with one sample per registry range; the Mastodon forms `::`, `::ffff:127.0.0.1`, `::127.0.0.1`, `64:ff9b::7f00:1`, `2002:7f00:1::`; Teredo around a private address; `0.0.0.0`, `100.64.0.1`, `198.18.0.1`, `169.254.169.254`; public samples pass. Metadata refused with `0.0.0.0/0` or `private_ranges` allowed. Allowlist CIDR, address and name matches. A proptest: an IPv4 address, IPv4-mapped and in NAT64, is global in all three or none. `check_url` on `https://2130706433/`, `https://[::ffff:7f00:1]/`, `https://0x7f.1/`. The resolver refuses `localhost` and notes it, and resolves it with `127.0.0.0/8` allowed.
+- Unit (`fetch.rs`): a guarded `Git` with an empty policy gets the fixed text for `https://127.0.0.1:<port>/x` (the literal check) and `http://localhost:<port>/x` (the resolver).
+- Config: the default is empty; CIDRs, names, `private_ranges`; a bad entry names the variable; the file value.
+- Integration (`tests/it/`): a trigger at a local http repository with no allowlist is a 422 with the fixed text, and the repository's server sees no connection; with `127.0.0.0/8` allowed it is fetched; a `302` to another local URL fails, and the second server sees no request. The test harness allows `127.0.0.0/8` and `::1` by default, since tests fetch from local servers that aren't configured forges.
+
+### Docs
+
+`docs/content/self-hosting/configuration.md`: `HOD_OUTBOUND_ALLOW`, and an "Outbound requests" section: repository URLs not on a configured forge must resolve to public addresses and follow no redirects; metadata is never fetched; how to allow a LAN git host (`HOD_OUTBOUND_ALLOW=git.lan,10.1.0.0/16`, or `private_ranges`); with `HTTPS_PROXY` set, the proxy decides.
+
+### Not in this issue
+
+- Guarding admin-set clients (forges, sign-in, registries, Sigstore).
+- A strict mode, where only the allowlist may be reached (Gitea's `EGRESS_MODE=strict`).
+- Outbound webhooks: Hod has none yet.
+- Runners' own clones: they run on the runner's network, which the job already reaches.
+- KIL-44's per-org forges and IdPs using the guard: a follow-up on that issue.
+
+### Sources
+
+- [GitLab: Filtering outbound requests](https://docs.gitlab.com/security/webhooks/)
+- [Forgejo: configuration cheat sheet, `[webhook]` and `[migrations]`](https://forgejo.org/docs/latest/admin/config-cheat-sheet/)
+- [Gitea: configuration cheat sheet, `[security]` and `[migrations]`](https://docs.gitea.com/administration/config-cheat-sheet)
+- [Mastodon CVE-2026-22245](https://osv.dev/vulnerability/CVE-2026-22245), [CVE-2026-72916](https://osv.dev/vulnerability/CVE-2026-72916), [CVE-2026-47389](https://osv.dev/vulnerability/CVE-2026-47389)
+- [GitBucket CVE-2026-13540](https://www.sentinelone.com/vulnerability-database/cve-2026-13540/)
+- [Smokescreen](https://github.com/stripe/smokescreen)
+- [IANA IPv4 special-purpose address registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml), [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml)
+- [RFC 6890: special-purpose IP address registries](https://www.rfc-editor.org/rfc/rfc6890)
