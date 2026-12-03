@@ -1,5 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://docs.hod.sh/schema/jobs.json",
   "title": "Hod job group file",
   "description": "A file of jobs under .hod/jobs/, which a job in .hod/pipeline.yaml takes with from: (format version 0). Its jobs take every job key but from and uses. The schema checks shapes; hod validate checks the rest.",
   "type": "object",

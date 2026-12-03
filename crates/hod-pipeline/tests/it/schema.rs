@@ -86,6 +86,14 @@ fn the_schema_is_valid_draft_07() {
     jsonschema::meta::validate(&s).expect("a valid schema");
 }
 
+/// SchemaStore's catalog and editors fetch the schemas from these URLs
+/// (design/docs-site.md): they never move.
+#[test]
+fn the_schemas_name_their_hosted_urls() {
+    assert_eq!(schema()["$id"], "https://docs.hod.sh/schema/pipeline.json");
+    assert_eq!(jobs_schema()["$id"], "https://docs.hod.sh/schema/jobs.json");
+}
+
 fn props(v: &Value) -> BTreeSet<String> {
     v["properties"]
         .as_object()

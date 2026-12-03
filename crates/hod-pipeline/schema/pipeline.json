@@ -1,5 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://docs.hod.sh/schema/pipeline.json",
   "title": "Hod pipeline",
   "description": "A Hod pipeline, .hod/pipeline.yaml (format version 0). The schema checks shapes; hod validate also type-checks expressions and checks the rules between keys.",
   "type": "object",

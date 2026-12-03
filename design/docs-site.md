@@ -158,7 +158,8 @@ Built 2026-11-30 as four commits.
 
 - [x] **The schema:** `crates/hod-pipeline/schema/pipeline.json`, draft-07 (what the YAML language server and JetBrains support best), written by hand, as `hod_pipeline::PIPELINE_SCHEMA`. Every mapping refuses unknown keys, including the ones v0 doesn't support yet. The compiler's key lists moved into `hod_pipeline::keys` so tests can read them.
 - [x] **Tests** (`crates/hod-pipeline/tests/it/schema.rs`, with the `jsonschema` crate): each mapping's keys equal the compiler's, and the enums its values; Hod's own pipeline, the examples and every pipeline in the README and the docs pass; near-misses the compiler refuses fail; the pipeline reference names every key.
-- [x] **Where editors get it:** `hod schema pipeline` prints the one matching the CLI, and the site serves `/schema/pipeline.json` (copied in by `docs/scripts/public.mjs`). The [Editor support](../docs/content/start/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
+- [x] **Where editors get it:** `hod schema pipeline` prints the one matching the CLI, and the site serves `/schema/pipeline.json` and `/schema/jobs.json` (copied in by `docs/scripts/public.mjs`). Each schema's `$id` is its URL there.
+- [x] **The schema URLs never move:** `https://docs.hod.sh/schema/pipeline.json` and `https://docs.hod.sh/schema/jobs.json` are what SchemaStore's catalog and people's `$schema=` lines point to, so they stay where they are, also once versioned docs arrive: that path keeps serving the latest schema, and versioned copies go beside it. They are on `docs.hod.sh` because the schemas live in the public repo, while `hod.sh` is built from the private `hod-ci/infra`. Not on a server either: self-hosters have no one host, and editors shouldn't depend on production being up. Each server serving its own version's schema is KIL-219. The [Editor support](../docs/content/start/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
 - [ ] A schema for `component.yaml`, when component authors need it.
 
 ### Hosting
@@ -175,6 +176,7 @@ Set up 2026-12-02. The site is served at `docs.hod.sh` by a Cloudflare Worker wi
   - A CSP that allows only the site's own files, plus the inline theme script by its hash, computed from the built pages so an Rspress upgrade can't break it unnoticed. Scalar needs `style-src 'unsafe-inline'`.
   - `nosniff` and `Referrer-Policy`.
   - A year's immutable caching for the content-hashed `/static/` files.
+  - `/schema/*`: `Access-Control-Allow-Origin: *`, so vscode.dev and Monaco can fetch the schemas, and an hour's caching, not immutable, so a fixed schema reaches editors.
 - **wrangler** is a pinned devDependency of `docs/`. Its esbuild and workerd install scripts are denied (`allowBuilds`), since the platform binaries come as optional dependencies.
 - **`just docs-serve`** builds the site and serves it with `wrangler dev`, the way Cloudflare will. No login is needed.
 - **Deploying by hand**, until Hod's pipeline does it: in a checkout of `main` with no local changes, run `cd docs && pnpm exec wrangler login` once, then `just docs-deploy`. The recipe refuses other branches and local changes, then builds and runs `wrangler deploy`. The free plan's limits (20,000 files, 25 MiB a file) are far above the site's size (about 230 files, 9 MB).
@@ -184,7 +186,14 @@ Set up 2026-12-02. The site is served at `docs.hod.sh` by a Cloudflare Worker wi
 - [x] Choose the host and domain: a Cloudflare Worker with static assets at `docs.hod.sh`, deployed by hand for now (2026-12-02, "Hosting" above).
 - [ ] Deploy from Hod's own pipeline, with a preview per pull request.
 - [ ] Serve Markdown for `Accept: text/markdown`.
-- [ ] Add the pipeline schema to SchemaStore, matched to `.hod/pipeline.yaml`, so editors find it with no comment in the file.
+- [ ] Add both schemas to SchemaStore, so editors find them with no `$schema=` comment in the file: Red Hat's YAML extension for VS Code (`yaml.schemaStore.enable` is on by default; VS Code itself ignores the catalog), JetBrains (remote JSON Schemas, also used for YAML) and Neovim (SchemaStore.nvim). The catalog points at our URLs and the schemas stay here, as GitLab CI, Buildkite, Woodpecker, Dagger and Renovate do. The entries for `src/api/json/catalog.json`, in alphabetical order, with simple globs only (SchemaStore turns down broad ones; Hod reads only `.yaml`):
+  ```json
+  { "name": "Hod pipeline", "description": "Hod CI pipeline (.hod/pipeline.yaml)", "fileMatch": ["**/.hod/pipeline.yaml"], "url": "https://docs.hod.sh/schema/pipeline.json" }
+  { "name": "Hod job group", "description": "Hod job group file (.hod/jobs/)", "fileMatch": ["**/.hod/jobs/*.yaml", "**/.hod/jobs/**/*.yaml"], "url": "https://docs.hod.sh/schema/jobs.json" }
+  ```
+  - **Strictness:** SchemaStore advises against blanket `additionalProperties: false`, but that rule binds only the schemas they host. Ours refuses unknown keys on purpose, to match `hod validate`. Since the URL serves the latest schema, an editor may accept a key an older `hod` refuses; `hod validate` decides.
+  - **`versions`:** added to the catalog entries only once pipeline format `version: 1` exists, for example `/schema/v0/pipeline.json`. Until then, `hod schema pipeline` plus the `$schema=` comment is how to pin the schema to a `hod` version.
+  - **Order:** deploy `docs.hod.sh`, check that both URLs return JSON with the `/schema/*` headers, open the SchemaStore pull request (public: only with the user's go-ahead), then rewrite the Editor support page: no setup in those editors, with the `$schema=` comment kept for pinning.
 
 ### At the first stable release
 - [ ] Turn on `multiVersion`. Each release copies `docs/content` and the current `openapi.json` into its version's folder, so an old version's API page shows that version's API.

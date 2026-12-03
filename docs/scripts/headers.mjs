@@ -45,6 +45,13 @@ const rules = {
   },
   // Rspress names these files by their content hash.
   '/static/*': { 'Cache-Control': 'public, max-age=31536000, immutable' },
+  // The JSON Schemas editors fetch (SchemaStore's catalog points here).
+  // Any origin may read them, so vscode.dev and Monaco can; an hour's
+  // caching, not immutable, so a fixed schema reaches editors.
+  '/schema/*': {
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'public, max-age=3600',
+  },
 }
 
 const lines = Object.entries(rules).flatMap(([path, headers]) => [
