@@ -34,6 +34,8 @@
   --color-on: #1a0e08;
 
   --color-accent: #e2733c;
+  /* The mark's bricks: fired brick, apart from the accent. */
+  --color-brick: #b9553a;
   --color-soft: rgb(226 115 60 / 0.3);
   --color-fire-hot: #ffc46b;
   --color-fire-deep: #b8321e;
@@ -97,6 +99,7 @@
     --color-faint: #8c8780;
     --color-on: #fff7ef;
     --color-accent: #b8532a;
+    --color-brick: #a8442c;
     --color-soft: rgb(184 83 42 / 0.3);
     --color-fire-hot: #e3802f;
     --color-fire-deep: #8e2a17;
@@ -144,6 +147,7 @@
       --color-faint: #8c8780;
       --color-on: #fff7ef;
       --color-accent: #b8532a;
+      --color-brick: #a8442c;
       --color-soft: rgb(184 83 42 / 0.3);
       --color-fire-hot: #e3802f;
       --color-fire-deep: #8e2a17;
