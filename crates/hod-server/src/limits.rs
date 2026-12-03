@@ -81,6 +81,26 @@ pub(crate) const RUNNER_MAX_MESSAGE: usize = 4 << 20;
 /// File descriptors kept for everything but connections: the database
 /// pool, blob files, the forge clients.
 const RESERVED_FDS: usize = 256;
+/// How often each kind of rejection (a full cap or pool, a deadline) is
+/// logged: a flood must not become a flood of log lines.
+const WARNING_EVERY: Duration = Duration::from_secs(60);
+
+/// Lets a warning through at most once a [`WARNING_EVERY`].
+#[derive(Default)]
+pub(crate) struct Throttle(std::sync::Mutex<Option<tokio::time::Instant>>);
+
+impl Throttle {
+    /// Whether to log now; if so, the next one waits.
+    pub(crate) fn ready(&self) -> bool {
+        let now = tokio::time::Instant::now();
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|at| now.duration_since(at) >= WARNING_EVERY) {
+            *last = Some(now);
+            return true;
+        }
+        false
+    }
+}
 
 impl Default for Limits {
     fn default() -> Self {

@@ -38,9 +38,6 @@ use super::Limits;
 /// hyper-util's protocol sniff reads before it knows the protocol.
 const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
-/// How often a full connection cap is logged.
-const CAP_WARNING_EVERY: Duration = Duration::from_secs(60);
-
 /// Sets hyper's HTTP/1 and HTTP/2 limits on the server's connection
 /// builder. Without a timer hyper silently drops its default header
 /// timeout, so one is set first.
@@ -77,8 +74,8 @@ struct Shared {
     first_bytes: Duration,
     idle: Duration,
     write_stall: Duration,
-    /// When a full cap was last logged.
-    warned: Mutex<Option<Instant>>,
+    /// Logs of a full cap.
+    warned: super::Throttle,
 }
 
 impl<A> Guard<A> {
@@ -91,19 +88,16 @@ impl<A> Guard<A> {
                 first_bytes: limits.first_bytes,
                 idle: limits.idle,
                 write_stall: limits.write_stall,
-                warned: Mutex::new(None),
+                warned: super::Throttle::default(),
             }),
         }
     }
 }
 
 impl Shared {
-    /// Logs a full cap, at most once a [`CAP_WARNING_EVERY`].
+    /// Logs a full cap, throttled.
     fn warn_full(&self) {
-        let now = Instant::now();
-        let mut warned = self.warned.lock().unwrap_or_else(|e| e.into_inner());
-        if warned.is_none_or(|at| now.duration_since(at) >= CAP_WARNING_EVERY) {
-            *warned = Some(now);
+        if self.warned.ready() {
             tracing::warn!("HOD_MAX_CONNECTIONS reached: closing new connections until some end");
         }
     }

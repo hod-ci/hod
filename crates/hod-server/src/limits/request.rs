@@ -85,6 +85,10 @@ fn is_webhook(path: &str) -> bool {
 struct Pool {
     slots: Arc<Semaphore>,
     deadline: Option<Duration>,
+    /// Logs of a full pool.
+    full: super::Throttle,
+    /// Logs of a deadline passed.
+    late: super::Throttle,
 }
 
 impl Pool {
@@ -92,6 +96,8 @@ impl Pool {
         Pool {
             slots: Arc::new(Semaphore::new(size)),
             deadline,
+            full: super::Throttle::default(),
+            late: super::Throttle::default(),
         }
     }
 }
@@ -135,7 +141,9 @@ pub(crate) async fn layer(State(pools): State<Arc<Pools>>, req: Request, next: N
         return next.run(req).await;
     };
     let Ok(_slot) = pool.slots.clone().try_acquire_owned() else {
-        tracing::warn!(?class, "too many requests in flight: answering 503");
+        if pool.full.ready() {
+            tracing::warn!(?class, "too many requests in flight: answering 503");
+        }
         return ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "the server is busy; try again shortly",
@@ -150,7 +158,9 @@ pub(crate) async fn layer(State(pools): State<Arc<Pools>>, req: Request, next: N
     match tokio::time::timeout(deadline, next.run(req)).await {
         Ok(res) => res,
         Err(_) => {
-            tracing::warn!(?class, ?deadline, "request timed out: answering 503");
+            if pool.late.ready() {
+                tracing::warn!(?class, ?deadline, "request timed out: answering 503");
+            }
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("the request took longer than {} s", deadline.as_secs_f64()),
