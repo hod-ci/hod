@@ -7,7 +7,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 1. The client's IP address | KIL-177 | built 2026-12-02 |
 | 2. Connection limits | KIL-178 | built 2026-12-03 |
 | 3. Request limits | KIL-179 | built 2026-12-03 |
-| Rate limiting | KIL-180 (needs KIL-177) | not designed |
+| 4. Rate limits | KIL-180 | designed 2026-12-03 |
 | Stream caps | KIL-181 | not designed |
 | Security headers | KIL-182 | not designed |
 | Outbound SSRF guard | KIL-183 | not designed |
@@ -327,3 +327,105 @@ Constants:
 - [Go http.TimeoutHandler](https://pkg.go.dev/net/http#TimeoutHandler)
 - [Envoy overload manager](https://www.envoyproxy.io/docs/envoy/latest/configuration/operations/overload_manager/overload_manager)
 - [RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110#field.retry-after), [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+
+## 4. Rate limits (KIL-180)
+
+### The problem
+
+Nothing ever answers 429. The in-flight pools (section 3) stop the server from drowning, but a single client may still use all of a pool, and slowly enough it may repeat anything forever:
+
+- anonymous routes cost something: `GET /login/{provider}` writes a `login_attempts` row, its callback calls the IdP, `POST /api/v1/sessions` and `POST /api/v1/tokens/exchange` check credentials;
+- a signed-in caller (or a leaked token) can trigger, search and list without limit;
+- every git proxy request goes on to the forge, so a leaked job credential spends Hod's forge quota (GitHub: 5,000 an hour per App installation).
+
+### Prior art
+
+| | Counts kept | On by default | Client sees |
+|---|---|---|---|
+| GitHub | shared | always: 60/h anonymous per IP, 5,000/h per user, secondary limits (100 concurrent, 900 points/min) | 403 or 429, `x-ratelimit-*` on every response, `retry-after` on secondary limits |
+| GitLab | Redis | sign-in and other protected paths only (10/min per IP); API and web limits off (defaults 3,600/h per IP, 7,200/h per user once on) | 429 `Retry later`, `RateLimit-*` on every response, `Retry-After` on 429; bypass header for a load balancer |
+| Buildkite | shared | always: 50/min per user, 200/min per org | 429 with headers |
+| Forgejo, Woodpecker | none | | a proxy in front, by the docs |
+| tower_governor | memory, per key, `retain_recent` to prune | | 429 with `retry-after`, `x-ratelimit-after` |
+
+The IETF `RateLimit` and `RateLimit-Policy` fields are still a draft (draft-12, November 2026). Their parameter names changed in 2025.
+
+### Decisions (2026-12-03)
+
+1. **Counts in memory, per server.** No database round trip per request. With several servers (ADR-0011), a client gets up to the limit times the server count. The docs say so.
+2. **All limits on by default, set high enough that the UI and CLI never meet them.** A strict per-IP limit on signing in, generous per-IP limits on anonymous traffic, and per-user limits on signed-in traffic. Each limit can be changed, and 0 turns it off.
+3. **The git proxy is limited per job, and runners aren't limited.** The runner token is a machine Hod trusts, and the runner pool already caps it. Forge webhooks aren't limited either: they come from the forges' shared addresses in bursts, are checked by signature, and have their own pool.
+4. **429 problem+json with the code `rate_limited` and `Retry-After`.** No `RateLimit` fields until they are an RFC.
+
+### The limits
+
+Each limit is one number, N per minute, and all N may come at once: a bucket of N that fills again at N a minute (GCRA).
+
+| Limit | Keyed by | Counts | Default |
+|---|---|---|---|
+| sign-in | IP | `GET /login/{provider}`, its callback, `POST /api/v1/sessions`, `POST /api/v1/tokens/exchange` | 10 |
+| anonymous | IP | the UI, OIDC discovery and JWKS, the OpenAPI document, and API requests without credentials or with credentials that fail | 300 |
+| caller | user (the admin token is one key) | API requests with good credentials: a user's tokens and sessions share one bucket, as on GitHub and Buildkite | 1,200 |
+| git | job | git proxy requests with a good job credential | 120 |
+
+Not limited: `/healthz`, `/readyz`, blobs (signed URLs, bounded by their size), the runner protocol and forge webhooks.
+
+An IPv6 address counts by its /64, since one host usually holds a whole /64. Behind a proxy Hod doesn't trust (section 1), every anonymous client shares the proxy's address and its bucket. The self-hosting docs say to set `trusted_proxies`.
+
+### Settings
+
+| Variable | File | Default |
+|---|---|---|
+| `HOD_RATE_LIMIT_SIGN_IN` | `rate_limit_sign_in` | `10` |
+| `HOD_RATE_LIMIT_ANONYMOUS` | `rate_limit_anonymous` | `300` |
+| `HOD_RATE_LIMIT_CALLER` | `rate_limit_caller` | `1200` |
+| `HOD_RATE_LIMIT_GIT` | `rate_limit_git` | `120` |
+
+Requests per minute; `0` turns the limit off. Per-org limits by plan come with KIL-184.
+
+### How it works
+
+`limits/rate.rs`:
+
+- `Gcra`: a sharded map from key to the instant the bucket is full again (the "theoretical arrival time"), read through the server's `Clock`, so tests move time by hand. `check(key)` either allows and moves the instant on, or answers how long until one request is allowed. It is about 60 lines of our own code: `governor` would add a second clock and `dashmap`'s API for no gain. A sweep every minute drops keys whose bucket is full again, which is the same as not being there, so memory holds only the keys active in the last minute.
+- `classify(method, path)` gives **sign-in**, **ip** (always counted by address), **caller** (counted once the caller is known), **git** or **exempt**.
+- One middleware, outside the in-flight pools so a flood doesn't take permits, and inside `client_ip` and the trace layer. It counts sign-in and ip requests, and caller requests that carry neither a bearer token nor a session cookie, by address.
+- The `Caller` extractor counts a caller request once its credentials check out, against the user's bucket. If they fail, it counts against the address's anonymous bucket before answering 401, so made-up tokens don't escape the limit.
+- The git proxy counts against the job's bucket after the job credential checks out. A bad credential counts against the address. A stranger can't spend a real job's budget.
+- A refusal is `ApiError::rate_limited(retry_after)`: 429, `rate_limited`, `Retry-After` in whole seconds (at least 1). The git proxy answers git's plain-text 429. A refusal is logged at most once a minute per limit, with the key's address or user (as for full pools, 90fd18f).
+
+### Tests
+
+- Unit: `Gcra` with a test clock (N at once, then refused with the right wait, then one more after 60/N seconds, `0` never refuses); the /64 key; the sweep; the `classify` table; config for each variable.
+- Integration:
+  - the 11th sign-in start in a minute gets 429 with `Retry-After`;
+  - anonymous requests run out per address, and a signed-in user from the same address doesn't;
+  - made-up bearer tokens count against the address;
+  - two users don't share a bucket, and two tokens of one user do;
+  - a job's git requests run out, and another job's don't;
+  - webhooks, runner calls and `/healthz` are never refused.
+
+### Docs
+
+`docs/content/self-hosting/configuration.md`, "Limits": the four variables, what a client sees (429, `Retry-After`), that counts are per server, and why `trusted_proxies` matters for them. ### Clients
+
+- The CLI (`crates/hod`) doesn't read `Retry-After` today. With this issue, a GET answered 429 or 503 is retried once after `Retry-After` when that is 10 s or less. Otherwise, and for every other method, the CLI says how long to wait.
+- The UI shows the problem's message ("Too many requests, try again in N s") as it shows any other error.
+
+### Not in this issue
+
+- Limits per org and plan (KIL-184), and on run triggers as "writes" (GitHub's content-creation limit).
+- Metrics for refusals (KIL-185).
+- The IETF `RateLimit` fields, once they are an RFC.
+- Counts shared across servers.
+- Locking an account after failed sign-ins: Hod has no passwords, and its tokens can't be guessed.
+
+### Sources
+
+- [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+- [GitLab user and IP rate limits](https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/), [protected paths](https://docs.gitlab.com/administration/settings/protected_paths/), [rate limits](https://docs.gitlab.com/security/rate_limits/)
+- [Buildkite REST API limits](https://buildkite.com/docs/apis/rest-api/limits)
+- [Forgejo config cheat sheet](https://forgejo.org/docs/latest/admin/config-cheat-sheet/), [Woodpecker server config](https://woodpecker-ci.org/docs/administration/configuration/server)
+- [tower_governor](https://docs.rs/tower_governor/latest/tower_governor/), [governor](https://docs.rs/governor/latest/governor/)
+- [draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers)
+- [RFC 6585 (429)](https://www.rfc-editor.org/rfc/rfc6585#section-4)
