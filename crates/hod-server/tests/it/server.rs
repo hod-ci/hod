@@ -124,6 +124,11 @@ async fn signed_urls_round_trip_a_large_blob() {
     assert_eq!(r.status(), 201);
     let r = c.get(&get).send().await.unwrap();
     assert_eq!(r.status(), 200);
+    // A download a browser won't sniff, show or run.
+    assert_eq!(r.headers()["content-type"], "application/octet-stream");
+    assert_eq!(r.headers()["content-disposition"], "attachment");
+    assert_eq!(r.headers()["content-security-policy"], "sandbox");
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
     let got = r.bytes().await.unwrap();
     assert_eq!(got.len(), data.len());
     assert!(got == data, "the blob comes back unchanged");
@@ -438,4 +443,120 @@ async fn other_paths_get_the_web_ui_and_unknown_api_paths_404() {
     assert_eq!(r.headers()["content-type"], "application/problem+json");
     let r = c.post(format!("{}/acme", s.url)).send().await.unwrap();
     assert_eq!(r.status(), 404);
+}
+
+/// Asserts the headers every response carries (design/public-exposure.md,
+/// section 6), and `no-store` on `/api/` ones.
+fn assert_security_headers(what: &str, r: &reqwest::Response) {
+    let h = |name: &str| {
+        r.headers()
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_owned())
+            .unwrap_or_else(|| panic!("{what}: no {name}: {:?}", r.headers()))
+    };
+    assert_eq!(h("x-content-type-options"), "nosniff", "{what}");
+    assert!(
+        ["same-origin", "no-referrer"].contains(&h("referrer-policy").as_str()),
+        "{what}"
+    );
+    assert_eq!(h("cross-origin-opener-policy"), "same-origin", "{what}");
+    assert_eq!(h("cross-origin-resource-policy"), "same-origin", "{what}");
+    assert!(
+        h("content-security-policy").contains("frame-ancestors 'none'"),
+        "{what}"
+    );
+    assert_eq!(h("x-frame-options"), "DENY", "{what}");
+    if r.url().path().starts_with("/api/") {
+        assert_eq!(h("cache-control"), "no-store", "{what}");
+    }
+}
+
+#[tokio::test]
+async fn every_route_group_gets_security_headers() {
+    let Some(s) = start().await else { return };
+    let c = hod_tls::client();
+    let get = |path: String| c.get(format!("{}{path}", s.url));
+    let oidc = format!("/oidc/{}/.well-known/openid-configuration", s.app.org);
+    let key = Blobs::key(s.app.org, "nothing-here").unwrap();
+    let cases = [
+        ("health check", get("/healthz".into()), 200),
+        (
+            "API",
+            get("/api/v1/orgs/acme/projects".into()).bearer_auth(TOKEN),
+            200,
+        ),
+        (
+            "API without a token",
+            get("/api/v1/orgs/acme/projects".into()),
+            401,
+        ),
+        ("unknown API path", get("/api/v1/nope".into()), 404),
+        ("UI page", get("/acme".into()), 200),
+        ("UI file", get("/favicon.svg".into()), 200),
+        ("OIDC discovery", get(oidc), 200),
+        (
+            "blob with a bad signature",
+            get(format!("/blobs/{key}?exp=9999999999&sig=00")),
+            403,
+        ),
+    ];
+    for (what, req, status) in cases {
+        let r = req.send().await.unwrap();
+        assert_eq!(r.status(), status, "{what}");
+        assert_security_headers(what, &r);
+        assert!(
+            r.headers().get("strict-transport-security").is_none(),
+            "{what}: no HSTS over http"
+        );
+        let header = |name| r.headers()[name].to_str().unwrap();
+        match what {
+            // Their own CSP and caching stay.
+            "UI page" => {
+                assert!(header("content-security-policy").contains("script-src 'self'"));
+                assert_eq!(header("cache-control"), "no-cache");
+            }
+            "OIDC discovery" => {
+                assert!(header("cache-control").starts_with("public, max-age="));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn hsts_over_https_and_on_refusals() {
+    use hod_server::limits::rate::RateLimits;
+    let Some(s) = TestServer::start_opts(TestOptions {
+        tls: true,
+        rate_limits: Some(RateLimits {
+            anonymous: 1,
+            ..RateLimits::OFF
+        }),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let tls = hod_tls::client_config(s.ca_cert.as_deref()).unwrap();
+    let c = hod_tls::http(Some(tls)).unwrap().build().unwrap();
+    let get = |path: &str| c.get(format!("{}{path}", s.url));
+    let first = get("/acme").send().await.unwrap();
+    assert_eq!(first.status(), 200);
+    let refused = get("/acme").send().await.unwrap();
+    assert_eq!(refused.status(), 429);
+    let api = get("/api/v1/orgs/acme/projects")
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(api.status(), 200);
+    for (what, r) in [("UI page", first), ("429", refused), ("API", api)] {
+        assert_security_headers(what, &r);
+        assert_eq!(
+            r.headers()["strict-transport-security"],
+            "max-age=31536000",
+            "{what}"
+        );
+    }
 }
