@@ -321,6 +321,13 @@ pub fn router(app: Arc<App>) -> Router {
     use hod_runner_proto::connect::hod::runner::v1::RunnerServiceExt;
     let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
     let client_ip = app.client_ip.clone();
+    let pools = Arc::new(limits::request::Pools::new(
+        &app.limits,
+        app.runner.long_poll,
+    ));
+    let runner_limits = connectrpc::Limits::default()
+        .with_max_message_size(limits::RUNNER_MAX_MESSAGE)
+        .with_max_request_body_size(limits::RUNNER_MAX_MESSAGE);
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
@@ -332,7 +339,7 @@ pub fn router(app: Arc<App>) -> Router {
         // The runner protocol, by its service's path.
         .route_service(
             "/hod.runner.v1.RunnerService/{*method}",
-            connect.into_axum_service(),
+            connect.into_axum_service().with_limits(runner_limits),
         )
         .with_state(app.clone())
         // The web UI gets every other path (ui.rs).
@@ -348,6 +355,12 @@ pub fn router(app: Arc<App>) -> Router {
                 }
             },
         )
+        // Requests in flight, deadlines and quiet bodies (limits/request.rs),
+        // inside the trace span so rejections are logged with the address.
+        .layer(axum::middleware::from_fn_with_state(
+            pools,
+            limits::request::layer,
+        ))
         // Only the method, path and client's address are logged: query
         // strings carry blob URL signatures, and headers carry tokens.
         .layer(

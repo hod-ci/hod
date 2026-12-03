@@ -233,6 +233,8 @@ pub(crate) struct ApiError {
     status: StatusCode,
     detail: String,
     code: Option<&'static str>,
+    /// Seconds to wait before trying again (`Retry-After`).
+    retry_after: Option<u32>,
 }
 
 impl ApiError {
@@ -241,6 +243,15 @@ impl ApiError {
             status,
             detail: detail.into(),
             code: None,
+            retry_after: None,
+        }
+    }
+
+    /// The same error, telling the client to try again in `seconds`.
+    pub(crate) fn with_retry_after(self, seconds: u32) -> Self {
+        ApiError {
+            retry_after: Some(seconds),
+            ..self
         }
     }
 
@@ -297,6 +308,10 @@ impl IntoResponse for ApiError {
         let mut r = (self.status, Json(problem)).into_response();
         r.headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+        if let Some(seconds) = self.retry_after {
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
         if self.status == StatusCode::UNAUTHORIZED {
             r.headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));

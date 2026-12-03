@@ -272,3 +272,69 @@ async fn a_client_that_stops_reading_is_cut_off() {
         got.len()
     );
 }
+
+#[tokio::test]
+async fn an_upload_that_goes_quiet_is_ended() {
+    let Some(s) = start(Limits {
+        body_idle: Duration::from_millis(300),
+        ..fast()
+    })
+    .await
+    else {
+        return;
+    };
+    let key = Blobs::key(s.app.org, "outputs/quiet").unwrap();
+    let data = [7u8; 100];
+    let digest = {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(data))
+    };
+    let put = s
+        .app
+        .blobs
+        .put_url(&key, Duration::from_secs(60), 100, &digest)
+        .await
+        .unwrap();
+    let path = put.url.split_once("://").unwrap().1;
+    let path = &path[path.find('/').unwrap()..];
+    let mut c = connect(&s).await;
+    c.write_all(
+        format!("PUT {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nab").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let (got, took) = closed(&mut c, Duration::from_secs(3)).await;
+    let got = String::from_utf8_lossy(&got);
+    assert!(!got.starts_with("HTTP/1.1 201"), "{got}");
+    assert!(took < Duration::from_secs(2), "ended after {took:?}");
+}
+
+#[tokio::test]
+async fn oversized_bodies_are_refused() {
+    let Some(s) = start(Limits::default()).await else {
+        return;
+    };
+    let c = hod_tls::client();
+    // The runner protocol: 4 MiB.
+    let r = c
+        .post(format!(
+            "{}/hod.runner.v1.RunnerService/RegisterRunner",
+            s.url
+        ))
+        .header("content-type", "application/proto")
+        .body(vec![0u8; (4 << 20) + 1])
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let body = r.text().await.unwrap();
+    assert!(body.contains("resource_exhausted"), "{status}: {body}");
+    // The API: 5 MiB.
+    let r = c
+        .post(format!("{}/api/v1/orgs/acme/webhooks/github", s.url))
+        .body(vec![b'x'; (5 << 20) + 1])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 413);
+}

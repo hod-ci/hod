@@ -8,6 +8,7 @@
 //!   deadline, and how long a body may go quiet.
 
 pub(crate) mod conn;
+pub(crate) mod request;
 
 #[cfg(test)]
 mod tests;
@@ -76,6 +77,9 @@ pub(crate) const H2_MAX_HEADER_LIST: u32 = 16 << 10;
 pub(crate) const H2_MAX_PENDING_RESETS: usize = 20;
 /// Streams the server may reset for a client's errors: hyper's default.
 pub(crate) const H2_MAX_LOCAL_RESETS: usize = 1024;
+/// The runner protocol's largest message and body: connectrpc's default,
+/// set explicitly.
+pub(crate) const RUNNER_MAX_MESSAGE: usize = 4 << 20;
 /// File descriptors kept for everything but connections: the database
 /// pool, blob files, the forge clients.
 const RESERVED_FDS: usize = 256;
