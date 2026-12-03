@@ -34,6 +34,7 @@ pub const JOB_KEYS: &[&str] = &[
     "env",
     "docker",
     "cache",
+    "fresh",
     "steps",
     "matrix",
     "fail_fast",

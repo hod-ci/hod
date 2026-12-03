@@ -2287,6 +2287,17 @@ pub struct Job {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub guards: ::buffa::alloc::vec::Vec<Guard>,
+    /// The job builds from scratch (`fresh: true`): it restores no dependency
+    /// or step cache and saves none, so nothing another job wrote reaches what
+    /// it builds. For jobs whose output is released (KIL-197).
+    ///
+    /// Field 20: `fresh`
+    #[serde(
+        rename = "fresh",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub fresh: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2313,6 +2324,7 @@ impl ::core::fmt::Debug for Job {
             .field("template", &self.template)
             .field("inputs", &self.inputs)
             .field("guards", &self.guards)
+            .field("fresh", &self.fresh)
             .finish()
     }
 }
@@ -2468,6 +2480,9 @@ impl ::buffa::Message for Job {
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.fresh {
+            size += 2u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2601,6 +2616,9 @@ impl ::buffa::Message for Job {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if self.fresh {
+            ::buffa::types::put_bool_field(20u32, self.fresh, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2818,6 +2836,13 @@ impl ::buffa::Message for Job {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.guards.push(elem);
             }
+            20u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.fresh = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2845,6 +2870,7 @@ impl ::buffa::Message for Job {
         self.template = ::buffa::MessageField::none();
         self.inputs.clear();
         self.guards.clear();
+        self.fresh = false;
         self.__buffa_unknown_fields.clear();
     }
 }

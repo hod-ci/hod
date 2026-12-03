@@ -66,6 +66,8 @@ pub struct JobPlan {
     pub image: String,
     /// The job gets its own Docker daemon (`docker: true`).
     pub docker: bool,
+    /// The job builds from scratch, with no cache (`fresh: true`).
+    pub fresh: bool,
     /// Its services: names and rendered images.
     pub services: Vec<(String, String)>,
     /// Its dependency caches (job-level `cache:`), presets expanded.
@@ -178,6 +180,7 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             reason: String::new(),
             image: String::new(),
             docker: job.docker,
+            fresh: job.fresh,
             services: Vec::new(),
             caches: job.dependency_caches.clone(),
             steps: Vec::new(),
@@ -565,6 +568,9 @@ impl fmt::Display for Plan {
             }
             if j.docker {
                 notes.push("docker".into());
+            }
+            if j.fresh {
+                notes.push("fresh".into());
             }
             if !j.services.is_empty() {
                 let list: Vec<String> = j

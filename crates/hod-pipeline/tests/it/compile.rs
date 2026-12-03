@@ -270,6 +270,14 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &["a step that pushes has side effects, so it can't have cache:"],
     ),
     (
+        "a fresh job has no caches",
+        "version: 0\non: [push]\njobs:\n  a:\n    fresh: true\n    cache: [npm]\n    steps:\n      - run: x\n        cache: {inputs: [a]}\n",
+        &[
+            "a fresh job restores no caches: drop its cache:, or fresh",
+            "step 1: a fresh job's steps are never served from the cache",
+        ],
+    ),
+    (
         "push needs a pattern",
         "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        push: []\n",
         &["push needs at least one ref pattern"],
@@ -789,6 +797,14 @@ fn identity_grants_expand_from_the_job_into_every_step() {
         "identity is a credential"
     );
     assert!(!hod_pipeline::has_secrets(&p.ir.jobs[1]));
+}
+
+#[test]
+fn fresh_is_on_the_job() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    fresh: true\n    steps: [{run: x}]\n  b:\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    assert!(p.ir.jobs[0].fresh);
+    assert!(!p.ir.jobs[1].fresh);
 }
 
 #[test]

@@ -279,6 +279,7 @@ impl Compiler<'_> {
         let (mut fail_fast, mut max_parallel) = (false, 0);
         let mut job_secrets = Vec::new();
         let mut job_identities = Vec::new();
+        let mut fresh_pos = None;
         for f in &entries {
             match f.key.as_str() {
                 "runs-on" => runs_on = self.runs_on(&f.value, &what, keys),
@@ -331,6 +332,12 @@ impl Compiler<'_> {
                         .unwrap_or_default()
                 }
                 "cache" => j.dependency_caches = self.dependency_caches(&f.value, &what),
+                "fresh" => {
+                    j.fresh = self
+                        .boolean(&f.value, &format!("{what}: fresh"))
+                        .unwrap_or_default();
+                    fresh_pos = Some(f.key_pos);
+                }
                 "services" => j.services = self.services(&f.value, &what, scope),
                 "secrets" => {
                     job_secrets = self.secrets(&f.value, &format!("{what}: secrets"));
@@ -432,6 +439,28 @@ impl Compiler<'_> {
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
         }
         self.grant_secrets(&mut j, &job_secrets, &job_identities, &what, e.key_pos);
+        if let (true, Some(pos)) = (j.fresh, fresh_pos) {
+            // A fresh job uses no cache: a cache written into it would be
+            // a promise the job doesn't keep. Components' own step caches
+            // just run.
+            if !j.dependency_caches.is_empty() {
+                self.diags.add(
+                    pos,
+                    format!("{what}: a fresh job restores no caches: drop its cache:, or fresh"),
+                );
+            }
+            for (i, step) in j.steps.iter().enumerate() {
+                if step.cache.is_set() && !step.component.is_set() {
+                    self.diags.add(
+                        pos,
+                        format!(
+                            "{what}: step {}: a fresh job's steps are never served from the cache: drop the step's cache:, or fresh",
+                            i + 1
+                        ),
+                    );
+                }
+            }
+        }
         self.check_exports(&j, &what, e.key_pos);
         // Later steps read steps by id, so an id names one step.
         let mut ids: HashMap<&str, usize> = HashMap::new();

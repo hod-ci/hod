@@ -250,6 +250,7 @@ cache:
 - Restoring is best effort: a miss or a failed download only makes the job slower. Only the declared paths are restored.
 - On the host executor only paths inside the workspace are cached; the host keeps its own caches.
 - It shares the step cache's scopes and retention. Tag runs don't use it, and nor do jobs that hold a secret, an identity or `push:` ([runner-protocol.md](runner-protocol.md), section 8).
+- `fresh: true` on a job turns off both caches for it, components' included: for a job whose output is released but that holds no credential itself (a build that a publishing job needs). The server gives it no cache scopes, and `hod local run` honours it too. With `cache:` on the job or on one of its steps, it is a compile error.
 
 **`annotate: tsc`** (not built yet) applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
 

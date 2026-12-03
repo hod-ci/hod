@@ -139,6 +139,10 @@ message Job {
   // Containers that watch or limit the job for as long as it runs
   // (`guards:`). At most one is the job's gateway.
   repeated Guard guards = 19;
+  // The job builds from scratch (`fresh: true`): it restores no dependency
+  // or step cache and saves none, so nothing another job wrote reaches what
+  // it builds. For jobs whose output is released (KIL-197).
+  bool fresh = 20;
 }
 
 // Guard is one `guards:` entry: a `lifetime: job` component.

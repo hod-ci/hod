@@ -398,6 +398,22 @@ jobs:
 }
 
 #[tokio::test]
+async fn a_fresh_job_gets_no_cache() {
+    let pipeline =
+        "version: 0\non: [push]\njobs:\n  build:\n    fresh: true\n    steps: [{run: make}]\n";
+    let Some(f) = Fixture::of("cache-fresh", CacheSettings::default(), pipeline).await else {
+        return;
+    };
+    let r = Runner::register(&f.s, &["linux"]).await;
+    f.on_main().await;
+    let a = r.take().await;
+    assert!(a.cache.is_unset());
+    let err = lookup(&r, &a, &key(1)).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    assert!(err.message.unwrap_or_default().contains("fresh"));
+}
+
+#[tokio::test]
 async fn commits_must_be_the_jobs_own_complete_uploads() {
     let Some(f) = Fixture::new("cache-checks").await else {
         return;

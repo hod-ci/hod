@@ -554,6 +554,7 @@ pub fn new_jobs(ir: &ir::Pipeline, event: &ir::Event) -> Vec<NewJob> {
                 alone: hod_pipeline::has_secrets(j) && hod_pipeline::may_run_on_host(j),
                 // It restores no cache another job could have written.
                 credentialed: hod_pipeline::holds_credentials(j, pull_request),
+                fresh: j.fresh,
             }
         })
         .collect()

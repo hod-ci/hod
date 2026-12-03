@@ -2876,6 +2876,12 @@ pub struct JobView<'a> {
     ///
     /// Field 19: `guards`
     pub guards: ::buffa::RepeatedView<'a, super::super::__buffa::view::GuardView<'a>>,
+    /// The job builds from scratch (`fresh: true`): it restores no dependency
+    /// or step cache and saves none, so nothing another job wrote reaches what
+    /// it builds. For jobs whose output is released (KIL-197).
+    ///
+    /// Field 20: `fresh`
+    pub fresh: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
@@ -3075,6 +3081,13 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                         );
                     }
                 }
+            }
+            20u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.fresh = ::buffa::types::decode_bool(&mut cur)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3385,6 +3398,7 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            fresh: self.fresh,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3526,6 +3540,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             size
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if self.fresh {
+            size += 2u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3683,6 +3700,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if self.fresh {
+            ::buffa::types::put_bool_field(20u32, self.fresh, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -3799,6 +3819,9 @@ impl<'__a> ::serde::Serialize for JobView<'__a> {
         }
         if !self.guards.is_empty() {
             __map.serialize_entry("guards", &*self.guards)?;
+        }
+        if self.fresh {
+            __map.serialize_entry("fresh", &self.fresh)?;
         }
         __map.end()
     }
@@ -4064,6 +4087,15 @@ impl JobOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::GuardView<'_>> {
         &self.0.reborrow().guards
+    }
+    /// The job builds from scratch (`fresh: true`): it restores no dependency
+    /// or step cache and saves none, so nothing another job wrote reaches what
+    /// it builds. For jobs whose output is released (KIL-197).
+    ///
+    /// Field 20: `fresh`
+    #[must_use]
+    pub fn fresh(&self) -> bool {
+        self.0.reborrow().fresh
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobView<'static>>> for JobOwnedView {

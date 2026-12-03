@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.project_id, j.name, r.trigger, r.ref, r.event, p.default_branch,\n                      j.credentialed\n               FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
+  "query": "SELECT r.project_id, j.name, r.trigger, r.ref, r.event, p.default_branch,\n                      j.credentialed, j.fresh\n               FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "credentialed"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "fresh",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "fresh"
+          }
+        }
       }
     ],
     "parameters": {
@@ -94,8 +105,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "0bccbdaae9bb6e1e50987e37074d1724b6312c6435079c56c52939235f20eaa5"
+  "hash": "7c299b8603ee19882c2905bac86ba4ddb1cd76af6efcae5006f0cfde9981a2d7"
 }

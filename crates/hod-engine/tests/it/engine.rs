@@ -2194,6 +2194,37 @@ fn a_cached_component_restores_its_outputs_and_exports() {
     assert_eq!(r.job("a").unwrap().steps[0].outcome, StepOutcome::Success);
 }
 
+/// A `fresh: true` job runs every step, even a component that declares a
+/// cache: it restores nothing, and stores nothing.
+#[test]
+fn a_fresh_job_never_uses_the_cache() {
+    let f = Fixture::new("fresh-job");
+    f.file(
+        ".hod/components/gen/component.yaml",
+        "name: gen\nruns: job\nentrypoint: run.sh\nshell: sh\ncache: {inputs: [input.txt]}\n",
+        false,
+    );
+    f.file(".hod/components/gen/run.sh", "echo generating\n", false);
+    let job = "    steps:\n      - uses: ./.hod/components/gen\n";
+    let pipeline = format!("version: 0\non: [push]\njobs:\n  a:\n    fresh: true\n{job}");
+    for run in 1..=2 {
+        let (r, logs) = f.run(&pipeline, |o| o.use_cache = true);
+        let a = r.job("a").unwrap();
+        assert_eq!(
+            a.steps[0].outcome,
+            StepOutcome::Success,
+            "run {run}: {a:#?}"
+        );
+        assert!(logs.logs("a").iter().any(|l| l == "generating"));
+    }
+    // Nor did it leave an entry for a job that isn't fresh.
+    let (r, _) = f.run(
+        &format!("version: 0\non: [push]\njobs:\n  a:\n{job}"),
+        |o| o.use_cache = true,
+    );
+    assert_eq!(r.job("a").unwrap().steps[0].outcome, StepOutcome::Success);
+}
+
 /// A component's links: one to elsewhere in the repository is copied in,
 /// one inside the component stays a link.
 #[test]

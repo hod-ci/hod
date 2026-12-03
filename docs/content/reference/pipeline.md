@@ -96,6 +96,7 @@ jobs:
 | `env` | map of templates | | Variables for every step |
 | `steps` | list of steps | (required) | What the job runs ([Steps](#steps)) |
 | `cache` | list | | Dependency caches ([`cache`](#cache)) |
+| `fresh` | bool | `false` | Build from scratch, with no cache ([`fresh`](#fresh)) |
 | `docker` | bool | `false` | A Docker daemon of the job's own |
 | `services` | map | | Containers beside the job ([`services`](#services)) |
 | `matrix` | map or list of maps | | Run the job once per combination ([`matrix`](#matrix)) |
@@ -163,6 +164,38 @@ jobs:
         key_files: [pom.xml]
     steps:
       - run: mvn -B package
+```
+
+### fresh
+
+`fresh: true` makes a job build from scratch: it restores no dependency cache and no step cache, even a component's, and saves none. Use it on a job whose output is released but which holds no secret itself, such as a build whose files a publishing job `needs:`. A job that holds a secret, an identity or `push:` already builds from scratch; this keeps a cache that any job of the branch could have written out of what it publishes. A fresh job with `cache:`, or with a step that has `cache:`, doesn't compile.
+
+```yaml
+version: 0
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+jobs:
+  test:                  # runs on every change: the cache speeds it up
+    image: node:24
+    cache: [npm]
+    steps:
+      - run: npm ci && npm test
+  build-release:         # what ships: from scratch
+    if: event.is_default_branch
+    needs: [test]
+    image: node:24
+    fresh: true
+    steps:
+      - run: npm ci && npm run build
+        files: [dist/]
+  deploy:                # holds a secret: no cache either way
+    needs: [build-release]
+    image: node:24
+    steps:
+      - run: npx wrangler deploy
+        secrets: [CLOUDFLARE_API_TOKEN]
 ```
 
 ### docker

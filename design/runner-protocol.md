@@ -177,7 +177,7 @@ An upload URL accepts one content only: `PrepareUpload` takes the blob's size an
 | Push or manual run on another branch `B` | `refs/heads/B` | `refs/heads/B`, then the default branch's |
 | Pull request `N`, from a fork or not | `refs/pull/N` | `refs/pull/N`, then the default branch's |
 | Tag, or any other trigger | nothing | nothing |
-| A job holding a secret, an identity, or `push:` (outside pull requests), in any run | nothing | nothing |
+| A job holding a secret, an identity, or `push:` (outside pull requests), or with `fresh: true`, in any run | nothing | nothing |
 
 - Only runs on the default branch write its scope. A pull request whose head branch is called `main` still writes `refs/pull/N`.
 - A manual run without a ref runs the default branch, so it writes the default branch's scope. Only users who may trigger runs can do this.

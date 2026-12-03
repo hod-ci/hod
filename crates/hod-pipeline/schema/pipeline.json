@@ -771,6 +771,10 @@
           "description": "Give the job a Docker daemon of its own.",
           "type": "boolean"
         },
+        "fresh": {
+          "description": "Build from scratch: restore no dependency or step cache and save none. For jobs whose output is released.",
+          "type": "boolean"
+        },
         "cache": {
           "description": "Dependency caches: preset names (go, npm, pip, rust) or {paths, key_files}.",
           "type": "array",

@@ -459,6 +459,8 @@ struct JobWork {
     hod_env: Vec<(String, String)>,
     steps: Vec<StepWork>,
     caches: Vec<ir::DependencyCache>,
+    /// `fresh: true`: it uses no cache, whatever [`Options::use_cache`] says.
+    fresh: bool,
     /// Its attempt, from 1 ([`RunCtx::attempt`], plus the retries `hod local run`
     /// made).
     attempt: u32,

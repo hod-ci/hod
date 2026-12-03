@@ -229,6 +229,7 @@ pub(crate) fn prepare(
         hod_env,
         steps,
         caches: job.dependency_caches.clone(),
+        fresh: job.fresh,
         attempt: ctx.attempt,
         retried: 0,
         timeout,
@@ -656,7 +657,7 @@ fn execute(
             image: s.image.clone(),
         });
     }
-    let mut deps = if ctx.opts.use_cache {
+    let mut deps = if ctx.opts.use_cache && !work.fresh {
         let identity = env.identity().to_string();
         dep_caches::DepCaches::prepare(
             &work.caches,
@@ -1575,7 +1576,7 @@ fn run_step(
     };
     // A step with secrets or identity is never cached: what it did may
     // depend on them.
-    let key = match (&step.cache_inputs, ctx.opts.use_cache) {
+    let key = match (&step.cache_inputs, ctx.opts.use_cache && !work.fresh) {
         // Nor is a post: it cleans up after what its step did.
         _ if post || !step.secrets.is_empty() || !step.identities.is_empty() => None,
         (Some(inputs), true) => {
