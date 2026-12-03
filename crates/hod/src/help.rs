@@ -152,29 +152,48 @@ pub(crate) fn docs(args: DocsArgs, cmd: Command) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The command reference: each visible command's help, in tree order.
+/// The command reference: the root help, then one section per group of
+/// [`SECTIONS`], with each command's help (and its subcommands', in tree
+/// order) under a heading of its own.
 pub(crate) fn markdown(mut cmd: Command) -> String {
     cmd.build();
     let mut out = String::from(
         "---\ntitle: hod command reference\ndescription: \"Every hod command and its options, as hod <command> --help prints them.\"\n---\n\n# hod command reference\n\nThe same text as `hod <command> --help`. `just cli-docs` generates this page from the command tree: don't edit it by hand.\n",
     );
-    section(&cmd, "hod", &mut out);
+    out.push_str(&format!("\n## hod\n\n{}", help_block(&cmd)));
+    for (title, names) in SECTIONS {
+        let subs: Vec<&Command> = names
+            .iter()
+            .filter(|name| **name != "help")
+            .filter_map(|name| cmd.find_subcommand(name))
+            .filter(|sub| !sub.is_hide_set())
+            .collect();
+        if subs.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\n## {title}\n"));
+        for sub in subs {
+            section(sub, &format!("hod {}", sub.get_name()), &mut out);
+        }
+    }
     out
 }
 
 fn section(cmd: &Command, path: &str, out: &mut String) {
-    let help = cmd.clone().render_long_help().to_string();
-    let help: Vec<&str> = help.lines().map(str::trim_end).collect();
-    out.push_str(&format!(
-        "\n## {path}\n\n```text\n{}\n```\n",
-        help.join("\n").trim_end()
-    ));
+    out.push_str(&format!("\n### {path}\n\n{}", help_block(cmd)));
     for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
         if sub.get_name() == "help" {
             continue;
         }
         section(sub, &format!("{path} {}", sub.get_name()), out);
     }
+}
+
+/// A command's long help, as a text block.
+fn help_block(cmd: &Command) -> String {
+    let help = cmd.clone().render_long_help().to_string();
+    let help: Vec<&str> = help.lines().map(str::trim_end).collect();
+    format!("```text\n{}\n```\n", help.join("\n").trim_end())
 }
 
 #[cfg(test)]
