@@ -37,7 +37,7 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_RATE_LIMIT_ANONYMOUS` | `300` | Requests a minute per client address without credentials; the same number again for requests whose credentials fail |
 | `HOD_RATE_LIMIT_CALLER` | `1200` | Requests a minute per signed-in user, across all their tokens and sessions |
 | `HOD_RATE_LIMIT_GIT` | `120` | Git proxy requests a minute per job |
-| `HOD_MAX_STREAMS` | `1024` | Open event and log streams on this server; past it, `429` ([Stream caps](#stream-caps)). `0` for no cap, as for the two below |
+| `HOD_MAX_STREAMS` | `1024` | Open event, log and log-row streams on this server; past it, `429` ([Stream caps](#stream-caps)). `0` for no cap, as for the two below |
 | `HOD_MAX_STREAMS_PER_USER` | `64` | The same per signed-in user, across all their tokens and sessions |
 | `HOD_MAX_STREAMS_PER_ADDRESS` | `32` | The same per client address, for streams opened without signing in |
 | `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
@@ -97,6 +97,6 @@ Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`. Without it every client's add
 
 ### Stream caps
 
-Event and log streams (the web UI's live updates, `hod logs -f`) stay open for as long as the client keeps them. The caps limit how many are open at once: per signed-in user (the admin token counts as one user), per client address for anonymous viewers of public projects, and on the whole server. A browser tab holds one or two.
+Event, log and log-row streams (the web UI's live updates and log view, `hod logs -f`) stay open for as long as the client keeps them. The caps limit how many are open at once: per signed-in user (the admin token counts as one user), per client address for anonymous viewers of public projects, and on the whole server. A browser tab holds one or two; `hod logs -f` holds one per running job.
 
-Past a cap, a new stream gets `429` with `Retry-After: 5`, and streams already open are left alone. The web UI and `hod` try again by themselves. Like rate limits, the counts are kept on each server, and an IPv6 client counts by its `/64`.
+Past a cap, a new stream gets `429` with `Retry-After: 5`, and streams already open are left alone. The web UI and `hod` try again by themselves. Like rate limits, the counts are kept on each server, and an IPv6 client counts by its `/64`. Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`: without it, all anonymous viewers share the proxy's address, and so one cap of 32 streams.

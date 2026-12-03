@@ -445,7 +445,7 @@ Nothing bounds how many a caller opens:
 - the caller rate limit (section 4) still lets one user open 1,200 streams a minute;
 - HTTP/2 allows 100 streams on each connection, and the connection cap is 4,096.
 
-Real use is small. A UI tab holds one `/events` stream (`$org.tsx`), plus one rows stream on a job page. `hod logs -f` holds one stream, and `hod run`'s view one or two. Ten tabs and a terminal come to about 25.
+Real use is small. A UI tab holds one `/events` stream (`$org.tsx`), plus one rows stream on a job page. `hod run`'s view holds one or two. Ten tabs and a terminal come to about 25. The exception is `hod logs -f` on a run, which holds one stream per running job.
 
 ### Prior art
 
@@ -482,13 +482,13 @@ Nobody closes a caller's oldest stream to make room: two tabs would keep closing
 
 - `StreamCaps`: a total count, and a map from `rate::Key` (`User`, `Admin`, `Ip`) to a count, under one mutex. `take(key)` checks the key's cap and then the total cap, and either raises both counts and returns a `StreamPermit`, or says which cap is full. Dropping the permit lowers both counts and removes a key whose count reaches 0, so the map holds only callers with streams open.
 - `StreamGate::open` takes the caller's key and a permit before anything else, and the returned `StreamEnd` holds the permit. A stream gives back its place however it ends: the client goes away, access changes, the session ends, or the server stops. A stream that is refused after `open` (its session check fails) drops its `StreamEnd` and gives the place back at once.
-- `Caller::stream_end` builds the key from the principal, or from the address for an anonymous caller. An anonymous caller with no known address (no `ConnectInfo`, only in tests) shares one key.
-- A refusal is `ApiError::too_many_streams()`: 429, `too_many_streams`, `Retry-After: 5`, with a message naming which cap was hit ("too many open streams for this user" / "on this server"). It is logged at most once a minute per cap, as for rate limits.
+- `Caller::stream_end` builds the key from the principal, or from the address for an anonymous caller. An anonymous caller with no known address (no `ConnectInfo`, only in tests) counts toward the server cap only.
+- A refusal (`too_many_streams` in `limits/streams.rs`) is 429, `too_many_streams`, `Retry-After: 5`, with a message naming which cap was hit ("too many open streams for this user" / "on this server"). It is logged at most once a minute per cap, as for rate limits.
 
 Clients:
 
 - the UI's event stream (`events/stream.ts`) and rows stream (`log/controller.ts`) already treat any non-401 failure, 429 included, as a reason to reconnect with backoff;
-- `hod logs -f` streams outside the CLI's one-retry path (section 4) and gave up on any 4xx. It now waits out a short `Retry-After` and reconnects, within its usual 30 tries;
+- `hod logs -f` streams outside the CLI's one-retry path (section 4), and gave up on any 4xx. It follows every started job at once, so a large run can pass the per-user cap. Now a 429 makes it wait out `Retry-After` and reconnect, without counting as a failure, so the rest of the jobs follow as places come free. Its 30 failures are now counted in a row, reset once a stream makes progress (review, 2026-12-03);
 - `hod run`'s live view falls back to polling when its event stream is refused, as it does for any refusal.
 
 ### Tests

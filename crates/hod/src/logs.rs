@@ -217,6 +217,7 @@ impl LogStream {
     fn follow(self) -> Result<()> {
         let mut last_id: Option<String> = None;
         let mut partial = String::new();
+        // Tries in a row that got nowhere.
         let mut failures = 0;
         loop {
             // How long to wait before reconnecting.
@@ -227,14 +228,31 @@ impl LogStream {
             }
             let err = match req.send() {
                 Ok(resp) if resp.status().is_success() => {
-                    match self.read(resp, &mut last_id, &mut partial) {
+                    let before = last_id.clone();
+                    let err = match self.read(resp, &mut last_id, &mut partial) {
                         Ok(true) => return Ok(()),
                         Ok(false) => "the stream closed early".to_string(),
                         Err(e) => e.to_string(),
+                    };
+                    // It got somewhere: a long follow may reconnect any
+                    // number of times.
+                    if last_id != before {
+                        failures = 0;
                     }
+                    err
                 }
-                // Too many streams open (or requests sent) for now: wait
-                // as asked, if that is short, and reconnect.
+                // Refused for now (429: too many streams open, or requests
+                // sent): the server says when to come back, and it isn't
+                // a failure. A run with more jobs than the stream cap
+                // follows the rest as places come free.
+                Ok(resp)
+                    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+                        && let Some(after) = short_retry_after(&resp) =>
+                {
+                    std::thread::sleep(after.max(wait));
+                    continue;
+                }
+                // Busy (503): wait as asked, if that is short.
                 Ok(resp) if let Some(after) = short_retry_after(&resp) => {
                     wait = after.max(wait);
                     error(resp)
