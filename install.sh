@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the hod CLI from a release of Hod on GitHub, on Linux (x86_64
-# or aarch64). See docs/content/start/index.md.
+# or aarch64). See docs/content/index.md.
 #
 # Hod's repository is private for now, so every download needs a GitHub
 # account with access to it: the GitHub CLI (gh) when it is logged in,

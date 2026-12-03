@@ -1,60 +1,42 @@
 ---
-pageType: home
-title: Hod
-description: "Self-hosted, open-source CI/CD: typed pipelines, checked before they run, that run the same on your laptop as on the server."
-hero:
-  name: Hod
-  text: CI/CD that runs the same on your laptop
-  tagline: Self-hosted and open source. Pipelines are typed and checked before they run, and steps whose inputs didn't change are skipped.
-  actions:
-    - theme: brand
-      text: Get started
-      link: /start/
-    - theme: alt
-      text: Self-hosting
-      link: /self-hosting/
-features:
-  - title: Run it locally
-    details: hod local run runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
-  - title: Checked before it runs
-    details: Conditions are CEL expressions, type-checked at compile time. hod validate reports a typo with its file:line:col before any job starts.
-  - title: A step cache
-    details: A step whose inputs didn't change is skipped and its files are restored, on your machine and on the server.
-  - title: Explicit data flow
-    details: Each job starts from a fresh copy of the repository. Only declared files and typed outputs pass between jobs.
-  - title: Secrets and cloud identity
-    details: Steps get only the secrets they are granted, masked in the log, and short-lived OIDC tokens for AWS, GCP, Azure or Vault.
-  - title: Runners run anywhere
-    details: A runner only calls out to the server, keeps its own identity, and never sees forge credentials.
+title: Install
+description: "Install the hod command line and run Hod pipelines on your own machine."
 ---
 
-A hod is the trough a builder carries bricks up the ladder in: Hod carries your code up to where it gets built.
+# Install
 
-```yaml
-# .hod/pipeline.yaml
-version: 0
-on:
-  push:
-    branches: [main]
-  pull_request: {}
+Hod is a CI/CD system in early development. Its server isn't ready for other people yet, but the `hod` command line already runs Hod pipelines on your machine, in Docker, with the same engine the server uses. This guide is for the first people trying the pipeline format: write a `.hod/pipeline.yaml` for a project of yours, run it, and tell us what was hard to express ([Feedback](#feedback)).
 
-jobs:
-  test:
-    image: node:22
-    cache: [npm]                       # keep npm's downloads between runs
-    steps:
-      - run: npm ci && npm test
-        cache:
-          inputs: [package-lock.json, src/, test/]   # skipped when none of these changed
+The format is version 0. It will change, partly because of what you tell us.
 
-  build:
-    needs: [test]
-    if: event.type == "push"           # CEL, type-checked when the pipeline compiles
-    image: node:22
-    steps:
-      - run: npm ci && npm run build
-        files: [dist/]
+You need:
+
+- **Linux**, on x86_64 or arm64. There are no macOS or Windows binaries yet.
+- **Docker**, running, and usable by your user (`docker ps` works without sudo).
+- **git**. Projects don't have to be git repositories, but `hod local run` uses git for its defaults: the branch, the commit, and the changed files for `--base`.
+- **A GitHub account with access to [hod-ci/hod](https://github.com/hod-ci/hod)**. The repository is private for now, so downloads need you to be logged in.
+
+With the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`):
+
+```sh
+gh release download -R hod-ci/hod -p install.sh -O - | sh
 ```
+
+Without it, use a token that can read the repository (a fine-grained token with read access to its contents, or a classic one with `repo`) and curl:
+
+```sh
+export GITHUB_TOKEN=<token>
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github.raw' \
+  https://api.github.com/repos/hod-ci/hod/contents/install.sh | sh
+```
+
+`install.sh` downloads the newest release for your machine, checks its SHA-256 against the release's `SHA256SUMS`, and puts `hod` in `~/.local/bin`. It says so if that directory isn't on your `PATH`. `HOD_VERSION=0.0.1-alpha.1` installs a given version, and `HOD_INSTALL_DIR` puts it elsewhere. Run it again to update.
+
+```sh
+hod version
+```
+
+The binaries are static, so they run on any Linux distribution.
 
 ## Feedback
 

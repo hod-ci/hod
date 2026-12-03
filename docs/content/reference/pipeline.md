@@ -5,9 +5,9 @@ description: "Every key of .hod/pipeline.yaml: its type, its default and an exam
 
 # Pipeline reference
 
-A pipeline is the YAML file `.hod/pipeline.yaml` at the root of a repository. This page lists every key the format has. [A first pipeline](../start/first-pipeline.md) introduces them in order, with the event fields and variables Hod gives you.
+A pipeline is the YAML file `.hod/pipeline.yaml` at the root of a repository. This page lists every key the format has. [A first pipeline](../first-pipeline.md) introduces them in order, with the event fields and variables Hod gives you.
 
-The format is version 0. Every example on this page is a complete pipeline, compiled by Hod's tests. Editors can complete and check pipelines with the format's JSON Schema: see [Editor support](../start/editor.md).
+The format is version 0. Every example on this page is a complete pipeline, compiled by Hod's tests. Editors can complete and check pipelines with the format's JSON Schema: see [Editor support](../editor.md).
 
 ## Rules for every key
 
@@ -76,7 +76,7 @@ jobs:
 
 ### Expressions
 
-- **`event`** is the event that started the run. Its fields, and which variable each one is also in, are listed in [Values Hod gives you](../start/first-pipeline.md#values-hod-gives-you).
+- **`event`** is the event that started the run. Its fields, and which variable each one is also in, are listed in [Values Hod gives you](../first-pipeline.md#values-hod-gives-you).
 - **`has(event.pull_request)`** tests whether a field is set. Reading a field that isn't set is an error when the expression runs.
 - **`changed("src/**", "go.mod")`** is true when a changed file matches one of up to ten patterns (the rules of [`cache.inputs`](#steps)), and when Hod doesn't know what changed: tags, manual and scheduled runs, and `hod local run` without `--changed`. Its arguments must be string literals.
 - **`event.semver`** is set for tags that are versions: an optional prefix ending in `/` or `@`, an optional `v`, then a semantic version. It has `prefix`, `major`, `minor`, `patch`, `prerelease`, `build` and `version`.
@@ -493,7 +493,7 @@ The run has the jobs `plan`, `lint/clippy`, `lint/fmt`, `lint/eslint`, `test/uni
 - **Needing a group**, as `release` does, waits for all of its jobs. A job inside a matrix group that needs a sibling waits for every instance of it.
 - **One file in several groups**, each with its own `if:`, `needs:` or `matrix:`, gives each group its own copies of the jobs (`lint-pr/clippy`, `lint-main/clippy`). An error in the file is reported once.
 - A group takes no inputs and reads what any job reads: `event`, `vars`, its `matrix`, and the jobs it needs. For arguments, write a template ([Components](#components)).
-- `hod plan` shows each job's file (`from ./.hod/jobs/test.yaml`), `hod logs --job test` shows the log of every job of the group, and `hod schema jobs` prints the group files' JSON Schema ([Editor support](../start/editor.md)).
+- `hod plan` shows each job's file (`from ./.hod/jobs/test.yaml`), `hod logs --job test` shows the log of every job of the group, and `hod schema jobs` prints the group files' JSON Schema ([Editor support](../editor.md)).
 
 ## Components
 

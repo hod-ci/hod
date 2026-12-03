@@ -401,5 +401,5 @@ release version *hod_run_args:
     prerelease=()
     [[ $version == *-* ]] && prerelease=(--prerelease)
     gh release create "$tag" -R hod-ci/hod --verify-tag "${prerelease[@]}" --title "hod $version" \
-        --notes "Static Linux binaries of the hod CLI and hod-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R hod-ci/hod -p install.sh -O - | HOD_VERSION=$version sh\`. See docs/content/start/index.md." \
+        --notes "Static Linux binaries of the hod CLI and hod-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R hod-ci/hod -p install.sh -O - | HOD_VERSION=$version sh\`. See docs/content/index.md." \
         "$tmp"/out/dist/dist/*.tar.gz "$tmp/out/dist/dist/SHA256SUMS" install.sh

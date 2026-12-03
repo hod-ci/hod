@@ -15,8 +15,8 @@
   "routes": [{ "pattern": "docs.hod.sh", "custom_domain": true }],
   "assets": {
     "directory": "./doc_build",
-    // Matches Rspress's clean URLs: /start/editor serves start/editor.html,
-    // /start/ serves start/index.html, and the .html and wrong-slash forms
+    // Matches Rspress's clean URLs: /editor serves editor.html,
+    // /self-hosting/ serves self-hosting/index.html, and the .html and wrong-slash forms
     // redirect to them. Other files (.md, .txt, .json) are served as they are.
     "html_handling": "auto-trailing-slash",
     // Rspress's 404.html, with status 404.

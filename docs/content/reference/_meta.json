@@ -1,1 +1,1 @@
-["pipeline", "cli", "runner", "lock", "api"]
+["pipeline", "cli", "lock", "runner", "api"]

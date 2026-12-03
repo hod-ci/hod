@@ -60,9 +60,10 @@ docs/                          the Rspress project (published)
   theme/                       Hod's colours and fonts
   content/                     the pages
     public/                    static files; openapi.json copied in at build
-    index.md
-    start/                     from getting-started.md
-    self-hosting/              from self-hosting.md
+    _meta.json                 one sidebar: Pipelines, Self-hosting, Reference
+    index.md, *.md             Pipelines: writing and running them (from getting-started.md);
+                               index.md is Install, the site's first page
+    self-hosting/              running Hod for a team (from self-hosting.md)
     reference/
       pipeline.md              hand-written (phase 1)
       cli.md, runner.md        generated (just cli-docs)
@@ -84,13 +85,15 @@ design/                        internal, not published
 
 ## 4. Pages
 
-Split by Diátaxis. Each existing file is split along its `##` sections, so one page answers one question.
+One sidebar for the whole site, in three groups: **Pipelines** (writing and running them), **Self-hosting** (running Hod for a team; named for the reader, as Dagger does, so that people on a hosted Hod know to skip it) and **Reference** (every key, command and API operation), and no section links in the top bar. There is no home page either: "/" is Install, the first Pipelines page, the way most docs sites open on their first page. The pitch (what Hod is, its features) is the landing page's job, on `hod.sh`. That's how Drone and Woodpecker lay theirs out: Woodpecker has Usage, Administration and CLI in one sidebar, and Drone has Installation, Usage, Addons and Reference. Pipelines come first because most readers write pipelines, and `hod local run` needs no server; Woodpecker, GitLab and Dagger also put usage before hosting (2026-12-03; before, the top bar had Get started, Self-hosting and Reference, each with its own sidebar, under a marketing home page from when the docs were to be Hod's only public page). The root `_meta.json` lists the Pipelines pages under a `section-header` and the two folders as `dir-section-header` entries, which makes Rspress build one sidebar for every page; `llms.txt` is grouped the same way (`rspress.config.ts`). Within a group, pages are split by Diátaxis, and each existing file was split along its `##` sections, so one page answers one question.
 
-| Section | Pages | From |
+| Group | Pages | From |
 |---|---|---|
-| Get started | Install · A first pipeline · Running it · Troubleshooting · Coming from GitHub Actions | getting-started.md |
-| Self-hosting | Quick start · Configuration · Database · Runners · Forgejo and Gitea · GitLab · GitHub · TLS · Secrets · OIDC identity · Components · Web UI · Users and roles · REST API · Upgrading and stopping · Licences | self-hosting.md |
-| Reference | Pipeline · CLI · Runner · `hod.lock` · REST API | reference/, pipeline-format.md, api/openapi.json |
+| Pipelines (the root) | Install · A first pipeline · Running it · Editor support · Troubleshooting · Coming from GitHub Actions | getting-started.md |
+| Self-hosting (`self-hosting/`) | Quick start · Configuration · Database · TLS · Runners · GitHub · GitLab · Forgejo and Gitea · Users and roles · Web UI · Secrets · OIDC identity · Components · REST API · Upgrading and stopping · Licences | self-hosting.md |
+| Reference (`reference/`) | Pipeline · CLI · `hod.lock` · Runner · REST API | reference/, pipeline-format.md, api/openapi.json |
+
+Secrets, OIDC identity and Components are under Self-hosting because those pages are about setting them up; the pipeline keys for them are in the pipeline reference, which links there.
 
 Explanation pages (how the engine schedules, why CEL, how secrets are masked) aren't in phase 1. When they come, they are written for users from the design docs and ADRs, not published copies of them.
 
@@ -115,7 +118,7 @@ Serving Markdown for `Accept: text/markdown` needs a little Worker code in front
 
 ## 7. Look
 
-The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in phase 1. The home page's glow is ember too.
+The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in phase 1.
 
 ## 8. Checks
 
@@ -159,14 +162,14 @@ Built 2026-11-30 as four commits.
 - [x] **The schema:** `crates/hod-pipeline/schema/pipeline.json`, draft-07 (what the YAML language server and JetBrains support best), written by hand, as `hod_pipeline::PIPELINE_SCHEMA`. Every mapping refuses unknown keys, including the ones v0 doesn't support yet. The compiler's key lists moved into `hod_pipeline::keys` so tests can read them.
 - [x] **Tests** (`crates/hod-pipeline/tests/it/schema.rs`, with the `jsonschema` crate): each mapping's keys equal the compiler's, and the enums its values; Hod's own pipeline, the examples and every pipeline in the README and the docs pass; near-misses the compiler refuses fail; the pipeline reference names every key.
 - [x] **Where editors get it:** `hod schema pipeline` prints the one matching the CLI, and the site serves `/schema/pipeline.json` and `/schema/jobs.json` (copied in by `docs/scripts/public.mjs`). Each schema's `$id` is its URL there.
-- [x] **The schema URLs never move:** `https://docs.hod.sh/schema/pipeline.json` and `https://docs.hod.sh/schema/jobs.json` are what SchemaStore's catalog and people's `$schema=` lines point to, so they stay where they are, also once versioned docs arrive: that path keeps serving the latest schema, and versioned copies go beside it. They are on `docs.hod.sh` because the schemas live in the public repo, while `hod.sh` is built from the private `hod-ci/infra`. Not on a server either: self-hosters have no one host, and editors shouldn't depend on production being up. Each server serving its own version's schema is KIL-219. The [Editor support](../docs/content/start/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
+- [x] **The schema URLs never move:** `https://docs.hod.sh/schema/pipeline.json` and `https://docs.hod.sh/schema/jobs.json` are what SchemaStore's catalog and people's `$schema=` lines point to, so they stay where they are, also once versioned docs arrive: that path keeps serving the latest schema, and versioned copies go beside it. They are on `docs.hod.sh` because the schemas live in the public repo, while `hod.sh` is built from the private `hod-ci/infra`. Not on a server either: self-hosters have no one host, and editors shouldn't depend on production being up. Each server serving its own version's schema is KIL-219. The [Editor support](../docs/content/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
 - [ ] A schema for `component.yaml`, when component authors need it.
 
 ### Hosting
 Set up 2026-12-02. The site is served at `docs.hod.sh` by a Cloudflare Worker with static assets, not Pages: Cloudflare puts new features into Workers, and a Worker can run code in front of the files later (the `Accept: text/markdown` item below). `hod.sh` is the landing page and `app.hod.sh` the Hod server; the docs are on their own subdomain so they never share cookies with the app.
 
 - **`docs/wrangler.jsonc`** is an assets-only Worker named `hod-docs` that serves `doc_build/`:
-  - `html_handling: auto-trailing-slash` matches Rspress's clean URLs. `/start/editor` serves `start/editor.html`, `/start/` serves `start/index.html`, and the `.html` and wrong-slash forms get a 307 to them.
+  - `html_handling: auto-trailing-slash` matches Rspress's clean URLs. `/editor` serves `editor.html`, `/self-hosting/` serves `self-hosting/index.html`, and the `.html` and wrong-slash forms get a 307 to them.
   - `not_found_handling: 404-page` serves Rspress's `404.html` with status 404.
   - `.md`, `llms.txt`, `openapi.json` and `schema/pipeline.json` are served as they are, as `text/markdown`, `text/plain` and `application/json`.
   - No `workers.dev` URL and no preview URLs.

@@ -74,7 +74,7 @@ fn doc_pipelines_validate() {
                 .map(|p| (doc.clone(), p.to_owned())),
         );
     }
-    // The README's, the home page's and the getting-started pages' at least.
+    // The README's and the Pipelines pages' at least.
     assert!(pipelines.len() >= 6, "{} pipelines", pipelines.len());
     for (i, (doc, p)) in pipelines.iter().enumerate() {
         let file = temp_file(&format!("doc-pipeline-{i}.yaml"), p);
@@ -92,7 +92,7 @@ fn doc_pipelines_validate() {
 /// variable Hod sets.
 #[test]
 fn docs_list_every_event_field_and_variable() {
-    const PAGE: &str = "docs/content/start/first-pipeline.md";
+    const PAGE: &str = "docs/content/first-pipeline.md";
     let guide = std::fs::read_to_string(repo().join(PAGE)).unwrap();
     let proto = std::fs::read_to_string(repo().join("proto/hod/v1/event.proto")).unwrap();
     let event = proto

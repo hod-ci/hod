@@ -223,7 +223,7 @@ Decisions made along the way:
 - [x] Static Linux binaries: a `dist` job in `.hod/pipeline.yaml` (tags and manual runs) builds `hod` (and, since the runner split, `hod-runner`) for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with cargo-zigbuild (`.hod/dist.sh` pins zig and cargo-zigbuild) into `dist/hod-<version>-<target>.tar.gz` (and `hod-runner-…`) and `dist/SHA256SUMS`. The `release` placeholder job is gone: publishing needs a GitHub token, so it's done by hand. Hod has secrets now (milestone 3), so publishing from the pipeline can follow.
 - [ ] A private GitHub repository, `hod-ci/hod`, with releases: `just release <version>` tags, builds with `hod local run --job dist --files`, and publishes a GitHub release. The first is `0.0.1-alpha.1`: under 0.1, since VISION.md still allows renaming Hod before then.
 - [x] `install.sh` (POSIX sh, shellcheck clean): downloads with `gh` when it is logged in, else with `GITHUB_TOKEN`, checks `SHA256SUMS`, installs to `~/.local/bin`.
-- [x] [docs/getting-started.md](../docs/content/start/index.md): installing, a first pipeline, `hod validate`/`plan`/`run`, events, caches, outputs, `docker: true`, logs, troubleshooting, and a GitHub Actions table. A test validates its pipelines. The README points to it.
+- [x] [docs/getting-started.md](../docs/content/index.md): installing, a first pipeline, `hod validate`/`plan`/`run`, events, caches, outputs, `docker: true`, logs, troubleshooting, and a GitHub Actions table. A test validates its pipelines. The README points to it.
 - [ ] Collect feedback on the format (the "Pipeline format" issue template); record changes in `design/pipeline-format.md`.
 
 Decisions made along the way (2026-11-23):

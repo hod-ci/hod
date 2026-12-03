@@ -115,7 +115,7 @@ jobs:
       - run: ./build-docs.sh
 ```
 
-A group file has one key, `jobs:`. Its jobs are named `<group>/<job>` in the run (`build/web`, `build/docs`), and inside the file they name each other by their short names: `needs: [web]`, `jobs.web.outputs.version`. The entry in the pipeline sets only `from`, `needs`, `if` and `matrix`, which apply to every job of the group, and `needs: [build]` waits for all of them. [Job groups](../reference/pipeline.md#job-groups) has the rules.
+A group file has one key, `jobs:`. Its jobs are named `<group>/<job>` in the run (`build/web`, `build/docs`), and inside the file they name each other by their short names: `needs: [web]`, `jobs.web.outputs.version`. The entry in the pipeline sets only `from`, `needs`, `if` and `matrix`, which apply to every job of the group, and `needs: [build]` waits for all of them. [Job groups](reference/pipeline.md#job-groups) has the rules.
 
 ## Common conditions
 

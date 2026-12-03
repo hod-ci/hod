@@ -1,0 +1,11 @@
+[
+  { "type": "section-header", "label": "Pipelines" },
+  "index",
+  "first-pipeline",
+  "running",
+  "editor",
+  "troubleshooting",
+  "from-github-actions",
+  { "type": "dir-section-header", "name": "self-hosting", "label": "Self-hosting" },
+  { "type": "dir-section-header", "name": "reference", "label": "Reference" }
+]
