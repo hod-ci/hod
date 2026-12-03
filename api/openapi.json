@@ -4403,7 +4403,7 @@
           "runners"
         ],
         "summary": "Create a registration token for a runner pool.",
-        "description": "The response is the only place the secret (`token`, starting with\n`hod_reg_`) appears; the server keeps only its hash. Runners register with\nit (`HOD_RUNNER_TOKEN=<token> hod runner start`).",
+        "description": "`trust` says which runs its runners take: `protected` runners take only\nthe jobs of default-branch and tag runs, `unprotected` ones only the\nothers, such as pull requests'. Keep the two kinds on separate machines.\n\nThe response is the only place the secret (`token`, starting with\n`hod_reg_`) appears; the server keeps only its hash. Runners register with\nit (`HOD_RUNNER_TOKEN=<token> hod runner start`).",
         "operationId": "create_runner_token",
         "parameters": [
           {
@@ -6686,6 +6686,9 @@
       "CreateRunnerToken": {
         "type": "object",
         "description": "Create a registration token, which runners register with\n(runner-protocol.md, section 2).",
+        "required": [
+          "trust"
+        ],
         "properties": {
           "expires_in": {
             "type": [
@@ -6703,6 +6706,10 @@
           "pool": {
             "type": "string",
             "description": "The pool runners join with it. `default` if absent."
+          },
+          "trust": {
+            "$ref": "#/components/schemas/RunnerTrust",
+            "description": "Which runs its runners take: `protected` (the default branch and\ntags) or `unprotected` (everything else). Required."
           }
         },
         "additionalProperties": false
@@ -9180,6 +9187,7 @@
           "id",
           "name",
           "pool",
+          "trust",
           "status",
           "labels",
           "capabilities",
@@ -9244,6 +9252,10 @@
             "type": "string",
             "description": "`online`, `draining` or `gone`."
           },
+          "trust": {
+            "$ref": "#/components/schemas/RunnerTrust",
+            "description": "Which runs it takes, from its registration token."
+          },
           "version": {
             "type": "string",
             "description": "Hod version."
@@ -9256,6 +9268,7 @@
         "required": [
           "id",
           "pool",
+          "trust",
           "one_time",
           "configured",
           "created_at"
@@ -9263,7 +9276,7 @@
         "properties": {
           "configured": {
             "type": "boolean",
-            "description": "It is the server's configured token (`HOD_RUNNER_TOKEN`), which the\nAPI can't delete."
+            "description": "It is one of the server's configured tokens (`HOD_RUNNER_TOKEN`,\n`HOD_RUNNER_TOKEN_UNPROTECTED`), which the API can't delete."
           },
           "created_at": {
             "type": "string",
@@ -9297,6 +9310,10 @@
             ],
             "description": "The secret, starting with `hod_reg_`. Only in the response that\ncreates the token."
           },
+          "trust": {
+            "$ref": "#/components/schemas/RunnerTrust",
+            "description": "Which runs its runners take."
+          },
           "used_at": {
             "type": [
               "string",
@@ -9322,6 +9339,14 @@
             "description": "The tokens."
           }
         }
+      },
+      "RunnerTrust": {
+        "type": "string",
+        "description": "Which runs a runner takes (KIL-198, ADR-0003). Jobs of protected\nruns, on the default branch or a tag, go only to protected runners;\nevery other job, such as a pull request's, only to unprotected ones.\nSet by the registration token, never by the runner.",
+        "enum": [
+          "protected",
+          "unprotected"
+        ]
       },
       "Schedule": {
         "type": "object",

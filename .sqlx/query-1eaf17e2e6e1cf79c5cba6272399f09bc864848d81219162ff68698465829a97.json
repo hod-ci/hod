@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH r AS (\n                   SELECT r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,\n                          r.status = 'draining' AS draining, r.ephemeral,\n                          r.last_seen_at < hod_now() - interval '30 seconds' AS stale\n                   FROM runner_access_tokens t\n                   JOIN runners r ON r.org_id = t.org_id AND r.id = t.runner_id\n                   WHERE t.token_hash = $1 AND t.expires_at > hod_now()\n                     AND r.status IN ('online', 'draining')\n               ), seen AS (\n                   UPDATE runners u SET last_seen_at = hod_now()\n                   FROM r WHERE r.stale AND u.org_id = r.org_id AND u.id = r.id\n               )\n               SELECT org_id AS \"org_id!\", id AS \"id!\", pool AS \"pool!\", name AS \"name!\",\n                      labels AS \"labels!\", capabilities AS \"capabilities!\",\n                      draining AS \"draining!\", ephemeral AS \"ephemeral!\"\n               FROM r",
+  "query": "WITH r AS (\n                   SELECT r.org_id, r.id, r.pool, r.trust, r.name, r.labels, r.capabilities,\n                          r.status = 'draining' AS draining, r.ephemeral,\n                          r.last_seen_at < hod_now() - interval '30 seconds' AS stale\n                   FROM runner_access_tokens t\n                   JOIN runners r ON r.org_id = t.org_id AND r.id = t.runner_id\n                   WHERE t.token_hash = $1 AND t.expires_at > hod_now()\n                     AND r.status IN ('online', 'draining')\n               ), seen AS (\n                   UPDATE runners u SET last_seen_at = hod_now()\n                   FROM r WHERE r.stale AND u.org_id = r.org_id AND u.id = r.id\n               )\n               SELECT org_id AS \"org_id!\", id AS \"id!\", pool AS \"pool!\", trust AS \"trust!\",\n                      name AS \"name!\",\n                      labels AS \"labels!\", capabilities AS \"capabilities!\",\n                      draining AS \"draining!\", ephemeral AS \"ephemeral!\"\n               FROM r",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "trust!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "trust"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "name!",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "labels!",
         "type_info": "TextArray",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "capabilities!",
         "type_info": "TextArray",
         "origin": {
@@ -70,13 +81,13 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "draining!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "ephemeral!",
         "type_info": "Bool",
         "origin": {
@@ -99,9 +110,10 @@
       false,
       false,
       false,
+      false,
       null,
       false
     ]
   },
-  "hash": "c73aeed8e023fce2f61977915141afc0399686edf8f677ac2c24291d38ebae9e"
+  "hash": "1eaf17e2e6e1cf79c5cba6272399f09bc864848d81219162ff68698465829a97"
 }

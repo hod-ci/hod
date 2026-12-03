@@ -21,7 +21,8 @@ use hod_pipeline::ir;
 use hod_runner_proto::connect::hod::runner::v1::RunnerServiceClient;
 use hod_runner_proto::hod::runner::v1 as rp;
 use hod_server::testing::{
-    FakeIdp, GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer,
+    FakeIdp, GitRepo, TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED, TEST_TOKEN, TestOptions,
+    TestServer,
 };
 use rp::__buffa::oneof::{job_event, log_chunk, runner_action};
 
@@ -114,8 +115,12 @@ async fn main() {
     let demo = GitRepo::new("demo", &[(".hod/pipeline.yaml", PIPELINE)]);
     let demo_sha = demo.git(&["rev-parse", "HEAD"]).trim().to_string();
 
-    let url = server.url.clone();
-    tokio::spawn(async move { run_fake_runner(url).await });
+    // One of each trust: the seeded branches' runs go to the unprotected
+    // one (KIL-198).
+    for token in [TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED] {
+        let url = server.url.clone();
+        tokio::spawn(async move { run_fake_runner(url, token).await });
+    }
     // Projects with some history, for the lists and the history bars.
     let seeded = seed(&server.url).await;
 
@@ -230,14 +235,14 @@ async fn seed(url: &str) -> Vec<GitRepo> {
     vec![web, api]
 }
 
-/// Registers, then syncs every half second: takes what it's given, plays
-/// each job's script in a task of its own, and reports running jobs so
-/// their leases are renewed.
-async fn run_fake_runner(url: String) {
+/// Registers with `token`, then syncs every half second: takes what it's
+/// given, plays each job's script in a task of its own, and reports running
+/// jobs so their leases are renewed.
+async fn run_fake_runner(url: String, token: &'static str) {
     let key = hod_runner_proto::identity::generate().expect("a key");
     let reg = client(&url, None)
         .register_runner(rp::RegisterRunnerRequest {
-            registration_token: TEST_RUNNER_TOKEN.into(),
+            registration_token: token.into(),
             public_key: key.verifying_key().to_bytes().to_vec(),
             info: MessageField::some(rp::RunnerInfo {
                 name: "ui-e2e".into(),

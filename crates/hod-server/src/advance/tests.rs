@@ -13,6 +13,7 @@ fn job(name: &str, state: &str, attempt: i32) -> Job {
         needs: vec![],
         runs_on: vec![],
         capabilities: vec![],
+        protected: true,
         matrix_of: String::new(),
         matrix_index: 0,
         fail_fast: false,

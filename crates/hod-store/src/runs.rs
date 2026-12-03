@@ -193,6 +193,9 @@ pub struct NewJob {
     /// match runners by capability rather than by version (runner-protocol.md,
     /// section 2).
     pub capabilities: Vec<String>,
+    /// Its run is protected (the default branch or a tag), so only
+    /// protected runners take it; otherwise only unprotected ones (KIL-198).
+    pub protected: bool,
     /// The job key it is a matrix instance of; empty for a plain job.
     pub matrix_of: String,
     /// Its 1-based place in its matrix; 0 for a plain job.
@@ -348,6 +351,8 @@ pub struct Job {
     /// match runners by capability rather than by version (runner-protocol.md,
     /// section 2).
     pub capabilities: Vec<String>,
+    /// Its run is protected, so only protected runners take it (KIL-198).
+    pub protected: bool,
     /// The job key it is a matrix instance of; empty for a plain job.
     pub matrix_of: String,
     /// Its 1-based place in its matrix; 0 for a plain job.
@@ -824,7 +829,8 @@ async fn jobs_where(
     runs: &[Uuid],
 ) -> Result<Vec<(Uuid, Job)>> {
     let rows = sqlx::query!(
-        r#"SELECT run_id, id, version, name, needs, runs_on, capabilities, matrix_of, matrix_index,
+        r#"SELECT run_id, id, version, name, needs, runs_on, capabilities, protected, matrix_of,
+                  matrix_index,
                   fail_fast, max_parallel, concurrency_group,
                   group_joined_at IS NOT NULL AS "joined!",
                   group_admitted_at IS NOT NULL AS "admitted!", allowed_failure, status, result,
@@ -848,6 +854,7 @@ async fn jobs_where(
                     needs: r.needs,
                     runs_on: r.runs_on,
                     capabilities: r.capabilities,
+                    protected: r.protected,
                     matrix_of: r.matrix_of,
                     matrix_index: r.matrix_index,
                     fail_fast: r.fail_fast,
@@ -927,11 +934,11 @@ impl RunTx {
                                      matrix_of, matrix_index, fail_fast, max_parallel,
                                      concurrency_group, concurrency_policy, retry_running,
                                      timeout_ms, alone, status, result, reason_code, reason,
-                                     finished_at, post_ms, credentialed, fresh)
+                                     finished_at, post_ms, credentialed, fresh, protected)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,
                            $17, $18, CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
                            $14, $15, coalesce($16, ''),
-                           CASE WHEN $14::text IS NULL THEN NULL ELSE hod_now() END, $19, $20, $21)"#,
+                           CASE WHEN $14::text IS NULL THEN NULL ELSE hod_now() END, $19, $20, $21, $22)"#,
                 org,
                 Uuid::now_v7(),
                 id,
@@ -952,7 +959,8 @@ impl RunTx {
                 job.alone,
                 job.post_ms,
                 job.credentialed,
-                job.fresh
+                job.fresh,
+                job.protected
             )
             .execute(&mut *self.tx)
             .await?;

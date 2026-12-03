@@ -169,10 +169,17 @@ dev-server *args:
 dev-github-setup relay *args:
     . .dev/env && relay="$1" && shift && cargo run --quiet -p hod -- github setup --server "$HOD_PUBLIC_URL" --webhook-url "$relay" --out .dev "$@"
 
-# Run a runner for the dev server, allowed to give jobs a Docker daemon
-# (Hod's own tests need one), on the host network (dev-machine-friendly)
+# Run a protected runner for the dev server (main's jobs), allowed to give
+# jobs a Docker daemon (Hod's own tests need one), on the host network
+# (dev-machine-friendly)
 dev-runner *args:
     . .dev/env && cargo run -p hod-runner -- start --server "$HOD_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
+
+# Run an unprotected runner for the dev server: other branches' and pull
+# requests' jobs (KIL-198). On one dev machine both kinds share the host,
+# which is fine for your own code only
+dev-runner-unprotected *args:
+    . .dev/env && HOD_RUNNER_TOKEN="$HOD_RUNNER_TOKEN_UNPROTECTED" cargo run -p hod-runner -- start --server "$HOD_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner-unprotected" --state-dir "$PWD/.dev/runner-unprotected-state" {{args}}
 
 # Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
 dev-push:

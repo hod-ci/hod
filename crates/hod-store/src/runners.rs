@@ -23,7 +23,9 @@ use sqlx::postgres::types::PgInterval;
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{OrgId, Result, Store};
+pub use hod_api::RunnerTrust;
+
+use crate::{OrgId, Result, Store, parse};
 
 pub use assignment::{AssignmentData, Attempt, JobFile, Need};
 pub use files::Reservation;
@@ -40,6 +42,8 @@ pub struct Runner {
     pub id: Uuid,
     /// Its pool.
     pub pool: String,
+    /// Which runs it takes, from its registration token.
+    pub trust: RunnerTrust,
     /// Display name.
     pub name: String,
     /// Labels it offers; a job's `runs-on` must be a subset.
@@ -59,6 +63,8 @@ pub struct RegistrationToken {
     pub id: Uuid,
     /// The pool runners join with it.
     pub pool: String,
+    /// Which runs its runners take.
+    pub trust: RunnerTrust,
     /// It registers one runner only.
     pub one_time: bool,
     /// When it stops working; `None` if never.
@@ -67,9 +73,20 @@ pub struct RegistrationToken {
     pub used_at: Option<OffsetDateTime>,
     /// When it was created.
     pub created_at: OffsetDateTime,
-    /// It is the server's configured token (`HOD_RUNNER_TOKEN`), which the
-    /// API can't delete.
+    /// It is one of the server's configured tokens (`HOD_RUNNER_TOKEN`,
+    /// `HOD_RUNNER_TOKEN_UNPROTECTED`), which the API can't delete.
     pub configured: bool,
+}
+
+/// A registration token from the server's configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfiguredToken<'a> {
+    /// The pool its runners join.
+    pub pool: &'a str,
+    /// Which runs its runners take.
+    pub trust: RunnerTrust,
+    /// SHA-256 of the token.
+    pub token_hash: &'a [u8],
 }
 
 /// What a runner says it is, when it registers and each time it gets an
@@ -114,6 +131,8 @@ pub struct RunnerRow {
     pub id: Uuid,
     /// Its pool.
     pub pool: String,
+    /// Which runs it takes.
+    pub trust: RunnerTrust,
     /// What it said it is, last time it got an access token.
     pub info: RunnerInfo,
     /// It takes one job only.
@@ -156,68 +175,79 @@ pub(crate) fn interval(d: Duration) -> PgInterval {
 }
 
 impl Store {
-    /// Makes `token_hash` the configured registration token
-    /// (`HOD_RUNNER_TOKEN`), of `pool` in `org`; `None` when none is
-    /// configured. The configuration is the source of truth: every other
-    /// configured token is deleted, in any org or pool, so unsetting the
-    /// variable revokes the token and a new `HOD_ORG` moves it. Tokens
-    /// created through the API are kept.
-    pub async fn set_registration_token(
+    /// Makes `tokens` the configured registration tokens
+    /// (`HOD_RUNNER_TOKEN`, `HOD_RUNNER_TOKEN_UNPROTECTED`) of `org`. The
+    /// configuration is the source of truth: every other configured token
+    /// is deleted, in any org, so unsetting a variable revokes its token
+    /// and a new `HOD_ORG` moves them. Tokens created through the API are
+    /// kept.
+    pub async fn set_registration_tokens(
         &self,
         org: OrgId,
-        pool: &str,
-        token_hash: Option<&[u8]>,
+        tokens: &[ConfiguredToken<'_>],
     ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        let hashes: Vec<Vec<u8>> = tokens.iter().map(|t| t.token_hash.to_vec()).collect();
+        let pools: Vec<String> = tokens.iter().map(|t| t.pool.to_string()).collect();
+        let trusts: Vec<String> = tokens
+            .iter()
+            .map(|t| t.trust.as_str().to_string())
+            .collect();
+        // A configured row is kept only if it is still configured as it is.
         sqlx::query!(
-            r#"DELETE FROM registration_tokens
+            r#"DELETE FROM registration_tokens r
                WHERE source = 'config'
-                 AND NOT (org_id = $1 AND pool = $2 AND token_hash IS NOT DISTINCT FROM $3)"#,
+                 AND NOT (org_id = $1 AND EXISTS (
+                     SELECT 1 FROM unnest($2::bytea[], $3::text[], $4::text[]) AS c(hash, pool, trust)
+                     WHERE c.hash = r.token_hash AND c.pool = r.pool AND c.trust = r.trust))"#,
             org.0,
-            pool,
-            token_hash
+            &hashes,
+            &pools,
+            &trusts
         )
         .execute(&mut *tx)
         .await?;
-        let Some(token_hash) = token_hash else {
-            tx.commit().await?;
-            return Ok(());
-        };
-        // Only this org and pool's configured row, or an API token with the
-        // same hash, can be left: either way there is nothing to add.
-        sqlx::query!(
-            r#"INSERT INTO registration_tokens (org_id, id, pool, token_hash, one_time, source)
-               VALUES ($1, $2, $3, $4, false, 'config')
-               ON CONFLICT (token_hash) DO NOTHING"#,
-            org.0,
-            Uuid::now_v7(),
-            pool,
-            token_hash
-        )
-        .execute(&mut *tx)
-        .await?;
+        for t in tokens {
+            // Only this org's configured row, or an API token with the same
+            // hash, can be left: either way there is nothing to add.
+            sqlx::query!(
+                r#"INSERT INTO registration_tokens
+                       (org_id, id, pool, trust, token_hash, one_time, source)
+                   VALUES ($1, $2, $3, $4, $5, false, 'config')
+                   ON CONFLICT (token_hash) DO NOTHING"#,
+                org.0,
+                Uuid::now_v7(),
+                t.pool,
+                t.trust.as_str(),
+                t.token_hash
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
 
-    /// Creates a registration token for `pool` in `org`, valid for
-    /// `expires_in` if given.
+    /// Creates a registration token for `pool` in `org`, for runners of
+    /// `trust`, valid for `expires_in` if given.
     pub async fn create_registration_token(
         &self,
         org: OrgId,
         pool: &str,
+        trust: RunnerTrust,
         token_hash: &[u8],
         one_time: bool,
         expires_in: Option<Duration>,
     ) -> Result<RegistrationToken> {
         let r = sqlx::query!(
             r#"INSERT INTO registration_tokens
-                   (org_id, id, pool, token_hash, one_time, expires_at, source)
-               VALUES ($1, $2, $3, $4, $5, hod_now() + $6, 'api')
-               RETURNING id, pool, one_time, expires_at, used_at, created_at, source"#,
+                   (org_id, id, pool, trust, token_hash, one_time, expires_at, source)
+               VALUES ($1, $2, $3, $4, $5, $6, hod_now() + $7, 'api')
+               RETURNING id, pool, trust, one_time, expires_at, used_at, created_at, source"#,
             org.0,
             Uuid::now_v7(),
             pool,
+            trust.as_str(),
             token_hash,
             one_time,
             expires_in.map(interval) as Option<PgInterval>
@@ -227,6 +257,7 @@ impl Store {
         Ok(RegistrationToken {
             id: r.id,
             pool: r.pool,
+            trust: parse(&r.trust)?,
             one_time: r.one_time,
             expires_at: r.expires_at,
             used_at: r.used_at,
@@ -239,25 +270,27 @@ impl Store {
     /// and expired tokens are listed too, until they are deleted.
     pub async fn list_registration_tokens(&self, org: OrgId) -> Result<Vec<RegistrationToken>> {
         let rows = sqlx::query!(
-            r#"SELECT id, pool, one_time, expires_at, used_at, created_at, source
+            r#"SELECT id, pool, trust, one_time, expires_at, used_at, created_at, source
                FROM registration_tokens WHERE org_id = $1
                ORDER BY created_at DESC, id DESC"#,
             org.0
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| RegistrationToken {
-                id: r.id,
-                pool: r.pool,
-                one_time: r.one_time,
-                expires_at: r.expires_at,
-                used_at: r.used_at,
-                created_at: r.created_at,
-                configured: r.source == "config",
+        rows.into_iter()
+            .map(|r| {
+                Ok(RegistrationToken {
+                    id: r.id,
+                    pool: r.pool,
+                    trust: parse(&r.trust)?,
+                    one_time: r.one_time,
+                    expires_at: r.expires_at,
+                    used_at: r.used_at,
+                    created_at: r.created_at,
+                    configured: r.source == "config",
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Deletes a registration token created through the API. Runners that
@@ -288,7 +321,7 @@ impl Store {
                WHERE token_hash = $1
                  AND (expires_at IS NULL OR expires_at > hod_now())
                  AND (NOT one_time OR used_at IS NULL)
-               RETURNING org_id, pool"#,
+               RETURNING org_id, pool, trust"#,
             token_hash
         )
         .fetch_optional(&mut *tx)
@@ -299,12 +332,13 @@ impl Store {
         let id = Uuid::now_v7();
         let info = &runner.info;
         sqlx::query!(
-            r#"INSERT INTO runners (org_id, id, pool, name, labels, capabilities, os, arch,
-                                    version, slots, ephemeral, status, public_key)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'online', $12)"#,
+            r#"INSERT INTO runners (org_id, id, pool, trust, name, labels, capabilities, os,
+                                    arch, version, slots, ephemeral, status, public_key)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'online', $13)"#,
             token.org_id,
             id,
             token.pool,
+            token.trust,
             info.name,
             &info.labels,
             &info.capabilities,
@@ -416,8 +450,8 @@ impl Store {
     /// that went in the last day.
     pub async fn list_runners(&self, org: OrgId) -> Result<Vec<RunnerRow>> {
         let rows = sqlx::query!(
-            r#"SELECT id, pool, name, labels, capabilities, os, arch, version, slots, ephemeral,
-                      status, created_at, last_seen_at,
+            r#"SELECT id, pool, trust, name, labels, capabilities, os, arch, version, slots,
+                      ephemeral, status, created_at, last_seen_at,
                       (SELECT count(*) FROM job_leases l
                        WHERE l.org_id = runners.org_id AND l.runner_id = runners.id) AS "busy!"
                FROM runners
@@ -427,27 +461,29 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| RunnerRow {
-                id: r.id,
-                pool: r.pool,
-                info: RunnerInfo {
-                    name: r.name,
-                    labels: r.labels,
-                    capabilities: r.capabilities,
-                    os: r.os,
-                    arch: r.arch,
-                    version: r.version,
-                    slots: r.slots,
-                },
-                ephemeral: r.ephemeral,
-                status: r.status,
-                created_at: r.created_at,
-                last_seen_at: r.last_seen_at,
-                busy: r.busy,
+        rows.into_iter()
+            .map(|r| {
+                Ok(RunnerRow {
+                    id: r.id,
+                    pool: r.pool,
+                    trust: parse(&r.trust)?,
+                    info: RunnerInfo {
+                        name: r.name,
+                        labels: r.labels,
+                        capabilities: r.capabilities,
+                        os: r.os,
+                        arch: r.arch,
+                        version: r.version,
+                        slots: r.slots,
+                    },
+                    ephemeral: r.ephemeral,
+                    status: r.status,
+                    created_at: r.created_at,
+                    last_seen_at: r.last_seen_at,
+                    busy: r.busy,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Deregisters runner `id` of `org`: it is `gone`, its access tokens
@@ -495,7 +531,7 @@ impl Store {
     pub async fn runner_by_access_token(&self, hash: &[u8]) -> Result<Option<(OrgId, Runner)>> {
         let row = sqlx::query!(
             r#"WITH r AS (
-                   SELECT r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,
+                   SELECT r.org_id, r.id, r.pool, r.trust, r.name, r.labels, r.capabilities,
                           r.status = 'draining' AS draining, r.ephemeral,
                           r.last_seen_at < hod_now() - interval '30 seconds' AS stale
                    FROM runner_access_tokens t
@@ -506,7 +542,8 @@ impl Store {
                    UPDATE runners u SET last_seen_at = hod_now()
                    FROM r WHERE r.stale AND u.org_id = r.org_id AND u.id = r.id
                )
-               SELECT org_id AS "org_id!", id AS "id!", pool AS "pool!", name AS "name!",
+               SELECT org_id AS "org_id!", id AS "id!", pool AS "pool!", trust AS "trust!",
+                      name AS "name!",
                       labels AS "labels!", capabilities AS "capabilities!",
                       draining AS "draining!", ephemeral AS "ephemeral!"
                FROM r"#,
@@ -514,20 +551,22 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| {
-            (
+        row.map(|r| {
+            Ok((
                 OrgId(r.org_id),
                 Runner {
                     id: r.id,
                     pool: r.pool,
+                    trust: parse(&r.trust)?,
                     name: r.name,
                     labels: r.labels,
                     capabilities: r.capabilities,
                     draining: r.draining,
                     ephemeral: r.ephemeral,
                 },
-            )
-        }))
+            ))
+        })
+        .transpose()
     }
 
     /// Stops giving runner `id` new jobs: it finishes the ones it has.
@@ -579,22 +618,24 @@ impl Store {
         .rows_affected())
     }
 
-    /// Whether an online runner in `org` offers `labels` and `capabilities`,
-    /// so a queued job that needs them can be taken.
+    /// Whether an online runner of `trust` in `org` offers `labels` and
+    /// `capabilities`, so a queued job that needs them can be taken.
     pub async fn online_runner_covers(
         &self,
         org: OrgId,
         labels: &[String],
         capabilities: &[String],
+        trust: RunnerTrust,
     ) -> Result<bool> {
         Ok(sqlx::query_scalar!(
             r#"SELECT EXISTS (
                    SELECT 1 FROM runners
-                   WHERE org_id = $1 AND status = 'online'
+                   WHERE org_id = $1 AND status = 'online' AND trust = $4
                      AND labels @> $2 AND capabilities @> $3) AS "e!""#,
             org.0,
             labels,
-            capabilities
+            capabilities,
+            trust.as_str()
         )
         .fetch_one(&self.pool)
         .await?)

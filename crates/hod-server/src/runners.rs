@@ -38,8 +38,11 @@ pub use lease_watcher::watch_leases;
 
 /// How long signed blob URLs in assignments and uploads are valid.
 pub(crate) const BLOB_URL_TTL: Duration = Duration::from_secs(6 * 3600);
-/// Pool of runners registered with the configured token.
+/// Pool of runners registered with `HOD_RUNNER_TOKEN`.
 pub const DEFAULT_POOL: &str = "default";
+
+/// The pool of runners registered with `HOD_RUNNER_TOKEN_UNPROTECTED`.
+pub const UNPROTECTED_POOL: &str = "unprotected";
 
 /// Timings of the runner protocol, chosen by the server (runner-protocol.md,
 /// sections 3, 5 and 7).

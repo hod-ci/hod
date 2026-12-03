@@ -8,6 +8,7 @@ fn job(name: &str, status: JobStatus, result: Option<JobResult>, needs: &[&str])
         needs: needs.iter().map(|n| n.to_string()).collect(),
         runs_on: vec![],
         capabilities: vec![],
+        protected: true,
         matrix_of: String::new(),
         matrix_index: 0,
         fail_fast: false,

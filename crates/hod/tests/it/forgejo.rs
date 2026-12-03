@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use hod_api::{Delivery, DeliveryList, DeliveryStatus, Run, RunResult, RunStatus};
 use hod_server::testing::{
-    ForgejoServer, GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer,
+    ForgejoServer, GitRepo, TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED, TEST_TOKEN,
+    TestOptions, TestServer,
 };
 use reqwest::Method;
 use serde_json::json;
@@ -47,9 +48,19 @@ jobs:
 pub(crate) struct Runner(Child, PathBuf);
 
 impl Runner {
-    /// Starts a runner `name`, with work and state directories of its own:
-    /// tests run in parallel.
+    /// Starts a protected runner `name`, with work and state directories of
+    /// its own: tests run in parallel.
     pub(crate) fn start(s: &TestServer, name: &str) -> Runner {
+        Runner::start_token(s, name, TEST_RUNNER_TOKEN)
+    }
+
+    /// Starts an unprotected runner `name`: it takes pull requests' jobs
+    /// (KIL-198).
+    pub(crate) fn start_unprotected(s: &TestServer, name: &str) -> Runner {
+        Runner::start_token(s, name, TEST_RUNNER_TOKEN_UNPROTECTED)
+    }
+
+    fn start_token(s: &TestServer, name: &str, token: &str) -> Runner {
         let work = crate::tmp(&format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         // Not under the work dir: jobs leave root-owned files there, which
@@ -68,7 +79,7 @@ impl Runner {
             // bridge network that is the container itself (as in Hod's
             // own pipeline, under its job's Docker daemon).
             .args(["--network", "host"])
-            .env("HOD_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
+            .env("HOD_RUNNER_TOKEN", token)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
         if let Some(ca) = &s.ca_cert {
@@ -96,7 +107,7 @@ struct E2e {
     seen: usize,
     /// Recorded fixtures: name and delivery ID.
     recorded: Vec<(String, String)>,
-    _runner: Runner,
+    _runners: Vec<Runner>,
 }
 
 impl E2e {
@@ -265,7 +276,11 @@ async fn e2e(name: &str) -> Option<E2e> {
             SECRET,
         )
         .await;
-    let runner = Runner::start(&s, name);
+    // Pushes to the default branch, and pull requests (KIL-198).
+    let runners = vec![
+        Runner::start(&s, name),
+        Runner::start_unprotected(&s, &format!("{name}-unprotected")),
+    ];
     let repo = GitRepo::new(name, &[(".hod/pipeline.yaml", PIPELINE)]);
     Some(E2e {
         s,
@@ -275,7 +290,7 @@ async fn e2e(name: &str) -> Option<E2e> {
         http: hod_tls::client(),
         seen: 0,
         recorded: Vec::new(),
-        _runner: runner,
+        _runners: runners,
     })
 }
 
@@ -547,7 +562,7 @@ async fn a_private_repository_is_cloned_through_the_server() {
         http,
         seen: 0,
         recorded: Vec::new(),
-        _runner: runner,
+        _runners: vec![runner],
     };
     assert!(e.s.url.starts_with("https://"), "{}", e.s.url);
     e.push("HEAD:refs/heads/trunk");

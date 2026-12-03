@@ -114,7 +114,7 @@ async fn changes_from_other_sites_are_refused() {
         let mut r = hod_tls::client()
             .post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
             .header(COOKIE, &cookie)
-            .json(&json!({}));
+            .json(&json!({"trust": "protected"}));
         for (k, v) in headers {
             r = r.header(*k, *v);
         }
@@ -149,7 +149,7 @@ async fn changes_from_other_sites_are_refused() {
         .post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
         .bearer_auth(TEST_TOKEN)
         .header("sec-fetch-site", "cross-site")
-        .json(&json!({}));
+        .json(&json!({"trust": "protected"}));
     assert_eq!(status(bearer).await, 201);
     // Nor can another site sign a browser in.
     let r = hod_tls::client()

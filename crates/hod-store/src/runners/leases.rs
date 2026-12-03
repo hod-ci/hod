@@ -183,25 +183,28 @@ pub struct RunnerLoad {
 
 impl Store {
     /// Up to `limit` queued jobs whose `runs-on` labels and capabilities are
-    /// covered by `labels` and `capabilities`, oldest first. Nothing is
-    /// locked: [`RunTx::assign_job`] claims one.
+    /// covered by `labels` and `capabilities`, and whose run a runner of
+    /// `trust` takes, oldest first. Nothing is locked: [`RunTx::assign_job`]
+    /// claims one.
     pub async fn queued_candidates(
         &self,
         org: OrgId,
         labels: &[String],
         capabilities: &[String],
+        trust: super::RunnerTrust,
         limit: i64,
     ) -> Result<Vec<Candidate>> {
         let rows = sqlx::query!(
             r#"SELECT id, run_id, alone FROM jobs
                WHERE org_id = $1 AND status = 'queued'
-                 AND runs_on <@ $2 AND capabilities <@ $3
+                 AND runs_on <@ $2 AND capabilities <@ $3 AND protected = $5
                ORDER BY queued_at, id
                LIMIT $4"#,
             org.0,
             labels,
             capabilities,
-            limit
+            limit,
+            trust == super::RunnerTrust::Protected
         )
         .fetch_all(&self.pool)
         .await?;

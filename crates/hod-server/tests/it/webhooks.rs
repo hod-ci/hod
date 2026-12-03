@@ -853,6 +853,8 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
     });
     let d = f.run_for("pull_request", &pr).await;
     assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    // Pull requests run on unprotected runners (KIL-198).
+    let runner = Runner::register_unprotected(&f.s, &[]).await;
     let a = runner.take().await;
     assert!(a.push_grants.is_empty(), "pull requests never push");
 

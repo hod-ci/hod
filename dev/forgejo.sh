@@ -85,9 +85,11 @@ case $code in 201 | 409) ;; *) echo "creating hod/hod failed: HTTP $code" >&2; e
 # Hod's own tokens and the webhook secret, generated once.
 admin=$(sed -n 's/^export HOD_TOKEN=//p' "$state/env" 2>/dev/null || true)
 runner=$(sed -n 's/^export HOD_RUNNER_TOKEN=//p' "$state/env" 2>/dev/null || true)
+unprotected=$(sed -n 's/^export HOD_RUNNER_TOKEN_UNPROTECTED=//p' "$state/env" 2>/dev/null || true)
 secret=$(sed -n 's/^export HOD_FORGEJO_WEBHOOK_SECRET=//p' "$state/env" 2>/dev/null || true)
 [ -n "$admin" ] || admin=$(openssl rand -hex 32)
 [ -n "$runner" ] || runner=$(openssl rand -hex 32)
+[ -n "$unprotected" ] || unprotected=$(openssl rand -hex 32)
 [ -n "$secret" ] || secret=$(openssl rand -hex 32)
 
 # The webhook to the dev server: created once, its secret and events kept
@@ -112,8 +114,8 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 git -c "http.extraHeader=Authorization: token $token" push --quiet --force "$repo" "HEAD:refs/heads/$branch"
 
 cat > "$state/env" <<EOF
-# Written by dev/forgejo.sh (just dev). Read by just dev-server, dev-runner
-# and dev-trigger.
+# Written by dev/forgejo.sh (just dev). Read by just dev-server, dev-runner,
+# dev-runner-unprotected and dev-trigger.
 export DATABASE_URL=postgres://postgres:hod@127.0.0.1:54329/postgres
 export HOD_LISTEN=127.0.0.1:8090
 export HOD_PUBLIC_URL=$hod_url
@@ -123,6 +125,7 @@ export HOD_GIT_PROTOCOLS=http
 export HOD_TOKEN=$admin
 export HOD_ADMIN_TOKEN=$admin
 export HOD_RUNNER_TOKEN=$runner
+export HOD_RUNNER_TOKEN_UNPROTECTED=$unprotected
 export HOD_DEV_REPO=$repo
 export HOD_FORGEJO_URL=$forge
 export HOD_FORGEJO_TOKEN=$token
@@ -130,4 +133,4 @@ export HOD_FORGEJO_WEBHOOK_SECRET=$secret
 EOF
 chmod 600 "$state/env" "$state/forgejo-token"
 echo "Forgejo: $forge (user hod), repository $repo at $(git rev-parse --short HEAD) on $branch"
-echo "Next: just dev-server and just dev-runner, then just dev-push (or just dev-trigger)"
+echo "Next: just dev-server, just dev-runner (main) and just dev-runner-unprotected (other branches, pull requests), then just dev-push (or just dev-trigger)"

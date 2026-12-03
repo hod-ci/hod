@@ -13,7 +13,8 @@ use hod_pipeline::ir;
 use hod_runner_proto::connect::hod::runner::v1::RunnerServiceClient;
 use hod_runner_proto::hod::runner::v1 as rp;
 use hod_server::testing::{
-    GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer, TestStorage,
+    GitRepo, TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED, TEST_TOKEN, TestOptions, TestServer,
+    TestStorage,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -73,15 +74,31 @@ fn now_secs() -> i64 {
 }
 
 impl Runner {
+    /// A protected runner: it takes default-branch and tag jobs.
     pub(crate) async fn register(s: &TestServer, labels: &[&str]) -> Runner {
         Runner::register_with(s, labels, &["docker"]).await
     }
 
+    /// An unprotected runner: it takes pull requests' and other branches'
+    /// jobs.
+    pub(crate) async fn register_unprotected(s: &TestServer, labels: &[&str]) -> Runner {
+        Runner::register_token(s, TEST_RUNNER_TOKEN_UNPROTECTED, labels, &["docker"]).await
+    }
+
     async fn register_with(s: &TestServer, labels: &[&str], capabilities: &[&str]) -> Runner {
+        Runner::register_token(s, TEST_RUNNER_TOKEN, labels, capabilities).await
+    }
+
+    async fn register_token(
+        s: &TestServer,
+        token: &str,
+        labels: &[&str],
+        capabilities: &[&str],
+    ) -> Runner {
         let key = hod_runner_proto::identity::generate().unwrap();
         let r = client(s, None)
             .register_runner(rp::RegisterRunnerRequest {
-                registration_token: TEST_RUNNER_TOKEN.into(),
+                registration_token: token.into(),
                 public_key: key.verifying_key().to_bytes().to_vec(),
                 info: MessageField::some(info(labels, capabilities)),
                 ..Default::default()
@@ -424,16 +441,19 @@ async fn registration_tokens_through_the_api() {
             .json(&body)
             .send()
     };
-    let r = create(json!({"pool": "gpu", "one_time": true}))
+    let r = create(json!({"pool": "gpu", "trust": "unprotected", "one_time": true}))
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
     let once: hod_api::RunnerToken = r.json().await.unwrap();
     let once_secret = once.token.clone().unwrap();
     assert!(once_secret.starts_with("hod_reg_"), "{once_secret}");
-    assert_eq!((once.pool.as_str(), once.one_time), ("gpu", true));
+    assert_eq!(
+        (once.pool.as_str(), once.trust, once.one_time),
+        ("gpu", hod_api::RunnerTrust::Unprotected, true)
+    );
 
-    let reusable: hod_api::RunnerToken = create(json!({"expires_in": 3600}))
+    let reusable: hod_api::RunnerToken = create(json!({"trust": "protected", "expires_in": 3600}))
         .await
         .unwrap()
         .json()
@@ -442,9 +462,11 @@ async fn registration_tokens_through_the_api() {
     assert_eq!(reusable.pool, "default");
     assert!(reusable.expires_at.is_some());
     for bad in [
-        json!({"pool": "a b"}),
-        json!({"expires_in": 0}),
-        json!({"pools": "x"}),
+        json!({"pool": "a b", "trust": "protected"}),
+        json!({"expires_in": 0, "trust": "protected"}),
+        json!({"pools": "x", "trust": "protected"}),
+        json!({"pool": "x"}),
+        json!({"trust": "trusted"}),
     ] {
         assert_eq!(create(bad.clone()).await.unwrap().status(), 400, "{bad}");
     }
@@ -466,12 +488,23 @@ async fn registration_tokens_through_the_api() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list.tokens.len(), 3);
+    // Its two configured tokens, one of each trust, and the two made here.
+    assert_eq!(list.tokens.len(), 4);
     assert!(list.tokens.iter().all(|t| t.token.is_none()));
     assert_eq!(list.tokens[0].id, reusable.id, "newest first");
     let used = list.tokens.iter().find(|t| t.id == once.id).unwrap();
     assert!(used.used_at.is_some());
-    let configured = list.tokens.iter().find(|t| t.configured).unwrap();
+    let configured: Vec<_> = list.tokens.iter().filter(|t| t.configured).collect();
+    let mut trusts: Vec<_> = configured
+        .iter()
+        .map(|t| (t.pool.as_str(), t.trust.as_str()))
+        .collect();
+    trusts.sort();
+    assert_eq!(
+        trusts,
+        [("default", "protected"), ("unprotected", "unprotected")]
+    );
+    let configured = configured[0];
 
     // Deleting stops registrations; the configured token can't be deleted.
     let delete = |id: &str| {
@@ -1590,7 +1623,10 @@ async fn docker_jobs_go_only_to_runners_that_allow_docker() {
     assert!(assigned(&plain.sync(&[(&a.job_id, a.lease)], 1).await).is_empty());
     let dind = f.job(&run, "dind").await;
     assert_eq!(dind.status, JobStatus::Queued);
-    assert_eq!(dind.reason, "no online runner offers capability dind");
+    assert_eq!(
+        dind.reason,
+        "no online protected runner offers capability dind: default-branch and tag jobs run only on protected runners"
+    );
 
     let docker = Runner::register_with(&f.s, &["linux"], &["docker", "dind"]).await;
     assert_eq!(job_name(&docker.take().await), "dind");

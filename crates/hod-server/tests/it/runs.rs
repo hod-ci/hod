@@ -146,7 +146,10 @@ async fn trigger_get_cancel_and_logs() {
     assert_eq!(run.jobs[1].reason, "if: event.branch == \"docs\" is false");
     assert_eq!(run.jobs[1].reason_code, Some(ReasonCode::Condition));
     // No runner is online: the queued job says so.
-    assert_eq!(run.jobs[0].reason, "no runner is online");
+    assert_eq!(
+        run.jobs[0].reason,
+        "no protected runner is online: default-branch and tag jobs run only on protected runners"
+    );
     assert!(run.jobs[0].queued_at.is_some());
 
     // The event is the run's: on branch docs, the docs job is queued.

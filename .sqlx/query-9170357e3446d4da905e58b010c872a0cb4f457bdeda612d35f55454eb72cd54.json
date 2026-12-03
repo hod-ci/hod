@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, run_id, alone FROM jobs\n               WHERE org_id = $1 AND status = 'queued'\n                 AND runs_on <@ $2 AND capabilities <@ $3\n               ORDER BY queued_at, id\n               LIMIT $4",
+  "query": "SELECT id, run_id, alone FROM jobs\n               WHERE org_id = $1 AND status = 'queued'\n                 AND runs_on <@ $2 AND capabilities <@ $3 AND protected = $5\n               ORDER BY queued_at, id\n               LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -42,7 +42,8 @@
         "Uuid",
         "TextArray",
         "TextArray",
-        "Int8"
+        "Int8",
+        "Bool"
       ]
     },
     "nullable": [
@@ -51,5 +52,5 @@
       false
     ]
   },
-  "hash": "3a72ffeb93485d4735643a7cc6f483a144409eff8fd9103a4ae77af67fa99db3"
+  "hash": "9170357e3446d4da905e58b010c872a0cb4f457bdeda612d35f55454eb72cd54"
 }

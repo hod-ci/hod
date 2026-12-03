@@ -237,9 +237,10 @@ async fn a_rule_releases_a_secret_to_the_default_branch_only() {
     f.set(true, "SLACK_TOKEN", "xoxb-project-value-0123456789", "")
         .await;
     let branch = f.start("push", "refs/heads/feature", None).await;
-    let r = Runner::register(&f.s, &[]).await;
+    // Another branch's job runs on an unprotected runner (KIL-198).
+    let u = Runner::register_unprotected(&f.s, &[]).await;
     // The job fails at assignment: the runner gets nothing.
-    let (result, code, reason) = wait_ended(&f, &r, branch, "publish").await;
+    let (result, code, reason) = wait_ended(&f, &u, branch, "publish").await;
     assert_eq!(
         (result, code),
         (Some(JobResult::Failure), Some(ReasonCode::Secret))
@@ -252,6 +253,7 @@ async fn a_rule_releases_a_secret_to_the_default_branch_only() {
     );
 
     f.start("push", MAIN, None).await;
+    let r = Runner::register(&f.s, &[]).await;
     let a = r.take().await;
     assert_eq!(values(&a)[0], ("NPM_TOKEN", NPM));
 }
@@ -290,7 +292,7 @@ async fn a_forks_run_gets_no_secrets() {
         ..Default::default()
     };
     let run = f.start("pull_request", "refs/pull/7/head", Some(pr)).await;
-    let r = Runner::register(&f.s, &[]).await;
+    let r = Runner::register_unprotected(&f.s, &[]).await;
     let (result, code, reason) = wait_ended(&f, &r, run, "publish").await;
     assert_eq!(
         (result, code),

@@ -1225,13 +1225,18 @@ Server options:
 ```text
 Create a registration token and print its secret, once
 
-Usage: hod runner tokens create [OPTIONS]
+Usage: hod runner tokens create [OPTIONS] --trust <TRUST>
 
 Options:
       --pool <POOL>
           The pool runners join with it
 
           [default: default]
+
+      --trust <TRUST>
+          Which runs its runners take: protected (the default branch and tags) or unprotected (pull requests, other branches). Keep the two kinds on separate machines
+
+          [possible values: protected, unprotected]
 
       --one-time
           It registers one runner only

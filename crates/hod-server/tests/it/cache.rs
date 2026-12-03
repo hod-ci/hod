@@ -288,7 +288,9 @@ async fn a_fork_pull_request_never_writes_the_default_branchs_scope() {
         ..Default::default()
     };
     f.start("pull_request", "refs/pull/7/head", Some(pr)).await;
-    let a = r.take().await;
+    // Pull requests run on unprotected runners (KIL-198).
+    let u = Runner::register_unprotected(&f.s, &["linux"]).await;
+    let a = u.take().await;
     assert_eq!(
         scopes(&a),
         (
@@ -297,17 +299,17 @@ async fn a_fork_pull_request_never_writes_the_default_branchs_scope() {
         )
     );
     // It reads the default branch's entries...
-    let hit = lookup(&r, &a, &key(1)).await.unwrap().unwrap();
+    let hit = lookup(&u, &a, &key(1)).await.unwrap().unwrap();
     assert_eq!(hit.scope, MAIN);
     // ...but what it stores, even for a key the default branch will look
     // up, stays in its own scope.
-    let planted = f.upload(&r, &a, "poison").await;
-    assert!(commit(&r, &a, &key(2), &planted).await.unwrap());
-    let err = commit(&r, &a, &key(1), &planted).await.unwrap_err();
+    let planted = f.upload(&u, &a, "poison").await;
+    assert!(commit(&u, &a, &key(2), &planted).await.unwrap());
+    let err = commit(&u, &a, &key(1), &planted).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument); // one blob, one entry
-    let planted = f.upload(&r, &a, "poison").await;
-    assert!(commit(&r, &a, &key(1), &planted).await.unwrap());
-    r.complete(&a, "success").await.unwrap();
+    let planted = f.upload(&u, &a, "poison").await;
+    assert!(commit(&u, &a, &key(1), &planted).await.unwrap());
+    u.complete(&a, "success").await.unwrap();
 
     f.on_main().await;
     let b = r.take().await;

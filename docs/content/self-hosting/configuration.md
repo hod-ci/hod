@@ -14,7 +14,8 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_DATABASE_STATEMENT_TIMEOUT` | `30s` | Postgres cancels a statement that runs longer |
 | `HOD_DATABASE_LOCK_TIMEOUT` | `10s` | A statement fails if it waits longer for a lock |
 | `HOD_ADMIN_TOKEN` | (required) | 32+ characters |
-| `HOD_RUNNER_TOKEN` | | Bootstrap token runners register with; 32+ characters. Changing or unsetting it revokes the old one at the next start, and it follows `HOD_ORG` |
+| `HOD_RUNNER_TOKEN` | | Bootstrap token protected runners register with (pool `default`): they take default-branch and tag jobs ([Runner trust](runners.md#runner-trust)); 32+ characters. Changing or unsetting it revokes the old one at the next start, and it follows `HOD_ORG` |
+| `HOD_RUNNER_TOKEN_UNPROTECTED` | | Bootstrap token unprotected runners register with (pool `unprotected`): they take every other job, such as pull requests'. Same rules; it must differ from `HOD_RUNNER_TOKEN` |
 | `HOD_LISTEN` | `0.0.0.0:8080` | |
 | `HOD_PUBLIC_URL` | | The URL forges and runners reach the server at |
 | `HOD_STORAGE` | `file:///var/lib/hod/blobs` | Or `s3://bucket/prefix` |

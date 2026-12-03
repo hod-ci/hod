@@ -3,8 +3,9 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Subcommand};
-use hod_api::{CreateRunnerToken, RunnerToken, RunnerTokenList};
+use hod_api::{CreateRunnerToken, RunnerToken, RunnerTokenList, RunnerTrust};
 use time::OffsetDateTime;
 
 use crate::Result;
@@ -26,6 +27,11 @@ pub(crate) enum RunnerTokensCmd {
         /// The pool runners join with it
         #[arg(long, default_value = "default")]
         pool: String,
+        /// Which runs its runners take: protected (the default branch and
+        /// tags) or unprotected (pull requests, other branches). Keep the
+        /// two kinds on separate machines
+        #[arg(long, value_parser = trust_parser())]
+        trust: RunnerTrust,
         /// It registers one runner only
         #[arg(long)]
         one_time: bool,
@@ -43,6 +49,12 @@ pub(crate) enum RunnerTokensCmd {
         /// The token's ID, from `hod runner tokens list`
         id: String,
     },
+}
+
+/// `protected` or `unprotected`, listed in `--help`.
+fn trust_parser() -> impl TypedValueParser<Value = RunnerTrust> {
+    PossibleValuesParser::new(RunnerTrust::ALL.iter().map(|t| t.as_str()))
+        .try_map(|s| s.parse::<RunnerTrust>())
 }
 
 /// `30s`, `30m`, `12h` or `7d`.
@@ -73,6 +85,7 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
     match args.cmd {
         RunnerTokensCmd::Create {
             pool,
+            trust,
             one_time,
             expires_in,
         } => {
@@ -81,13 +94,15 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
             let t: RunnerToken = api.send(api.post(&format!("/orgs/{org}/runner-tokens")).json(
                 &CreateRunnerToken {
                     pool,
+                    trust,
                     one_time,
                     expires_in: expires_in.map(|d| d.as_secs()),
                 },
             ))?;
             eprintln!(
-                "created registration token {} for pool {}{}; it is shown only once:",
+                "created registration token {} for {} pool {}{}; it is shown only once:",
                 t.id,
+                t.trust,
                 t.pool,
                 if t.one_time { " (one runner)" } else { "" }
             );
@@ -115,7 +130,7 @@ pub(crate) fn show_tokens(tokens: &[RunnerToken], now: OffsetDateTime) -> String
     if tokens.is_empty() {
         return "no registration tokens\n".into();
     }
-    let rows: Vec<[String; 5]> = tokens
+    let rows: Vec<[String; 6]> = tokens
         .iter()
         .map(|t| {
             let state = match (t.expires_at, t.one_time, t.used_at) {
@@ -132,6 +147,7 @@ pub(crate) fn show_tokens(tokens: &[RunnerToken], now: OffsetDateTime) -> String
             [
                 t.id.clone(),
                 t.pool.clone(),
+                t.trust.to_string(),
                 kind.into(),
                 state,
                 match t.used_at {
@@ -141,7 +157,7 @@ pub(crate) fn show_tokens(tokens: &[RunnerToken], now: OffsetDateTime) -> String
             ]
         })
         .collect();
-    table(["ID", "POOL", "KIND", "STATE", "LAST USED"], &rows)
+    table(["ID", "POOL", "TRUST", "KIND", "STATE", "LAST USED"], &rows)
 }
 
 #[cfg(test)]
@@ -157,6 +173,7 @@ mod tests {
             |id: &str, configured, one_time, expires: Option<i64>, used: Option<i64>| RunnerToken {
                 id: id.into(),
                 pool: "default".into(),
+                trust: RunnerTrust::Protected,
                 one_time,
                 configured,
                 expires_at: expires.map(|h| now + time::Duration::hours(h)),
@@ -171,11 +188,11 @@ mod tests {
             t("d", false, false, Some(-1), None),
         ];
         insta::assert_snapshot!(show_tokens(&tokens, now), @"
-        ID  POOL     KIND        STATE             LAST USED
-        a   default  configured  no expiry         5m00s ago
-        b   default  one-time    expires in 2h00m  never
-        c   default  one-time    used              1m00s ago
-        d   default  reusable    expired           never
+        ID  POOL     TRUST      KIND        STATE             LAST USED
+        a   default  protected  configured  no expiry         5m00s ago
+        b   default  protected  one-time    expires in 2h00m  never
+        c   default  protected  one-time    used              1m00s ago
+        d   default  protected  reusable    expired           never
         ");
         assert_eq!(show_tokens(&[], now), "no registration tokens\n");
         assert_eq!(parse_duration("12h"), Ok(Duration::from_secs(43200)));

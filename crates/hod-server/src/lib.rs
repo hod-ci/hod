@@ -174,16 +174,43 @@ impl App {
             &config.s3_options,
         )
         .await?;
-        let token = config
-            .runner_token
-            .as_ref()
-            .map(|t| runners::hash(t.expose_secret()));
-        store
-            .set_registration_token(org, runners::DEFAULT_POOL, token.as_deref())
-            .await?;
-        if token.is_none() {
+        let hash = |t: &Option<secrecy::SecretString>| {
+            t.as_ref().map(|t| runners::hash(t.expose_secret()))
+        };
+        let (protected, unprotected) = (
+            hash(&config.runner_token),
+            hash(&config.runner_token_unprotected),
+        );
+        let configured: Vec<hod_store::ConfiguredToken<'_>> = [
+            (
+                runners::DEFAULT_POOL,
+                hod_store::RunnerTrust::Protected,
+                &protected,
+            ),
+            (
+                runners::UNPROTECTED_POOL,
+                hod_store::RunnerTrust::Unprotected,
+                &unprotected,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(pool, trust, hash)| {
+            Some(hod_store::ConfiguredToken {
+                pool,
+                trust,
+                token_hash: hash.as_deref()?,
+            })
+        })
+        .collect();
+        store.set_registration_tokens(org, &configured).await?;
+        if protected.is_none() {
             tracing::warn!(
-                "no HOD_RUNNER_TOKEN: runners can register only with tokens made through the API (a configured token from before is revoked)"
+                "no HOD_RUNNER_TOKEN: protected runners can register only with tokens made through the API (a configured token from before is revoked)"
+            );
+        }
+        if unprotected.is_none() {
+            tracing::info!(
+                "no HOD_RUNNER_TOKEN_UNPROTECTED: pull requests and other branches need unprotected runners registered with tokens made through the API"
             );
         }
         let policy = serde_json::to_string(&config.components)

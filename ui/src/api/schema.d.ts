@@ -866,7 +866,11 @@ export interface paths {
     put?: never
     /**
      * Create a registration token for a runner pool.
-     * @description The response is the only place the secret (`token`, starting with
+     * @description `trust` says which runs its runners take: `protected` runners take only
+     *     the jobs of default-branch and tag runs, `unprotected` ones only the
+     *     others, such as pull requests'. Keep the two kinds on separate machines.
+     *
+     *     The response is the only place the secret (`token`, starting with
      *     `hod_reg_`) appears; the server keeps only its hash. Runners register with
      *     it (`HOD_RUNNER_TOKEN=<token> hod runner start`).
      */
@@ -1569,6 +1573,11 @@ export interface components {
       one_time?: boolean
       /** @description The pool runners join with it. `default` if absent. */
       pool?: string
+      /**
+       * @description Which runs its runners take: `protected` (the default branch and
+       *     tags) or `unprotected` (everything else). Required.
+       */
+      trust: components['schemas']['RunnerTrust']
     }
     /**
      * @description `POST /api/v1/orgs/{org}/projects/{project}/schedules`: create a
@@ -2859,14 +2868,16 @@ export interface components {
       slots: number
       /** @description `online`, `draining` or `gone`. */
       status: string
+      /** @description Which runs it takes, from its registration token. */
+      trust: components['schemas']['RunnerTrust']
       /** @description Hod version. */
       version: string
     }
     /** @description A registration token. Its secret is shown only once, when it is created. */
     RunnerToken: {
       /**
-       * @description It is the server's configured token (`HOD_RUNNER_TOKEN`), which the
-       *     API can't delete.
+       * @description It is one of the server's configured tokens (`HOD_RUNNER_TOKEN`,
+       *     `HOD_RUNNER_TOKEN_UNPROTECTED`), which the API can't delete.
        */
       configured: boolean
       /**
@@ -2890,6 +2901,8 @@ export interface components {
        *     creates the token.
        */
       token?: string | null
+      /** @description Which runs its runners take. */
+      trust: components['schemas']['RunnerTrust']
       /**
        * Format: date-time
        * @description When a runner last registered with it; `null` if never.
@@ -2901,6 +2914,14 @@ export interface components {
       /** @description The tokens. */
       tokens: components['schemas']['RunnerToken'][]
     }
+    /**
+     * @description Which runs a runner takes (KIL-198, ADR-0003). Jobs of protected
+     *     runs, on the default branch or a tag, go only to protected runners;
+     *     every other job, such as a pull request's, only to unprotected ones.
+     *     Set by the registration token, never by the runner.
+     * @enum {string}
+     */
+    RunnerTrust: 'protected' | 'unprotected'
     /**
      * @description A schedule: a project's pipeline run on a cron (design/scheduling.md).
      *     Schedules live on the server, not in the pipeline (ADR-0017).

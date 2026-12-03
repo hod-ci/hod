@@ -282,7 +282,8 @@ pub struct Dispatched {
 }
 
 /// Leases the oldest queued job that `runner` can run (its `runs-on` labels
-/// and capabilities are covered) for `ttl`. Skips jobs whose run another
+/// and capabilities are covered, and its run's trust is the runner's) for
+/// `ttl`. Skips jobs whose run another
 /// transaction is changing, rather than waiting for it. A job that must run
 /// alone (secrets.md, phase S5) goes only to a runner that holds no job,
 /// and a runner that holds one gets nothing else. A busy runner whose oldest
@@ -295,7 +296,7 @@ pub async fn dispatch(
     ttl: Duration,
 ) -> Result<Option<Dispatched>, Error> {
     let candidates = store
-        .queued_candidates(org, &runner.labels, &runner.capabilities, 20)
+        .queued_candidates(org, &runner.labels, &runner.capabilities, runner.trust, 20)
         .await?;
     for hod_store::runners::Candidate { job: c, alone } in candidates {
         let mut tx = store.begin(org).await?;

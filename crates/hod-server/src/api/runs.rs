@@ -10,7 +10,7 @@ use hod_api::{
     Job, JobAttempt, JobStatus, Problem, Project, ProjectList, RerunJobs, RerunRequest, Run,
     RunPage, RunStatus, TriggerRun,
 };
-use hod_store::{OrgId, RunFilter};
+use hod_store::{OrgId, RunFilter, RunnerTrust};
 use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
@@ -865,21 +865,40 @@ pub(super) async fn with_hints(
         j.reason = waiting_for(app, org, &group, project).await?;
     }
     for j in jobs.iter_mut().filter(|j| j.status == JobStatus::Queued) {
+        let trust = if j.protected {
+            RunnerTrust::Protected
+        } else {
+            RunnerTrust::Unprotected
+        };
         if !app
             .store
-            .online_runner_covers(org, &j.runs_on, &j.capabilities)
+            .online_runner_covers(org, &j.runs_on, &j.capabilities, trust)
             .await?
         {
-            let mut wants: Vec<String> = j.runs_on.clone();
-            wants.extend(j.capabilities.iter().map(|c| format!("capability {c}")));
-            j.reason = if wants.is_empty() {
-                "no runner is online".into()
-            } else {
-                format!("no online runner offers {}", wants.join(", "))
-            };
+            j.reason = no_runner(j, trust);
         }
     }
     Ok(jobs)
+}
+
+/// Why no online runner takes `j`, a job for runners of `trust`.
+fn no_runner(j: &hod_store::Job, trust: RunnerTrust) -> String {
+    let mut wants: Vec<String> = j.runs_on.clone();
+    wants.extend(j.capabilities.iter().map(|c| format!("capability {c}")));
+    let why = match trust {
+        RunnerTrust::Protected => "default-branch and tag jobs run only on protected runners",
+        RunnerTrust::Unprotected => {
+            "pull request and other-branch jobs run only on unprotected runners"
+        }
+    };
+    if wants.is_empty() {
+        format!("no {trust} runner is online: {why}")
+    } else {
+        format!(
+            "no online {trust} runner offers {}: {why}",
+            wants.join(", ")
+        )
+    }
 }
 
 pub(super) fn job_to_api(j: hod_store::Job) -> Job {

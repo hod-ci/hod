@@ -1,12 +1,14 @@
-# Quick start (ADR-0008): Hod, a runner and Postgres on one machine.
+# Quick start (ADR-0008): Hod, two runners and Postgres on one machine.
 #
-#   cp .env.example .env     # then set HOD_ADMIN_TOKEN and HOD_RUNNER_TOKEN
+#   cp .env.example .env     # then set HOD_ADMIN_TOKEN, HOD_RUNNER_TOKEN and
+#                            # HOD_RUNNER_TOKEN_UNPROTECTED
 #   docker compose up --build
 #   curl http://localhost:8080/readyz
 #
 # Postgres data and Hod's blobs live in named volumes. For production, point
 # DATABASE_URL at managed Postgres and HOD_STORAGE at S3 instead, and run
-# runners on other machines.
+# runners on other machines: the unprotected ones on machines of their own
+# (docs/content/self-hosting/runners.md, "Runner trust").
 services:
   postgres:
     image: postgres:18
@@ -36,6 +38,7 @@ services:
       DATABASE_URL: postgres://hod:hod@postgres:5432/hod
       HOD_ADMIN_TOKEN: ${HOD_ADMIN_TOKEN:?set HOD_ADMIN_TOKEN in .env (at least 32 characters)}
       HOD_RUNNER_TOKEN: ${HOD_RUNNER_TOKEN:?set HOD_RUNNER_TOKEN in .env (at least 32 characters)}
+      HOD_RUNNER_TOKEN_UNPROTECTED: ${HOD_RUNNER_TOKEN_UNPROTECTED:?set HOD_RUNNER_TOKEN_UNPROTECTED in .env (at least 32 characters)}
       # Runners download and upload blobs at URLs the server signs with this
       # base, so it must be reachable from runners: here, the runner below.
       HOD_PUBLIC_URL: ${HOD_PUBLIC_URL:-http://hod-server:8080}
@@ -48,14 +51,15 @@ services:
     volumes:
       - hod:/var/lib/hod
 
+  # The protected runner: jobs of the default branch and tags.
   hod-runner:
     image: hod:dev
     depends_on:
       - hod-server
     entrypoint: ["hod-runner", "start"]
     # --allow-docker: jobs with `docker: true` get a Docker daemon of their
-    # own, in a privileged container (ADR-0012). Remove it if this runner
-    # runs pipelines you don't trust.
+    # own, in a privileged container (ADR-0012). Only this runner allows
+    # it: a privileged container can take over the machine.
     command: ["--server", "http://hod-server:8080", "--work-dir", "/var/lib/hod-runner", "--state-dir", "/var/lib/hod-runner-state", "--allow-docker"]
     # The runner starts job containers on this machine's Docker, through its
     # socket. Access to the socket is root on the host anyway.
@@ -78,7 +82,28 @@ services:
       # same runner and doesn't register again.
       - hod-runner-state:/var/lib/hod-runner-state
 
+  # The unprotected runner: pull requests' and other branches' jobs
+  # (KIL-198). It shares this machine with the protected one, so it doesn't
+  # allow docker: true; those jobs wait for an unprotected runner that does,
+  # on a machine of its own.
+  hod-runner-unprotected:
+    image: hod:dev
+    depends_on:
+      - hod-server
+    entrypoint: ["hod-runner", "start"]
+    command: ["--server", "http://hod-server:8080", "--work-dir", "/var/lib/hod-runner-unprotected", "--state-dir", "/var/lib/hod-runner-state"]
+    user: root
+    environment:
+      HOD_RUNNER_TOKEN: ${HOD_RUNNER_TOKEN_UNPROTECTED:?set HOD_RUNNER_TOKEN_UNPROTECTED in .env (at least 32 characters)}
+      HOD_INSECURE_HTTP: "true"
+      HOD_DOCKER_NETWORK: ${HOD_DOCKER_NETWORK:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/hod-runner-unprotected:/var/lib/hod-runner-unprotected
+      - hod-runner-unprotected-state:/var/lib/hod-runner-state
+
 volumes:
   postgres:
   hod:
   hod-runner-state:
+  hod-runner-unprotected-state:

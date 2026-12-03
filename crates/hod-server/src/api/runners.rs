@@ -19,6 +19,10 @@ pub(super) const MAX_TOKEN_SECS: u64 = 366 * 24 * 3600;
 
 /// Create a registration token for a runner pool.
 ///
+/// `trust` says which runs its runners take: `protected` runners take only
+/// the jobs of default-branch and tag runs, `unprotected` ones only the
+/// others, such as pull requests'. Keep the two kinds on separate machines.
+///
 /// The response is the only place the secret (`token`, starting with
 /// `hod_reg_`) appears; the server keeps only its hash. Runners register with
 /// it (`HOD_RUNNER_TOKEN=<token> hod runner start`).
@@ -66,13 +70,14 @@ pub(super) async fn create_runner_token(
         .create_registration_token(
             org_id,
             &req.pool,
+            req.trust,
             &crate::tokens::hash(&secret),
             req.one_time,
             expires_in,
         )
         .await?;
-    tracing::info!(token = %t.id, pool = %t.pool, one_time = t.one_time, "registration token created");
-    let details = serde_json::json!({"pool": t.pool, "one_time": t.one_time});
+    tracing::info!(token = %t.id, pool = %t.pool, trust = %t.trust, one_time = t.one_time, "registration token created");
+    let details = serde_json::json!({"pool": t.pool, "trust": t.trust, "one_time": t.one_time});
     caller
         .audit(
             &app,
@@ -184,6 +189,7 @@ pub(super) async fn list_runners(
             id: r.id.to_string(),
             name: r.info.name,
             pool: r.pool,
+            trust: r.trust,
             status: r.status,
             labels: r.info.labels,
             capabilities: r.info.capabilities,
@@ -245,6 +251,7 @@ pub(super) fn runner_token_to_api(t: hod_store::RegistrationToken) -> RunnerToke
     RunnerToken {
         id: t.id.to_string(),
         pool: t.pool,
+        trust: t.trust,
         one_time: t.one_time,
         configured: t.configured,
         expires_at: t.expires_at,

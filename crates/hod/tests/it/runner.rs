@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use hod_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus};
 use hod_executor::Docker;
-use hod_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
+use hod_server::testing::{
+    GitRepo, TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED, TEST_TOKEN, TestServer,
+};
 
 const PIPELINE: &str = r#"version: 0
 on: [push]
@@ -89,6 +91,12 @@ impl Runner {
         Runner::start_full(s, &s.url, name, args, None)
     }
 
+    /// An unprotected runner: it takes other branches' and pull requests'
+    /// jobs (KIL-198).
+    fn start_unprotected(s: &TestServer, name: &str) -> Runner {
+        Runner::start_token(s, &s.url, name, &[], None, TEST_RUNNER_TOKEN_UNPROTECTED)
+    }
+
     /// A runner of `s` that reaches it at `url` (through a proxy, say),
     /// writing its stderr to `log` if given.
     fn start_full(
@@ -97,6 +105,17 @@ impl Runner {
         name: &str,
         args: &[&str],
         log: Option<&std::path::Path>,
+    ) -> Runner {
+        Runner::start_token(s, url, name, args, log, TEST_RUNNER_TOKEN)
+    }
+
+    fn start_token(
+        s: &TestServer,
+        url: &str,
+        name: &str,
+        args: &[&str],
+        log: Option<&std::path::Path>,
+        token: &str,
     ) -> Runner {
         let work = crate::tmp(&format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
@@ -118,7 +137,7 @@ impl Runner {
         .arg("--state-dir")
         .arg(&state)
         .args(args)
-        .env("HOD_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
+        .env("HOD_RUNNER_TOKEN", token)
         .env("HOD_GIT_PROTOCOLS", "file")
         .stdout(Stdio::null())
         .stderr(match log {
@@ -871,7 +890,7 @@ async fn an_ephemeral_runner_runs_one_job_and_exits() {
     let t: hod_api::RunnerToken = hod_tls::client()
         .post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
         .bearer_auth(TEST_TOKEN)
-        .json(&serde_json::json!({"one_time": true}))
+        .json(&serde_json::json!({"one_time": true, "trust": "protected"}))
         .send()
         .await
         .unwrap()
@@ -1176,7 +1195,9 @@ async fn commands_in_a_checkout_work_out_the_run() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(text(&out).contains("success in "), "{}", text(&out));
 
-    // A new commit on a new branch: watch waits for its run.
+    // A new commit on a new branch: watch waits for its run, which an
+    // unprotected runner takes.
+    let _unprotected = Runner::start_unprotected(&s, "e2e-clone-unprotected");
     git_in(&clone, &["checkout", "--quiet", "-b", "feat"]);
     std::fs::write(clone.join("README"), "feat\n").unwrap();
     git_in(&clone, &["add", "README"]);

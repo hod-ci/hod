@@ -281,7 +281,7 @@ async fn step_up_changes_need_a_recent_sign_in() {
     let token = t.token(&owner, "owner").await;
     t.s.advance(Duration::from_secs(11 * 60));
 
-    let runner_token = || Some(json!({"pool": "default"}));
+    let runner_token = || Some(json!({"pool": "default", "trust": "protected"}));
     let (status, text) = call(
         &t,
         Method::POST,

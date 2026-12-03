@@ -41,7 +41,14 @@ pub(crate) fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
 pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uuid>) {
     let org = store.ensure_org("acme").await.unwrap();
     store
-        .set_registration_token(org, "default", Some(b"token"))
+        .set_registration_tokens(
+            org,
+            &[hod_store::ConfiguredToken {
+                pool: "default",
+                trust: hod_store::RunnerTrust::Protected,
+                token_hash: b"token",
+            }],
+        )
         .await
         .unwrap();
     let project = store
@@ -70,6 +77,7 @@ pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uu
                     needs: vec![],
                     runs_on: runs_on.iter().map(|l| l.to_string()).collect(),
                     capabilities: vec![],
+                    protected: true,
                     ..Default::default()
                 })
                 .collect(),
@@ -93,7 +101,7 @@ pub(crate) async fn dispatch(
 ) -> Option<(Uuid, Uuid, i64)> {
     let labels: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
     for hod_store::runners::Candidate { job: c, .. } in store
-        .queued_candidates(org, &labels, &[], 10)
+        .queued_candidates(org, &labels, &[], hod_store::RunnerTrust::Protected, 10)
         .await
         .unwrap()
     {
@@ -141,7 +149,14 @@ async fn registration_needs_a_known_token() {
 
     // A new configured token replaces the old one.
     store
-        .set_registration_token(org, "default", Some(b"token2"))
+        .set_registration_tokens(
+            org,
+            &[hod_store::ConfiguredToken {
+                pool: "default",
+                trust: hod_store::RunnerTrust::Protected,
+                token_hash: b"token2",
+            }],
+        )
         .await
         .unwrap();
     assert!(
@@ -163,11 +178,25 @@ async fn registration_needs_a_known_token() {
     // #8), and unsetting it revokes it; an API token stays.
     let other = store.ensure_org("other").await.unwrap();
     store
-        .create_registration_token(org, "default", b"api", false, None)
+        .create_registration_token(
+            org,
+            "default",
+            hod_store::RunnerTrust::Protected,
+            b"api",
+            false,
+            None,
+        )
         .await
         .unwrap();
     store
-        .set_registration_token(other, "default", Some(b"token2"))
+        .set_registration_tokens(
+            other,
+            &[hod_store::ConfiguredToken {
+                pool: "default",
+                trust: hod_store::RunnerTrust::Protected,
+                token_hash: b"token2",
+            }],
+        )
         .await
         .unwrap();
     let (moved, _) = store
@@ -176,10 +205,7 @@ async fn registration_needs_a_known_token() {
         .unwrap()
         .unwrap();
     assert_eq!(moved, other);
-    store
-        .set_registration_token(other, "default", None)
-        .await
-        .unwrap();
+    store.set_registration_tokens(other, &[]).await.unwrap();
     assert!(
         store
             .register_runner(b"token2", runner("r4", &[], b"c4"))
@@ -626,13 +652,18 @@ async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
     let want = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert!(
         store
-            .online_runner_covers(org, &want(&["linux"]), &[])
+            .online_runner_covers(
+                org,
+                &want(&["linux"]),
+                &[],
+                hod_store::RunnerTrust::Protected
+            )
             .await
             .unwrap()
     );
     assert!(
         !store
-            .online_runner_covers(org, &want(&["gpu"]), &[])
+            .online_runner_covers(org, &want(&["gpu"]), &[], hod_store::RunnerTrust::Protected)
             .await
             .unwrap()
     );
@@ -660,7 +691,12 @@ async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
     assert!(store.runner_by_access_token(b"c1").await.unwrap().is_none());
     assert!(
         !store
-            .online_runner_covers(org, &want(&["linux"]), &[])
+            .online_runner_covers(
+                org,
+                &want(&["linux"]),
+                &[],
+                hod_store::RunnerTrust::Protected
+            )
             .await
             .unwrap()
     );
@@ -1323,4 +1359,71 @@ async fn a_guards_report_is_stored_per_attempt() {
         .unwrap();
     assert_eq!(store.guard_hosts(org, job, 1).await.unwrap(), hosts[..1]);
     assert!(store.guard_hosts(org, job, 2).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn runners_take_only_the_jobs_of_their_trust() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _, jobs) = setup(&store, &[("main", &[]), ("pr", &[])]).await;
+    // A pull request's job (KIL-198).
+    sqlx::query("UPDATE jobs SET protected = false WHERE id = $1")
+        .bind(jobs[1])
+        .execute(store.pool())
+        .await
+        .unwrap();
+    store
+        .create_registration_token(
+            org,
+            "untrusted",
+            hod_store::RunnerTrust::Unprotected,
+            b"untrusted",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    store
+        .register_runner(b"untrusted", runner("u", &[], b"cu"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, u) = store.runner_by_access_token(b"cu").await.unwrap().unwrap();
+    assert_eq!(u.trust, hod_store::RunnerTrust::Unprotected);
+    assert_eq!(u.pool, "untrusted");
+
+    let candidates = |trust| {
+        let store = &store;
+        async move {
+            store
+                .queued_candidates(org, &[], &[], trust, 10)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| c.job.job)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        candidates(hod_store::RunnerTrust::Protected).await,
+        [jobs[0]]
+    );
+    assert_eq!(
+        candidates(hod_store::RunnerTrust::Unprotected).await,
+        [jobs[1]]
+    );
+    // Only an unprotected runner is online.
+    assert!(
+        store
+            .online_runner_covers(org, &[], &[], hod_store::RunnerTrust::Unprotected)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .online_runner_covers(org, &[], &[], hod_store::RunnerTrust::Protected)
+            .await
+            .unwrap()
+    );
 }

@@ -135,8 +135,12 @@ pub struct TestServer {
 
 /// The admin token of a [`TestServer`].
 pub const TEST_TOKEN: &str = "test-admin-token-0123456789abcdef";
-/// The runner registration token of a [`TestServer`].
+/// The runner registration token of a [`TestServer`]: protected runners,
+/// which take default-branch and tag jobs.
 pub const TEST_RUNNER_TOKEN: &str = "test-runner-token-0123456789abcdef";
+/// The registration token of a [`TestServer`] for unprotected runners,
+/// which take pull requests' and other branches' jobs.
+pub const TEST_RUNNER_TOKEN_UNPROTECTED: &str = "test-unprotected-token-0123456789abcdef";
 
 impl TestServer {
     /// A `Cookie` header value signed in as `user`: a session made in the
@@ -247,6 +251,7 @@ impl TestServer {
             "HOD_GITLAB_WEBHOOK_SECRET" => opts.gitlab.as_ref().map(|g| g.2.clone()),
             "HOD_GITLAB_SIGNING_TOKEN" => opts.gitlab.as_ref().map(|g| g.3.clone()),
             "HOD_RUNNER_TOKEN" => Some(TEST_RUNNER_TOKEN.into()),
+            "HOD_RUNNER_TOKEN_UNPROTECTED" => Some(TEST_RUNNER_TOKEN_UNPROTECTED.into()),
             "HOD_TLS_CERT" => certs.as_ref().map(|c| c.1.display().to_string()),
             "HOD_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
             "HOD_SECRETS_KEY_FILE" => Some(secrets_key.display().to_string()),

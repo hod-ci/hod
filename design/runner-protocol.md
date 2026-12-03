@@ -23,7 +23,8 @@ How the runner (`hod-runner`, which people start with `hod runner start`) and `h
 
 Background: [ADR-0013](adr/0013-runner-identity-and-job-tokens.md).
 
-- An admin creates a **registration token** (`hod_reg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/orgs/{org}/runner-tokens`, or `hod runner tokens create`. Pools and tokens belong to one org ([ADR-0011](adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `HOD_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`.
+- An admin creates a **registration token** (`hod_reg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/orgs/{org}/runner-tokens`, or `hod runner tokens create`. Pools and tokens belong to one org ([ADR-0011](adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `HOD_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`, and `HOD_RUNNER_TOKEN_UNPROTECTED` for the pool `unprotected`.
+- **Every token has a trust, `protected` or `unprotected`** (required when one is created), and the runners registered with it keep it (`runners.trust`). Dispatch gives a runner only the jobs of its trust: protected runs' (the default branch and tags, `jobs.protected`) to protected runners, all others to unprotected ones (KIL-198). A runner can't say what it is: the token decides, so a pull request's job never lands where a release job's secrets and job tokens are.
 - **A runner's identity is an Ed25519 key pair.** On first start, `hod runner start --server URL` (with the token in `HOD_RUNNER_TOKEN`) generates a key and calls `RegisterRunner` with:
   - the registration token and the public key (32 bytes);
   - its name, labels, OS and architecture;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE registration_tokens SET used_at = hod_now()\n               WHERE token_hash = $1\n                 AND (expires_at IS NULL OR expires_at > hod_now())\n                 AND (NOT one_time OR used_at IS NULL)\n               RETURNING org_id, pool",
+  "query": "UPDATE registration_tokens SET used_at = hod_now()\n               WHERE token_hash = $1\n                 AND (expires_at IS NULL OR expires_at > hod_now())\n                 AND (NOT one_time OR used_at IS NULL)\n               RETURNING org_id, pool, trust",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "pool"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "trust",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registration_tokens",
+            "name": "trust"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "d15d3a4736b5a0223392016f619d24f96ad13912066756ee325ba3af4f94a62d"
+  "hash": "fdbdadacda1e38bbfcc8124cadbe88685e0fe85f87639435b8dd7d5e961f8697"
 }

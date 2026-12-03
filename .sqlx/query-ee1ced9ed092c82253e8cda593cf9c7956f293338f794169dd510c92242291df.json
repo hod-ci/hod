@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM registration_tokens r\n               WHERE source = 'config'\n                 AND NOT (org_id = $1 AND EXISTS (\n                     SELECT 1 FROM unnest($2::bytea[], $3::text[], $4::text[]) AS c(hash, pool, trust)\n                     WHERE c.hash = r.token_hash AND c.pool = r.pool AND c.trust = r.trust))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "ByteaArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ee1ced9ed092c82253e8cda593cf9c7956f293338f794169dd510c92242291df"
+}

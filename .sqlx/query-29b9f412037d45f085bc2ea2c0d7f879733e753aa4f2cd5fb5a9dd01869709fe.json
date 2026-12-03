@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO registration_tokens\n                   (org_id, id, pool, token_hash, one_time, expires_at, source)\n               VALUES ($1, $2, $3, $4, $5, hod_now() + $6, 'api')\n               RETURNING id, pool, one_time, expires_at, used_at, created_at, source",
+  "query": "INSERT INTO registration_tokens\n                   (org_id, id, pool, trust, token_hash, one_time, expires_at, source)\n               VALUES ($1, $2, $3, $4, $5, $6, hod_now() + $7, 'api')\n               RETURNING id, pool, trust, one_time, expires_at, used_at, created_at, source",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "trust",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registration_tokens",
+            "name": "trust"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "one_time",
         "type_info": "Bool",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "source",
         "type_info": "Text",
         "origin": {
@@ -86,6 +97,7 @@
         "Uuid",
         "Uuid",
         "Text",
+        "Text",
         "Bytea",
         "Bool",
         "Interval"
@@ -95,11 +107,12 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       false,
       false
     ]
   },
-  "hash": "6808634a2f8715af3ee01f826c7e70eed40cca14186760908dddf0a17d15e6c2"
+  "hash": "29b9f412037d45f085bc2ea2c0d7f879733e753aa4f2cd5fb5a9dd01869709fe"
 }

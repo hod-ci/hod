@@ -68,7 +68,7 @@ struct E2e {
     seen: usize,
     /// Recorded fixtures: name and delivery ID.
     recorded: Vec<(String, String)>,
-    _runner: Runner,
+    _runners: Vec<Runner>,
 }
 
 /// A test server with a GitLab project `app` whose webhook reaches it, and
@@ -98,7 +98,11 @@ async fn e2e(name: &str) -> Option<E2e> {
             &signing_token(),
         )
         .await;
-    let runner = Runner::start(&s, name);
+    // Pushes to the default branch, and merge requests (KIL-198).
+    let runners = vec![
+        Runner::start(&s, name),
+        Runner::start_unprotected(&s, &format!("{name}-unprotected")),
+    ];
     let repo = GitRepo::new(name, &[(".hod/pipeline.yaml", PIPELINE)]);
     Some(E2e {
         s,
@@ -109,7 +113,7 @@ async fn e2e(name: &str) -> Option<E2e> {
         http: hod_tls::client(),
         seen: 0,
         recorded: Vec::new(),
-        _runner: runner,
+        _runners: runners,
     })
 }
 

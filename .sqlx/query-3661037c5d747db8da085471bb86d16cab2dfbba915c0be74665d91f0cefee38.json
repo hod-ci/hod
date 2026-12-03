@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, pool, one_time, expires_at, used_at, created_at, source\n               FROM registration_tokens WHERE org_id = $1\n               ORDER BY created_at DESC, id DESC",
+  "query": "SELECT id, pool, trust, one_time, expires_at, used_at, created_at, source\n               FROM registration_tokens WHERE org_id = $1\n               ORDER BY created_at DESC, id DESC",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "trust",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registration_tokens",
+            "name": "trust"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "one_time",
         "type_info": "Bool",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "source",
         "type_info": "Text",
         "origin": {
@@ -90,11 +101,12 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       false,
       false
     ]
   },
-  "hash": "35d70bf135f7ce2b3354462bac2972536a92823debff6ab39390351eff485649"
+  "hash": "3661037c5d747db8da085471bb86d16cab2dfbba915c0be74665d91f0cefee38"
 }

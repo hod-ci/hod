@@ -14,8 +14,8 @@ A Hod install has three parts:
 - **Runners** (`hod-runner`, started with `hod runner start`): run the jobs, on any machine that can reach the server.
 
 ```sh
-cp .env.example .env          # set HOD_ADMIN_TOKEN and HOD_RUNNER_TOKEN (openssl rand -hex 32)
-docker compose up --build     # Hod, a runner and Postgres
+cp .env.example .env          # set HOD_ADMIN_TOKEN, HOD_RUNNER_TOKEN and HOD_RUNNER_TOKEN_UNPROTECTED (openssl rand -hex 32 each)
+docker compose up --build     # Hod, two runners and Postgres
 curl localhost:8080/readyz    # ok
 ```
 

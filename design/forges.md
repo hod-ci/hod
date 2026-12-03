@@ -224,6 +224,6 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 - One GitHub webhook URL for every org (KIL-45, section 8).
 - Annotations on check runs from failing steps, and `requested_action` buttons.
 - The real merge base of a GitHub pull request.
-- Approving fork pull requests, and an untrusted runner pool for them.
+- Approving fork pull requests. They would run on unprotected runners, as same-repository pull requests do (ADR-0003); perhaps on a pool of their own, ephemeral runners only.
 - Commit statuses for runs started by `hod local run`, and links to a web UI.
 - Deliveries are processed one at a time within an org (up to 4 orgs at once, section 4); a slow fetch delays that org's next, and a failing one holds them back for up to about 6.5 minutes (its retries).

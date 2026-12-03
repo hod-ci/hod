@@ -109,3 +109,22 @@ fn derive_clears_stale_semver() {
     derive(&mut ev);
     assert!(!ev.semver.is_set());
 }
+
+#[test]
+fn protected_runs_are_the_default_branch_and_tags() {
+    assert!(is_protected(&event("main", "", "main")));
+    assert!(is_protected(&event("", "v1.0.0", "main")));
+    assert!(!is_protected(&event("feature", "", "main")));
+    assert!(!is_protected(&event("", "", "main")));
+    let mut tag_ref = event("", "", "main");
+    tag_ref.r#ref = "refs/tags/v1".into();
+    assert!(is_protected(&tag_ref));
+    // A pull request is never protected, even one whose head is main.
+    let mut pr = event("main", "", "main");
+    pr.pull_request = MessageField::some(ir::PullRequest {
+        number: 7,
+        head_branch: "main".into(),
+        ..Default::default()
+    });
+    assert!(!is_protected(&pr));
+}

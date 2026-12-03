@@ -358,7 +358,7 @@ async fn roles_give_what_the_table_says() {
         (
             Method::POST,
             "/orgs/acme/runner-tokens",
-            Some(json!({"pool": "default"})),
+            Some(json!({"pool": "default", "trust": "protected"})),
             Action::Runners,
         ),
         (Method::GET, "/orgs/acme/members", None, Action::OrgMembers),

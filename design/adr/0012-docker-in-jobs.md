@@ -20,7 +20,7 @@ There are three common ways to give a job a daemon:
 
 ## Consequences
 - Hod's own tests run in CI unchanged, with `HOD_REQUIRE_DOCKER` and `HOD_REQUIRE_DB` set.
-- A privileged container can take over its runner host. Only runners that run trusted pipelines should allow Docker. Fork pull requests don't run at all yet (design/forges.md).
+- A privileged container can take over its runner host. Pull requests' jobs run only on unprotected runners ([ADR-0003](0003-explicit-environments-and-runner-pools.md), KIL-198), so a job that takes over its host finds no release job's secrets or tokens there; an unprotected runner should allow Docker only on a machine of its own. Fork pull requests don't run at all yet (design/forges.md).
 - Each job's daemon starts with no images, so the images a job uses are pulled on every run. This adds a few seconds, more for big images. A shared registry mirror or a pull-through cache is the fix, together with the dependency caches (execution.md).
 - The daemon takes a second or two to start before the job's first step.
 - Sysbox (`--runtime=sysbox-runc`) can replace `--privileged` later as a runner setting, with no change to pipelines.

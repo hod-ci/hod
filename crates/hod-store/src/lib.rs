@@ -40,7 +40,8 @@ pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStat
 pub use hod_auth::UserId;
 pub use invites::{Accepted, Invite, NewInvite};
 pub use runners::{
-    AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
+    AssertionId, ConfiguredToken, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo,
+    RunnerKey, RunnerRow, RunnerTrust,
 };
 pub use runs::{
     Ending, HistoryRun, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunState, RunTx,

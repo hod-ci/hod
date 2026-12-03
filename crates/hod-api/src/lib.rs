@@ -907,6 +907,9 @@ pub struct CreateRunnerToken {
     /// The pool runners join with it. `default` if absent.
     #[serde(default = "default_pool")]
     pub pool: String,
+    /// Which runs its runners take: `protected` (the default branch and
+    /// tags) or `unprotected` (everything else). Required.
+    pub trust: RunnerTrust,
     /// It registers one runner only, for example one an autoscaler starts.
     #[serde(default)]
     pub one_time: bool,
@@ -927,10 +930,12 @@ pub struct RunnerToken {
     pub id: String,
     /// The pool runners join with it.
     pub pool: String,
+    /// Which runs its runners take.
+    pub trust: RunnerTrust,
     /// It registers one runner only.
     pub one_time: bool,
-    /// It is the server's configured token (`HOD_RUNNER_TOKEN`), which the
-    /// API can't delete.
+    /// It is one of the server's configured tokens (`HOD_RUNNER_TOKEN`,
+    /// `HOD_RUNNER_TOKEN_UNPROTECTED`), which the API can't delete.
     pub configured: bool,
     /// When it stops working; `null` if never.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -968,6 +973,8 @@ pub struct RunnerSummary {
     pub name: String,
     /// Its pool.
     pub pool: String,
+    /// Which runs it takes, from its registration token.
+    pub trust: RunnerTrust,
     /// `online`, `draining` or `gone`.
     pub status: String,
     /// Labels it offers.
@@ -1061,6 +1068,21 @@ macro_rules! status_enum {
             }
         }
     };
+}
+
+status_enum! {
+    /// Which runs a runner takes (KIL-198, ADR-0003). Jobs of protected
+    /// runs, on the default branch or a tag, go only to protected runners;
+    /// every other job, such as a pull request's, only to unprotected ones.
+    /// Set by the registration token, never by the runner.
+    RunnerTrust {
+        /// Only jobs of default-branch and tag runs: reviewed code, which
+        /// gets the release secrets.
+        Protected = "protected",
+        /// Only jobs of other runs: pull requests, other branches. Keep
+        /// these runners on machines of their own.
+        Unprotected = "unprotected",
+    }
 }
 
 status_enum! {

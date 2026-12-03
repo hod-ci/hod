@@ -160,7 +160,7 @@ async fn a_forks_run_gets_no_identity() {
         ..Default::default()
     };
     let run = f.start("pull_request", "refs/pull/7/head", Some(pr)).await;
-    let r = Runner::register(&f.s, &[]).await;
+    let r = Runner::register_unprotected(&f.s, &[]).await;
     let (result, code, reason) = wait_ended(&f, &r, run, "deploy").await;
     assert_eq!(
         (result, code),
@@ -194,7 +194,7 @@ jobs:
         ..Default::default()
     };
     f.start("pull_request", "refs/pull/7/head", Some(pr)).await;
-    let r = Runner::register(&f.s, &[]).await;
+    let r = Runner::register_unprotected(&f.s, &[]).await;
     let a = r.take().await;
     assert_eq!(a.job.as_option().map(|j| j.name.as_str()), Some("test"));
 }

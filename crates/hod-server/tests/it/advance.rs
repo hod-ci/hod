@@ -105,7 +105,14 @@ const TTL: Duration = Duration::from_secs(60);
 /// A registered runner in `org`.
 async fn runner(store: &Store, org: OrgId) -> Uuid {
     store
-        .set_registration_token(org, "default", Some(b"token"))
+        .set_registration_tokens(
+            org,
+            &[hod_store::ConfiguredToken {
+                pool: "default",
+                trust: hod_store::RunnerTrust::Protected,
+                token_hash: b"token",
+            }],
+        )
         .await
         .unwrap();
     let (_, id) = store
@@ -1382,6 +1389,7 @@ fn as_read(id: Uuid) -> hod_store::Runner {
     hod_store::Runner {
         id,
         pool: "default".into(),
+        trust: hod_store::RunnerTrust::Protected,
         name: "r".into(),
         labels: vec![],
         capabilities: vec![],

@@ -38,10 +38,14 @@ pub struct Config {
     /// URL schemes the server may fetch repositories with: `https` by
     /// default. `http` and `file` are for tests and trusted setups only.
     pub git_protocols: Vec<String>,
-    /// The registration token runners join with (runner-protocol.md,
-    /// section 2): at least 32 characters. Without one, no runner can
-    /// register.
+    /// The registration token protected runners join with
+    /// (runner-protocol.md, section 2): at least 32 characters. They take
+    /// the jobs of default-branch and tag runs.
     pub runner_token: Option<SecretString>,
+    /// The registration token unprotected runners join with: they take
+    /// the jobs of every other run, such as pull requests' (KIL-198). Keep
+    /// them on machines of their own.
+    pub runner_token_unprotected: Option<SecretString>,
     /// The Forgejo that sends webhooks and gets commit statuses
     /// (design/forges.md), if any.
     pub forgejo: Option<ForgejoConfig>,
@@ -196,6 +200,7 @@ struct File {
     org: Option<String>,
     git_protocols: Option<Vec<String>>,
     runner_token: Option<String>,
+    runner_token_unprotected: Option<String>,
     forgejo: Option<ForgejoFile>,
     gitlab: Option<GitLabFile>,
     github: Option<GitHubFile>,
@@ -358,6 +363,19 @@ impl Config {
         let runner_token = env("HOD_RUNNER_TOKEN").or(f.runner_token);
         if runner_token.as_ref().is_some_and(|t| t.len() < 32) {
             return Err("the runner token must be at least 32 characters".into());
+        }
+        let runner_token_unprotected =
+            env("HOD_RUNNER_TOKEN_UNPROTECTED").or(f.runner_token_unprotected);
+        if runner_token_unprotected
+            .as_ref()
+            .is_some_and(|t| t.len() < 32)
+        {
+            return Err("the unprotected runner token must be at least 32 characters".into());
+        }
+        if runner_token.is_some() && runner_token == runner_token_unprotected {
+            return Err(
+                "HOD_RUNNER_TOKEN and HOD_RUNNER_TOKEN_UNPROTECTED must differ: one token can't register both kinds of runner".into(),
+            );
         }
         let ff = f.forgejo.unwrap_or_default();
         let forgejo = match (
@@ -580,6 +598,7 @@ impl Config {
             org,
             git_protocols,
             runner_token: runner_token.map(Into::into),
+            runner_token_unprotected: runner_token_unprotected.map(Into::into),
             forgejo,
             gitlab,
             github,

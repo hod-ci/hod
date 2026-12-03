@@ -514,6 +514,7 @@ fn project_name(full_name: &str) -> String {
 /// for every instance of a matrix it needs.
 pub fn new_jobs(ir: &ir::Pipeline, event: &ir::Event) -> Vec<NewJob> {
     let pull_request = event.pull_request.is_set();
+    let protected = hod_pipeline::event::is_protected(event);
     let mut instances: std::collections::HashMap<&str, Vec<&str>> = Default::default();
     for j in &ir.jobs {
         instances
@@ -535,6 +536,8 @@ pub fn new_jobs(ir: &ir::Pipeline, event: &ir::Event) -> Vec<NewJob> {
                     .collect(),
                 runs_on: j.runs_on.clone(),
                 capabilities: job_capabilities(j),
+                // Only runners of its trust take it (KIL-198).
+                protected,
                 matrix_of: m.map_or_else(String::new, |m| m.job.clone()),
                 matrix_index: m.map_or(0, |m| i32::try_from(m.index).unwrap_or(i32::MAX)),
                 fail_fast: m.is_some_and(|m| m.fail_fast),

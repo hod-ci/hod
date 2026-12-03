@@ -657,7 +657,7 @@ async fn step_up_signs_in_again_through_the_provider() {
         c.post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
             .header(COOKIE, cookie)
             .header("sec-fetch-site", "same-origin")
-            .json(&json!({"pool": "default"}))
+            .json(&json!({"pool": "default", "trust": "protected"}))
             .send()
             .await
             .unwrap()

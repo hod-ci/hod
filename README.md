@@ -65,8 +65,8 @@ hod local run  # run it in Docker
 ## Self-hosting
 
 ```sh
-cp .env.example .env          # set HOD_ADMIN_TOKEN and HOD_RUNNER_TOKEN
-docker compose up --build     # the server, a runner and Postgres
+cp .env.example .env          # set HOD_ADMIN_TOKEN, HOD_RUNNER_TOKEN and HOD_RUNNER_TOKEN_UNPROTECTED
+docker compose up --build     # the server, two runners and Postgres
 ```
 
 [Self-hosting](docs/content/self-hosting/index.md) covers configuration, the database, runners, Forgejo, the GitHub App, GitLab, TLS, secrets, OIDC identity and the REST API.
