@@ -1,0 +1,8 @@
+[
+  { "type": "custom-link", "label": "Install", "link": "/" },
+  "first-pipeline",
+  "running",
+  "editor",
+  "from-github-actions",
+  "troubleshooting"
+]

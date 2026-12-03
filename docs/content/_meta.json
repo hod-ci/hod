@@ -1,12 +1,6 @@
 [
-  { "type": "section-header", "label": "Get started" },
-  "index",
-  "first-pipeline",
-  "running",
-  "editor",
-  "from-github-actions",
-  "troubleshooting",
-  { "type": "dir-section-header", "name": "pipelines", "label": "Writing pipelines" },
-  { "type": "dir-section-header", "name": "self-hosting", "label": "Self-hosting" },
-  { "type": "dir-section-header", "name": "reference", "label": "Reference" }
+  { "type": "dir", "name": "start", "label": "Get started", "collapsible": true, "collapsed": false },
+  { "type": "dir", "name": "pipelines", "label": "Writing pipelines", "collapsible": true, "collapsed": false },
+  { "type": "dir", "name": "self-hosting", "label": "Self-hosting", "collapsible": true, "collapsed": false },
+  { "type": "dir", "name": "reference", "label": "Reference", "collapsible": true, "collapsed": false }
 ]

@@ -5,7 +5,7 @@ description: "Every key of .hod/pipeline.yaml: its type, its default, and where 
 
 # Pipeline reference
 
-A pipeline is the YAML file `.hod/pipeline.yaml` at the root of a repository. This page lists every key the format has, with its type and default; the [Writing pipelines](../pipelines/events.md) pages explain them, with examples. The format is version 0. Editors can complete and check pipelines with the format's JSON Schema ([Editor support](../editor.md)).
+A pipeline is the YAML file `.hod/pipeline.yaml` at the root of a repository. This page lists every key the format has, with its type and default; the [Writing pipelines](../pipelines/events.md) pages explain them, with examples. The format is version 0. Editors can complete and check pipelines with the format's JSON Schema ([Editor support](../start/editor.md)).
 
 ## Rules for every key
 

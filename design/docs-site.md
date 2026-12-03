@@ -61,7 +61,8 @@ docs/                          the Rspress project (published)
   content/                     the pages
     public/                    static files; openapi.json copied in at build
     _meta.json                 one sidebar: Get started, Writing pipelines, Self-hosting, Reference
-    index.md, *.md             Get started; index.md is Install, the site's first page
+    index.md                   Install, the site's first page
+    start/                     Get started: the other first pages
     pipelines/                 Writing pipelines: one page per part of the format
     self-hosting/              running Hod for a team; forges/ is a collapsible sub-folder
     reference/
@@ -90,7 +91,7 @@ One sidebar for the whole site, in four groups, and no section links in the top 
 
 How the sidebar is shaped follows docs sites people point to as good ones (read 2026-12-03: uv, Bun, Deno, Tailwind, Docker Compose, Buildkite, Dagger, Fly.io, Biome; and for CI, Drone and Woodpecker, which put usage, administration and reference in one sidebar):
 
-- **A few groups, two levels.** Biome has six groups of 3 to 10 pages; uv and Deno nest a third level only in a few places. Here the groups are `section-header` and `dir-section-header` entries in the root `_meta.json`, which Rspress shows as one flat list of headers, so a group can't have sub-headers; the one sub-group, the three forges, is a collapsible folder.
+- **A few groups, two levels.** Biome has six groups of 3 to 10 pages; uv and Deno nest a third level only in a few places. Here each group is a folder, a `dir` entry in the root `_meta.json`: open when a page loads, and collapsible for a reader who wants the sidebar shorter (Rspress's `section-header` can't collapse). The one sub-group, the three forges, is a collapsible folder inside Self-hosting. Install lives at the root, so Get started links to it with a `custom-link` to `/`.
 - **Short task pages, one topic each.** Dagger's pages have an H2 per task; Buildkite has a page per step type. Writing pipelines has a page per part of the format (events and conditions, jobs and steps, files and outputs, caching, matrix, services, secrets and identity, concurrency, failures, job groups, components), and A first pipeline is only a tutorial that links to them. Long pages have H2s, so the on-page outline works.
 - **The reference is regular.** Biome's and Bun's configuration references are one long page with a heading or row per key, its type and its default. The pipeline reference is tables of keys, each linking to the page that explains it, with no explanation of its own to keep in step. The CLI reference stays one page, as uv's is (Deno has a page per command), grouped like `hod --help` (`SECTIONS` in `crates/hod/src/help.rs`): an H2 per group and an H3 per command, so the on-page outline is the command list.
 - **Pipelines come before hosting** because most readers write pipelines, and `hod local run` needs no server; Woodpecker, GitLab and Dagger do the same. **Self-hosting** is named for its reader, as Dagger names it, so people on a hosted Hod know to skip it. Its server pages (Quick start, Configuration, Database, TLS, Runners, Upgrading) and org pages (forges, users, secrets, OIDC, components) may split into Self-hosting and Administration when a hosted Hod exists.
@@ -99,7 +100,7 @@ Before 2026-12-03 the top bar had Get started, Self-hosting and Reference, each 
 
 | Group | Pages |
 |---|---|
-| Get started (the root) | Install · A first pipeline · Running locally · Editor support · Coming from GitHub Actions · Troubleshooting |
+| Get started (`start/`, and Install at the root) | Install · A first pipeline · Running locally · Editor support · Coming from GitHub Actions · Troubleshooting |
 | Writing pipelines (`pipelines/`) | Events and conditions · Jobs and steps · Files and outputs · Caching · Matrix · Services · Secrets and cloud identity · Concurrency · Timeouts, retries and failures · Job groups · Components |
 | Self-hosting (`self-hosting/`) | Quick start · Configuration · Database · TLS · Runners · Forges (GitHub, GitLab, Forgejo and Gitea) · Users and roles · Web UI · Secrets · OIDC identity · Components · Upgrading and stopping |
 | Reference (`reference/`) | Pipeline · Expressions and values · CLI · Runner · `hod.lock` · REST API · Licences |
@@ -171,7 +172,7 @@ Built 2026-11-30 as four commits.
 - [x] **The schema:** `crates/hod-pipeline/schema/pipeline.json`, draft-07 (what the YAML language server and JetBrains support best), written by hand, as `hod_pipeline::PIPELINE_SCHEMA`. Every mapping refuses unknown keys, including the ones v0 doesn't support yet. The compiler's key lists moved into `hod_pipeline::keys` so tests can read them.
 - [x] **Tests** (`crates/hod-pipeline/tests/it/schema.rs`, with the `jsonschema` crate): each mapping's keys equal the compiler's, and the enums its values; Hod's own pipeline, the examples and every pipeline in the README and the docs pass; near-misses the compiler refuses fail; the pipeline reference names every key.
 - [x] **Where editors get it:** `hod schema pipeline` prints the one matching the CLI, and the site serves `/schema/pipeline.json` and `/schema/jobs.json` (copied in by `docs/scripts/public.mjs`). Each schema's `$id` is its URL there.
-- [x] **The schema URLs never move:** `https://docs.hod.sh/schema/pipeline.json` and `https://docs.hod.sh/schema/jobs.json` are what SchemaStore's catalog and people's `$schema=` lines point to, so they stay where they are, also once versioned docs arrive: that path keeps serving the latest schema, and versioned copies go beside it. They are on `docs.hod.sh` because the schemas live in the public repo, while `hod.sh` is built from the private `hod-ci/infra`. Not on a server either: self-hosters have no one host, and editors shouldn't depend on production being up. Each server serving its own version's schema is KIL-219. The [Editor support](../docs/content/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
+- [x] **The schema URLs never move:** `https://docs.hod.sh/schema/pipeline.json` and `https://docs.hod.sh/schema/jobs.json` are what SchemaStore's catalog and people's `$schema=` lines point to, so they stay where they are, also once versioned docs arrive: that path keeps serving the latest schema, and versioned copies go beside it. They are on `docs.hod.sh` because the schemas live in the public repo, while `hod.sh` is built from the private `hod-ci/infra`. Not on a server either: self-hosters have no one host, and editors shouldn't depend on production being up. Each server serving its own version's schema is KIL-219. The [Editor support](../docs/content/start/editor.md) page explains the `# yaml-language-server: $schema=` line; Hod's own pipeline and the examples use it.
 - [ ] A schema for `component.yaml`, when component authors need it.
 
 ### Hosting

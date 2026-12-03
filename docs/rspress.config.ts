@@ -4,26 +4,29 @@ import { defineConfig } from '@rspress/core'
 
 const content = path.join(import.meta.dirname, 'content')
 
-// The sidebar's groups (content/_meta.json), in order: the Get started
-// pages are the site's root.
-const groups: [dir: string, heading: string][] = [
-  ['', 'Get started'],
-  ['pipelines/', 'Writing pipelines'],
-  ['self-hosting/', 'Self-hosting'],
-  ['reference/', 'Reference'],
-]
+type MetaEntry = string | { type: string; name?: string; label?: string; link?: string }
 
-// A folder's pages in sidebar order, from its _meta.json, with those of its
-// collapsible sub-folders ({type: 'dir'}) in their place.
+const meta = (dir: string): MetaEntry[] =>
+  JSON.parse(readFileSync(path.join(content, dir, '_meta.json'), 'utf8'))
+
+// A folder's pages in sidebar order, as paths from content/ without .md:
+// sub-folders ({type: 'dir'}) in their place, and a link to a page (Install,
+// the site's root) as that page.
 const pagesOf = (dir: string): string[] =>
-  JSON.parse(readFileSync(path.join(content, dir, '_meta.json'), 'utf8')).flatMap(
-    (entry: string | { type: string; name?: string }) =>
-      typeof entry === 'string'
-        ? [entry]
-        : entry.type === 'dir'
-          ? pagesOf(`${dir}${entry.name}/`).map((page) => `${entry.name}/${page}`)
-          : [],
-  )
+  meta(dir).flatMap((entry) => {
+    if (typeof entry === 'string') return [`${dir}${entry}`]
+    if (entry.type === 'dir') return pagesOf(`${dir}${entry.name}/`)
+    if (entry.type === 'custom-link' && entry.link?.startsWith('/'))
+      return [entry.link.slice(1).replace(/\/$/, '/index') || 'index']
+    return []
+  })
+
+// The sidebar's groups: the folders in content/_meta.json, with their labels.
+const groups = meta('').flatMap((entry): [dir: string, heading: string][] =>
+  typeof entry === 'object' && entry.type === 'dir'
+    ? [[`${entry.name}/`, entry.label ?? entry.name ?? '']]
+    : [],
+)
 
 // A page's title and description, from its frontmatter.
 const frontmatter = (file: string) => {
@@ -81,9 +84,9 @@ export default defineConfig({
             `## ${heading}`,
             '',
             ...pagesOf(dir).map((name) => {
-              const page = byPath.get(`/${dir}${name}`)
-              if (!page) throw new Error(`llms.txt: no page /${dir}${name}`)
-              byPath.delete(`/${dir}${name}`)
+              const page = byPath.get(`/${name}`)
+              if (!page) throw new Error(`llms.txt: no page /${name}`)
+              byPath.delete(`/${name}`)
               return `- [${page.title}](${page.link})${page.description ? `: ${page.description}` : ''}`
             }),
           ])

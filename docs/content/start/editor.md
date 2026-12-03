@@ -36,7 +36,7 @@ In JetBrains IDEs, add the file under **Settings → Languages & Frameworks → 
 
 ## Job group files
 
-The files under `.hod/jobs/` that a pipeline takes jobs from ([job groups](pipelines/job-groups.md)) have a schema of their own, with one key, `jobs:`:
+The files under `.hod/jobs/` that a pipeline takes jobs from ([job groups](../pipelines/job-groups.md)) have a schema of their own, with one key, `jobs:`:
 
 ```sh
 hod schema jobs > .hod/jobs.schema.json
@@ -55,4 +55,4 @@ The schema checks the shape of a pipeline: which keys exist where, which values 
 - jobs and components that a pipeline names but that don't exist;
 - cycles in `needs:` and in `vars:`.
 
-So a pipeline the editor accepts can still fail `hod validate`. The other way round shouldn't happen: what the editor underlines, `hod validate` refuses too. Hod's tests check the schema against the compiler; if you find a pipeline where they disagree, tell us ([Feedback](index.md#feedback)).
+So a pipeline the editor accepts can still fail `hod validate`. The other way round shouldn't happen: what the editor underlines, `hod validate` refuses too. Hod's tests check the schema against the compiler; if you find a pipeline where they disagree, tell us ([Feedback](../index.md#feedback)).
