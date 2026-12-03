@@ -208,8 +208,9 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         for t in tokens {
-            // Only this org's configured row, or an API token with the same
-            // hash, can be left: either way there is nothing to add.
+            // Only this org's configured row, as configured, or an API token
+            // with the same hash can be left. The API token must say the
+            // same: its trust decides which jobs its runners get.
             sqlx::query!(
                 r#"INSERT INTO registration_tokens
                        (org_id, id, pool, trust, token_hash, one_time, source)
@@ -223,6 +224,20 @@ impl Store {
             )
             .execute(&mut *tx)
             .await?;
+            let stored = sqlx::query!(
+                r#"SELECT org_id, pool, trust FROM registration_tokens WHERE token_hash = $1"#,
+                t.token_hash
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if (stored.org_id, stored.pool.as_str(), stored.trust.as_str())
+                != (org.0, t.pool, t.trust.as_str())
+            {
+                return Err(crate::Error::TokenConflict(format!(
+                    "a configured runner token is also a registration token made through the API, of pool {:?} and trust {}: use another secret, or delete that token",
+                    stored.pool, stored.trust
+                )));
+            }
         }
         tx.commit().await?;
         Ok(())

@@ -1427,3 +1427,43 @@ async fn runners_take_only_the_jobs_of_their_trust() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn a_configured_token_must_not_be_an_api_token_of_another_trust() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    store
+        .create_registration_token(
+            org,
+            "default",
+            hod_store::RunnerTrust::Protected,
+            b"shared",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let configure = |trust| {
+        let store = &store;
+        async move {
+            store
+                .set_registration_tokens(
+                    org,
+                    &[hod_store::ConfiguredToken {
+                        pool: "default",
+                        trust,
+                        token_hash: b"shared",
+                    }],
+                )
+                .await
+        }
+    };
+    // Its runners would be protected, whatever the configuration says.
+    assert!(matches!(
+        configure(hod_store::RunnerTrust::Unprotected).await,
+        Err(hod_store::Error::TokenConflict(_))
+    ));
+    configure(hod_store::RunnerTrust::Protected).await.unwrap();
+}

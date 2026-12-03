@@ -110,6 +110,10 @@ pub enum Error {
     /// A membership for a user that doesn't exist.
     #[error("no such user")]
     NoSuchUser,
+    /// A configured registration token is already stored for another org,
+    /// pool or trust, as a token made through the API.
+    #[error("{0}")]
+    TokenConflict(String),
 }
 
 /// A count, size, offset or sequence number as a Postgres `bigint`. Past
