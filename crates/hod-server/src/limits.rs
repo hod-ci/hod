@@ -7,10 +7,13 @@
 //! - request.rs: requests in flight, in three pools, each request's
 //!   deadline, and how long a body may go quiet.
 //! - rate.rs: how many requests a client may send a minute (section 4).
+//! - streams.rs: how many event, log and rows streams may be open
+//!   (section 5).
 
 pub(crate) mod conn;
 pub mod rate;
 pub(crate) mod request;
+pub(crate) mod streams;
 
 #[cfg(test)]
 mod tests;
@@ -59,6 +62,15 @@ pub struct Limits {
     pub body_idle: Duration,
     /// Requests a minute per client (`HOD_RATE_LIMIT_*`).
     pub rate: rate::RateLimits,
+    /// Open event, log and rows streams on this server
+    /// (`HOD_MAX_STREAMS`); 0 for no cap.
+    pub max_streams: usize,
+    /// The same for one user, or the admin token
+    /// (`HOD_MAX_STREAMS_PER_USER`); 0 for no cap.
+    pub max_streams_per_user: usize,
+    /// The same for anonymous callers from one address
+    /// (`HOD_MAX_STREAMS_PER_ADDRESS`); 0 for no cap.
+    pub max_streams_per_address: usize,
 }
 
 /// `HOD_MAX_CONNECTIONS`'s default.
@@ -71,6 +83,12 @@ pub const DEFAULT_MAX_REQUESTS: usize = 256;
 pub const DEFAULT_MAX_RUNNER_REQUESTS: usize = 512;
 /// `HOD_MAX_WEBHOOK_REQUESTS`'s default.
 pub const DEFAULT_MAX_WEBHOOK_REQUESTS: usize = 64;
+/// `HOD_MAX_STREAMS`'s default.
+pub const DEFAULT_MAX_STREAMS: usize = 1024;
+/// `HOD_MAX_STREAMS_PER_USER`'s default.
+pub const DEFAULT_MAX_STREAMS_PER_USER: usize = 64;
+/// `HOD_MAX_STREAMS_PER_ADDRESS`'s default.
+pub const DEFAULT_MAX_STREAMS_PER_ADDRESS: usize = 32;
 
 /// An HTTP/2 connection's header list: hyper's default, set explicitly.
 pub(crate) const H2_MAX_HEADER_LIST: u32 = 16 << 10;
@@ -124,6 +142,9 @@ impl Default for Limits {
             max_webhook_requests: DEFAULT_MAX_WEBHOOK_REQUESTS,
             body_idle: Duration::from_secs(30),
             rate: rate::RateLimits::default(),
+            max_streams: DEFAULT_MAX_STREAMS,
+            max_streams_per_user: DEFAULT_MAX_STREAMS_PER_USER,
+            max_streams_per_address: DEFAULT_MAX_STREAMS_PER_ADDRESS,
         }
     }
 }

@@ -153,6 +153,8 @@ pub struct App {
     pub limits: limits::Limits,
     /// Rate limits' counts (design/public-exposure.md, section 4).
     pub rates: Arc<limits::rate::Rates>,
+    /// Open event, log and rows streams, and their caps.
+    pub(crate) stream_caps: Arc<limits::streams::StreamCaps>,
 }
 
 impl App {
@@ -336,6 +338,7 @@ impl App {
             components,
             stopping: tokio_util::sync::CancellationToken::new(),
             shutdown_timeout: config.shutdown_timeout,
+            stream_caps: limits::streams::StreamCaps::of(&config.limits),
             limits: config.limits.clone(),
             rates,
         })

@@ -229,6 +229,9 @@ struct File {
     rate_limit_anonymous: Option<u32>,
     rate_limit_caller: Option<u32>,
     rate_limit_git: Option<u32>,
+    max_streams: Option<usize>,
+    max_streams_per_user: Option<usize>,
+    max_streams_per_address: Option<usize>,
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -286,7 +289,8 @@ impl Config {
     /// `HOD_MAX_WEBHOOK_REQUESTS` (numbers, at least 1), and
     /// `HOD_RATE_LIMIT_SIGN_IN`, `HOD_RATE_LIMIT_ANONYMOUS`,
     /// `HOD_RATE_LIMIT_CALLER` and `HOD_RATE_LIMIT_GIT` (requests a minute,
-    /// 0 for no limit).
+    /// 0 for no limit), and `HOD_MAX_STREAMS`, `HOD_MAX_STREAMS_PER_USER`
+    /// and `HOD_MAX_STREAMS_PER_ADDRESS` (open streams, 0 for no cap).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -542,6 +546,33 @@ impl Config {
                 Some(v) => {
                     *slot = v.parse().map_err(|_| {
                         format!("{name}={v}: want a number of requests a minute (0 for no limit)")
+                    })?;
+                }
+                None => {
+                    if let Some(n) = file_value {
+                        *slot = n;
+                    }
+                }
+            }
+        }
+        let streams = [
+            ("HOD_MAX_STREAMS", f.max_streams, &mut limits.max_streams),
+            (
+                "HOD_MAX_STREAMS_PER_USER",
+                f.max_streams_per_user,
+                &mut limits.max_streams_per_user,
+            ),
+            (
+                "HOD_MAX_STREAMS_PER_ADDRESS",
+                f.max_streams_per_address,
+                &mut limits.max_streams_per_address,
+            ),
+        ];
+        for (name, file_value, slot) in streams {
+            match env(name) {
+                Some(v) => {
+                    *slot = v.parse().map_err(|_| {
+                        format!("{name}={v}: want a number of open streams (0 for no cap)")
                     })?;
                 }
                 None => {

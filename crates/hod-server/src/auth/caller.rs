@@ -316,10 +316,16 @@ impl Caller {
     /// The token that ends the caller's stream of the org named `org`
     /// ([`StreamGate::open`](crate::stream_gate::StreamGate::open)). Take it
     /// before the stream's own check.
+    /// Refused with a 429 past the stream caps (limits/streams.rs).
     pub(crate) async fn stream_end(&self, app: &App, org: &str) -> Result<StreamEnd, ApiError> {
+        let place = app
+            .stream_caps
+            .take(crate::limits::streams::key(self.principal, self.ip))?;
         let org = self.find_org(app, org).await?;
         let now = app.store.clock().now();
-        let ended = app.streams.open(&app.stopping, org, self.session, now);
+        let ended = app
+            .streams
+            .open(&app.stopping, org, self.session, now, place);
         // The session was checked before the stream could hear of its end:
         // a sign-out in between would be missed, so check it again.
         if let Some(session) = self.session

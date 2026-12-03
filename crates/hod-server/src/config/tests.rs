@@ -248,6 +248,53 @@ fn rate_limits_have_defaults_take_zero_and_come_from_the_file() {
 }
 
 #[test]
+fn stream_caps_have_defaults_take_zero_and_come_from_the_file() {
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let caps = |c: &Config| {
+        (
+            c.limits.max_streams,
+            c.limits.max_streams_per_user,
+            c.limits.max_streams_per_address,
+        )
+    };
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(caps(&c), (1024, 64, 32));
+    let mut vars = base.to_vec();
+    vars.extend([
+        ("HOD_MAX_STREAMS", "0"),
+        ("HOD_MAX_STREAMS_PER_USER", "1"),
+        ("HOD_MAX_STREAMS_PER_ADDRESS", "2"),
+    ]);
+    let c = Config::load(None, env(&vars)).unwrap();
+    assert_eq!(caps(&c), (0, 1, 2));
+    for (name, bad) in [
+        ("HOD_MAX_STREAMS", "-1"),
+        ("HOD_MAX_STREAMS_PER_USER", "lots"),
+        ("HOD_MAX_STREAMS_PER_ADDRESS", "1.5"),
+    ] {
+        let mut vars = base.to_vec();
+        vars.push((name, bad));
+        let e = Config::load(None, env(&vars)).unwrap_err();
+        assert!(e.contains(name), "{name}={bad}: {e}");
+    }
+
+    let dir = std::env::temp_dir().join(format!("hod-config-streams-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("hod-server.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "database_url = \"x\"\nadmin_token = \"{TOKEN}\"\nmax_streams_per_user = 5\n\
+             max_streams = 9\n"
+        ),
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&[("HOD_MAX_STREAMS", "7")])).unwrap();
+    assert_eq!(caps(&c), (7, 5, 32));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn secrets_stay_out_of_debug_output() {
     const RUNNER: &str = "a-runner-token-of-32-characters!!";
     let c = Config::load(

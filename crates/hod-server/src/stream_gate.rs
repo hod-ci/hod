@@ -19,6 +19,8 @@ use hod_store::OrgId;
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 
+use crate::limits::streams::StreamPermit;
+
 /// A session's token hash.
 pub type SessionHash = [u8; 32];
 
@@ -35,21 +37,25 @@ pub struct StreamSession {
 
 /// Ends one stream: cancelled when the stream must end, and cancelled
 /// when dropped, so the stream's watcher ends with it (also when the
-/// stream never started, or its client went away).
+/// stream never started, or its client went away). It holds the stream's
+/// place under the stream caps (limits/streams.rs) until then.
 #[derive(Debug)]
-pub struct StreamEnd(CancellationToken);
+pub struct StreamEnd {
+    token: CancellationToken,
+    _place: StreamPermit,
+}
 
 impl std::ops::Deref for StreamEnd {
     type Target = CancellationToken;
 
     fn deref(&self) -> &CancellationToken {
-        &self.0
+        &self.token
     }
 }
 
 impl Drop for StreamEnd {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.token.cancel();
     }
 }
 
@@ -69,20 +75,25 @@ impl StreamGate {
     /// The token that ends a stream of `org` opened at `now` by
     /// `session`: cancelled when access in the org changes, the session
     /// ends, or `stopping` is. Open it before checking the caller, so a
-    /// change made during the check still ends the stream.
-    pub fn open(
+    /// change made during the check still ends the stream. It holds
+    /// `permit` until it ends.
+    pub(crate) fn open(
         &self,
         stopping: &CancellationToken,
         org: OrgId,
         session: Option<StreamSession>,
         now: OffsetDateTime,
+        permit: StreamPermit,
     ) -> StreamEnd {
         let stream = lock(&self.orgs)
             .entry(org)
             .or_insert_with(|| stopping.child_token())
             .child_token();
         let Some(session) = session else {
-            return StreamEnd(stream);
+            return StreamEnd {
+                token: stream,
+                _place: permit,
+            };
         };
         let ended = {
             let mut sessions = lock(&self.sessions);
@@ -109,7 +120,10 @@ impl StreamGate {
                 }
             }
         });
-        StreamEnd(stream)
+        StreamEnd {
+            token: stream,
+            _place: permit,
+        }
     }
 
     /// Ends the streams of `org` (of every org with `None`, as when
@@ -147,6 +161,11 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::limits::streams::StreamCaps;
+
+    fn permit() -> StreamPermit {
+        StreamCaps::off().take(None).unwrap()
+    }
 
     const SOON: Duration = Duration::from_secs(5);
 
@@ -171,15 +190,15 @@ mod tests {
         let (a, b) = (org(), org());
         let now = OffsetDateTime::now_utc();
         let (a1, a2, b1) = (
-            gate.open(&stopping, a, None, now),
-            gate.open(&stopping, a, None, now),
-            gate.open(&stopping, b, None, now),
+            gate.open(&stopping, a, None, now, permit()),
+            gate.open(&stopping, a, None, now, permit()),
+            gate.open(&stopping, b, None, now, permit()),
         );
         gate.access_changed(Some(a));
         assert!(a1.is_cancelled() && a2.is_cancelled());
         assert!(!b1.is_cancelled());
         // A stream opened after the change is fine.
-        let a3 = gate.open(&stopping, a, None, now);
+        let a3 = gate.open(&stopping, a, None, now, permit());
         assert!(!a3.is_cancelled());
         // Every org's, when announcements were lost.
         gate.access_changed(None);
@@ -194,6 +213,7 @@ mod tests {
             org(),
             Some(session(1, SOON * 10)),
             OffsetDateTime::now_utc(),
+            permit(),
         );
         stopping.cancel();
         assert!(s.is_cancelled());
@@ -204,9 +224,9 @@ mod tests {
         let (gate, stopping) = (StreamGate::default(), CancellationToken::new());
         let now = OffsetDateTime::now_utc();
         let o = org();
-        let mine = gate.open(&stopping, o, Some(session(1, SOON * 10)), now);
-        let theirs = gate.open(&stopping, o, Some(session(2, SOON * 10)), now);
-        let anonymous = gate.open(&stopping, o, None, now);
+        let mine = gate.open(&stopping, o, Some(session(1, SOON * 10)), now, permit());
+        let theirs = gate.open(&stopping, o, Some(session(2, SOON * 10)), now, permit());
+        let anonymous = gate.open(&stopping, o, None, now, permit());
         gate.session_ended(&[1; 32]);
         assert!(ends(&mine).await);
         assert!(!theirs.is_cancelled() && !anonymous.is_cancelled());
@@ -230,6 +250,7 @@ mod tests {
             org(),
             Some(session(1, SOON * 10)),
             OffsetDateTime::now_utc(),
+            permit(),
         );
         drop(s);
         tokio::time::timeout(SOON, async {
@@ -249,6 +270,7 @@ mod tests {
             org(),
             Some(session(1, Duration::from_millis(20))),
             OffsetDateTime::now_utc(),
+            permit(),
         );
         assert!(ends(&s).await);
         // Already past its end: at once.
@@ -256,7 +278,13 @@ mod tests {
             hash: [2; 32],
             ends_at: OffsetDateTime::now_utc() - Duration::from_secs(1),
         };
-        let s = gate.open(&stopping, org(), Some(past), OffsetDateTime::now_utc());
+        let s = gate.open(
+            &stopping,
+            org(),
+            Some(past),
+            OffsetDateTime::now_utc(),
+            permit(),
+        );
         assert!(ends(&s).await);
     }
 }

@@ -110,7 +110,7 @@ impl Key {
 
     /// The key of a caller with good credentials, or `None` for an
     /// anonymous one, who is counted by address.
-    fn of(principal: Principal) -> Option<Key> {
+    pub(crate) fn of(principal: Principal) -> Option<Key> {
         match principal {
             Principal::Anonymous => None,
             Principal::ServerAdmin => Some(Key::Admin),

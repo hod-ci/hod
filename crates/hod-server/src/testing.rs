@@ -297,6 +297,7 @@ impl TestServer {
                 rate: config.limits.rate,
                 ..limits
             };
+            app.stream_caps = crate::limits::streams::StreamCaps::of(&app.limits);
         }
         for forge in opts.forge.into_iter().chain(opts.more_forges) {
             app.forges.set(forge);
