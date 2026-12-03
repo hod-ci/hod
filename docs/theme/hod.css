@@ -1,29 +1,377 @@
-/* Hod's look on Rspress's default theme: the web UI's Ember accent and
-   IBM Plex fonts (ui/src/styles/app.css, design/ui.md). */
+/* Hod's look on Rspress's default theme: the web UI's pottery palette
+   (ui/src/styles/app.css: Soot dark, Clay light), IBM Plex, and the docs
+   mockup in design/mockups/hod-docs.figcraft. Stone surfaces; warmth only
+   in the accent and the callouts. */
 @import "@fontsource-variable/ibm-plex-sans";
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 
+/* Clay (light). */
 :root {
   --rp-font-family-base: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --rp-font-family-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  /* Light: Ember darkened for contrast on white, as in the UI. */
-  --rp-c-brand: #de5a1f;
-  --rp-c-brand-rgb: 222, 90, 31;
-  --rp-c-brand-light: #f06a2c;
-  --rp-c-brand-lighter: #fbd5c2;
-  --rp-c-brand-dark: #c24c17;
-  --rp-c-brand-darker: #a03e12;
-  --rp-c-brand-tint: rgb(222 90 31 / 0.16);
+  --rp-c-bg: #f5f4f1;
+  --rp-c-bg-soft: #fdfdfb;
+  --rp-c-bg-mute: #eceae6;
+  --rp-c-bg-alt: #f5f4f1;
+  --rp-c-divider: #cfcbc4;
+  --rp-c-divider-light: #dfdcd6;
+  --rp-c-text-0: #23211e;
+  --rp-c-text-1: #23211e;
+  --rp-c-text-2: #5a5650;
+  --rp-c-text-3: #8c8780;
+  --rp-c-text-4: #cfcbc4;
+  --rp-c-text-code: #23211e;
+  --rp-c-text-code-bg: #eceae6;
+  --rp-c-text-code-border: #dfdcd6;
+  --rp-c-link: var(--rp-c-brand);
+
+  --rp-c-brand: #b8532a;
+  --rp-c-brand-rgb: 184, 83, 42;
+  --rp-c-brand-light: #c8673e;
+  --rp-c-brand-lighter: #e8c4b3;
+  --rp-c-brand-dark: #9c4422;
+  --rp-c-brand-darker: #7e361a;
+  --rp-c-brand-tint: rgb(184 83 42 / 0.1);
+
+  --rp-radius: 10px;
+  --rp-radius-small: 6px;
+  --rp-radius-large: 14px;
+
+  --rp-code-font-size: 0.84375rem;
+  --rp-code-title-bg: #fdfdfb;
+  --rp-code-block-color: #23211e;
+  --rp-code-block-bg: #fdfdfb;
+  --rp-code-block-border: 1px solid #dfdcd6;
+  --rp-code-block-shadow: none;
+
+  /* Syntax colours: the log's terminal palette (ansi-*), so code reads
+     like the rest of Hod. */
+  --shiki-token-constant: #8a5f00;
+  --shiki-token-string: #3f6e53;
+  --shiki-token-comment: #8c8780;
+  --shiki-token-keyword: #2d5fa6;
+  --shiki-token-parameter: #8a5f00;
+  --shiki-token-function: #2d5fa6;
+  --shiki-token-string-expression: #3f6e53;
+  --shiki-token-punctuation: #5a5650;
+  --shiki-token-link: #b8532a;
+  --shiki-token-deleted: #a8322a;
+  --shiki-token-inserted: #4a7d60;
+
+  /* Callouts: tip in the accent, the rest in status colours. */
+  --rp-container-note-bg: #fdfdfb;
+  --rp-container-note-border: #8c8780;
+  --rp-container-note-text: #5a5650;
+  --rp-container-tip-bg: rgb(184 83 42 / 0.08);
+  --rp-container-tip-border: #b8532a;
+  --rp-container-tip-text: #b8532a;
+  --rp-container-tip-code-bg: rgb(184 83 42 / 0.1);
+  --rp-container-info-bg: #e8eef7;
+  --rp-container-info-border: #2d5fa6;
+  --rp-container-info-text: #2d5fa6;
+  --rp-container-info-code-bg: rgb(45 95 166 / 0.1);
+  --rp-container-important-bg: rgb(154 78 124 / 0.08);
+  --rp-container-important-border: #9a4e7c;
+  --rp-container-important-text: #9a4e7c;
+  --rp-container-warning-bg: #f7f0e1;
+  --rp-container-warning-border: #8a5f00;
+  --rp-container-warning-text: #8a5f00;
+  --rp-container-warning-code-bg: rgb(138 95 0 / 0.1);
+  --rp-container-danger-bg: #f8e9e6;
+  --rp-container-danger-border: #a8322a;
+  --rp-container-danger-text: #a8322a;
+  --rp-container-danger-code-bg: rgb(168 50 42 / 0.1);
+  --rp-container-details-bg: #fdfdfb;
+  --rp-container-details-border: #dfdcd6;
 }
 
-html.rp-dark {
-  --rp-c-brand: #ff7a45;
-  --rp-c-brand-rgb: 255, 122, 69;
-  --rp-c-brand-light: #ff9468;
-  --rp-c-brand-lighter: #ffb08f;
-  --rp-c-brand-dark: #e8652f;
-  --rp-c-brand-darker: #c8521f;
-  --rp-c-brand-tint: rgb(255 122 69 / 0.16);
+/* Soot (dark). Rspress puts both classes on <html>. */
+html.rp-dark,
+html.dark {
+  --rp-c-bg: #141413;
+  --rp-c-bg-soft: #1c1b1a;
+  --rp-c-bg-mute: #252422;
+  --rp-c-bg-alt: #100f0e;
+  --rp-c-divider: #44413d;
+  --rp-c-divider-light: #32302d;
+  --rp-c-text-0: #edebe7;
+  --rp-c-text-1: #edebe7;
+  --rp-c-text-2: #b4b0aa;
+  --rp-c-text-3: #7d7973;
+  --rp-c-text-4: #44413d;
+  --rp-c-text-code: #edebe7;
+  --rp-c-text-code-bg: #252422;
+  --rp-c-text-code-border: #32302d;
+  --rp-c-link: var(--rp-c-brand);
+
+  --rp-c-brand: #e2733c;
+  --rp-c-brand-rgb: 226, 115, 60;
+  --rp-c-brand-light: #ea8a5a;
+  --rp-c-brand-lighter: #f2a77f;
+  --rp-c-brand-dark: #cc6331;
+  --rp-c-brand-darker: #a94f25;
+  --rp-c-brand-tint: rgb(226 115 60 / 0.14);
+
+  --rp-code-title-bg: #1c1b1a;
+  --rp-code-block-color: #edebe7;
+  --rp-code-block-bg: #1a1918;
+  --rp-code-block-border: 1px solid #32302d;
+
+  --shiki-token-constant: #e8b85c;
+  --shiki-token-string: #b5dcc2;
+  --shiki-token-comment: #7d7973;
+  --shiki-token-keyword: #9dbff0;
+  --shiki-token-parameter: #e8b85c;
+  --shiki-token-function: #9dbff0;
+  --shiki-token-string-expression: #b5dcc2;
+  --shiki-token-punctuation: #b4b0aa;
+  --shiki-token-link: #e2733c;
+  --shiki-token-deleted: #f07c69;
+  --shiki-token-inserted: #93c2a4;
+
+  --rp-container-note-bg: #1c1b1a;
+  --rp-container-note-border: #7d7973;
+  --rp-container-note-text: #b4b0aa;
+  --rp-container-tip-bg: rgb(226 115 60 / 0.12);
+  --rp-container-tip-border: #e2733c;
+  --rp-container-tip-text: #e2733c;
+  --rp-container-tip-code-bg: rgb(226 115 60 / 0.14);
+  --rp-container-info-bg: #172233;
+  --rp-container-info-border: #76a4e4;
+  --rp-container-info-text: #76a4e4;
+  --rp-container-info-code-bg: rgb(118 164 228 / 0.14);
+  --rp-container-important-bg: rgb(210 143 184 / 0.1);
+  --rp-container-important-border: #d28fb8;
+  --rp-container-important-text: #d28fb8;
+  --rp-container-warning-bg: #2a2215;
+  --rp-container-warning-border: #e8b85c;
+  --rp-container-warning-text: #e8b85c;
+  --rp-container-warning-code-bg: rgb(232 184 92 / 0.14);
+  --rp-container-danger-bg: #2a1915;
+  --rp-container-danger-border: #e0533f;
+  --rp-container-danger-text: #e0533f;
+  --rp-container-danger-code-bg: rgb(224 83 63 / 0.14);
+  --rp-container-details-bg: #1c1b1a;
+  --rp-container-details-border: #32302d;
+}
+
+/* Nav: flat, one hairline under it, a "docs" chip after the wordmark. */
+.rp-nav {
+  background: var(--rp-c-bg);
+  border-bottom: 1px solid var(--rp-c-divider-light);
+}
+
+.rp-nav__title__link {
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.rp-nav__title__link::after {
+  content: "docs";
+  padding: 0 7px;
+  border-radius: var(--rp-radius-small);
+  background: var(--rp-c-bg-mute);
+  color: var(--rp-c-text-2);
+  font-family: var(--rp-font-family-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.rp-search-button {
+  border: 1px solid var(--rp-c-divider-light);
+  border-radius: 8px;
+  background: var(--rp-c-bg-soft);
+}
+
+.rp-search-button__hotkey {
+  border-radius: 4px;
+  background: var(--rp-c-bg-mute);
+  font-family: var(--rp-font-family-mono);
+}
+
+/* Sidebar: page-coloured, a hairline on its right, compact rows. */
+.rp-doc-layout__sidebar {
+  background: var(--rp-c-bg);
+  border-right: 1px solid var(--rp-c-divider-light);
+}
+
+.rp-sidebar-item {
+  border-radius: var(--rp-radius-small);
+  padding: 4px 10px;
+  font-size: 13.5px;
+}
+
+.rp-sidebar-item--active,
+.rp-sidebar-item--active:hover {
+  font-weight: 500;
+}
+
+/* The tint marks the current page; no extra bar beside it. */
+.rp-sidebar-item--group-item.rp-sidebar-item--active .rp-sidebar-item__left::before {
+  display: none;
+}
+
+/* Top-level groups (Get started, Writing pipelines, …): bold headings with
+   their pages straight under them, no guide line. Nested groups (Forges)
+   keep Rspress's indent and line. */
+.rp-sidebar-group[data-depth="0"] {
+  margin-top: 18px;
+  color: var(--rp-c-text-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rp-sidebar-group[data-depth="0"]:first-child {
+  margin-top: 0;
+}
+
+.rp-sidebar-group[data-depth="0"]:hover {
+  background: transparent;
+}
+
+.rp-sidebar-group[data-depth="0"] + div > .rp-sidebar-group__items > .rp-sidebar-group__line {
+  display: none;
+}
+
+.rp-sidebar-group[data-depth="0"] + div > .rp-sidebar-group__items > [data-depth="1"] {
+  /* biome-ignore lint/complexity/noImportantStyles: Rspress sets the indent inline */
+  margin-left: 0 !important;
+}
+
+/* Article typography: a tighter, heavier title, more air above sections. */
+.rp-doc h1 {
+  font-size: 2.375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.rp-doc h2 {
+  margin-top: 2.5rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.rp-doc h2:first-of-type::before {
+  display: none;
+}
+
+.rp-doc h3 {
+  font-size: 1.1875rem;
+  font-weight: 600;
+}
+
+.rp-doc :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  font-size: 0.875em;
+}
+
+/* Code blocks: a file-name bar on the surface colour, square-ish corners. */
+.rp-codeblock {
+  border-radius: var(--rp-radius);
+  overflow: hidden;
+}
+
+.rp-codeblock__title {
+  border-bottom: 1px solid var(--rp-c-divider-light);
+  color: var(--rp-c-text-2);
+  font-family: var(--rp-font-family-mono);
+  font-size: 12px;
+}
+
+/* Tables: header on the surface colour, quiet borders. */
+.rp-doc table {
+  border-radius: var(--rp-radius-small);
+}
+
+.rp-doc thead {
+  background: var(--rp-c-bg-soft);
+}
+
+.rp-doc th {
+  color: var(--rp-c-text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rp-doc tbody {
+  background: transparent;
+}
+
+/* Callouts: a coloured bar on the left instead of a full box. */
+.rp-callout {
+  border: 0;
+  border-left: 3px solid var(--rp-callout-bar, var(--rp-c-divider));
+  border-radius: 4px var(--rp-radius-small) var(--rp-radius-small) 4px;
+  padding: 14px 18px 6px 16px;
+}
+
+.rp-callout__title {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.rp-callout__title::before {
+  display: none;
+}
+
+.rp-callout__content {
+  color: var(--rp-c-text-1);
+  font-size: 15px;
+}
+
+.rp-callout--note {
+  --rp-callout-bar: var(--rp-container-note-border);
+}
+.rp-callout--tip {
+  --rp-callout-bar: var(--rp-container-tip-border);
+}
+.rp-callout--info {
+  --rp-callout-bar: var(--rp-container-info-border);
+}
+.rp-callout--important {
+  --rp-callout-bar: var(--rp-container-important-border);
+}
+.rp-callout--warning,
+.rp-callout--caution {
+  --rp-callout-bar: var(--rp-container-warning-border);
+}
+.rp-callout--danger {
+  --rp-callout-bar: var(--rp-container-danger-border);
+}
+
+/* On this page: the active entry in the accent with a 2px bar. */
+.rp-outline__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  text-transform: none;
+}
+
+.rp-toc-item__text {
+  font-size: 13px;
+}
+
+.rp-toc-item--active .rp-toc-item__text {
+  font-weight: 500;
+}
+
+.rp-toc-item--active::before {
+  width: 2px;
+}
+
+/* Previous / next: plain bordered cards. */
+.rp-prev-next-page__item {
+  border: 1px solid var(--rp-c-divider-light);
+  border-radius: var(--rp-radius-small);
+  background: transparent;
+}
+
+.rp-prev-next-page__item:hover {
+  border-color: var(--rp-c-brand);
 }

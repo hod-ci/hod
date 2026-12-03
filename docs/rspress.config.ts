@@ -49,6 +49,10 @@ export default defineConfig({
   description:
     'Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, run the same on your laptop as on the server, and skip steps whose inputs did not change.',
   globalStyles: path.join(import.meta.dirname, 'theme/hod.css'),
+  // The Hod mark (ui/public/favicon.svg), one ink per theme.
+  icon: '/favicon.svg',
+  logo: { light: '/mark-light.svg', dark: '/mark-dark.svg' },
+  logoText: 'hod',
   markdown: {
     // Files in public/ are static files, not pages.
     link: {
