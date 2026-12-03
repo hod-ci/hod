@@ -3139,6 +3139,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hod-egress"
+version = "0.0.0"
+dependencies = [
+ "ipnet",
+ "proptest",
+ "reqwest",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "hod-egress-guard"
 version = "0.0.0"
 dependencies = [

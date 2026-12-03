@@ -1,0 +1,21 @@
+[package]
+name = "hod-egress"
+description = "The SSRF guard for member-supplied URLs: public addresses only, an allowlist, never cloud metadata (design/public-exposure.md, section 7)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[dependencies]
+ipnet.workspace = true
+# Only for `dns::Resolve`: the guard is the resolver of the clients it guards.
+reqwest.workspace = true
+tokio = { workspace = true, features = ["net"] }
+url.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
