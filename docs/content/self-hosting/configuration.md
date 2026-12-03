@@ -33,6 +33,10 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_MAX_REQUESTS` | `256` | Requests in flight for the API, the web UI and sign-in; past it, `503` with `Retry-After` |
 | `HOD_MAX_RUNNER_REQUESTS` | `512` | The same for runners; each connected runner always holds one |
 | `HOD_MAX_WEBHOOK_REQUESTS` | `64` | The same for forge webhooks |
+| `HOD_RATE_LIMIT_SIGN_IN` | `10` | Sign-ins a minute per client address; past it, `429` ([Rate limits](#rate-limits)). `0` for no limit, as for the three below |
+| `HOD_RATE_LIMIT_ANONYMOUS` | `300` | Requests a minute per client address without credentials, or with ones that fail |
+| `HOD_RATE_LIMIT_CALLER` | `1200` | Requests a minute per signed-in user, across all their tokens and sessions |
+| `HOD_RATE_LIMIT_GIT` | `120` | Git proxy requests a minute per job |
 | `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
 | `HOD_CLIENT_IP_HEADER` | `X-Forwarded-For` | The header the trusted proxies put the client's address in. `X-Forwarded-For` is read from the right, past the trusted proxies; any other name (`CF-Connecting-IP`, `X-Real-IP`) must hold one address that the proxy always sets. Needs `HOD_TRUSTED_PROXIES` |
 | `HOD_TLS_CERT`, `HOD_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](./tls.md)) |
@@ -64,6 +68,26 @@ The server protects itself without a proxy in front. Besides the settings above,
 What a client sees:
 
 - **A closed connection**, when the server has too many connections, or when the client is too slow to send a request or read a response.
+- **`429 Too Many Requests`**, past a [rate limit](#rate-limits), with `Retry-After` and the problem `code` `rate_limited`.
 - **`503 Service Unavailable`** with an RFC 9457 problem document ([API reference](../reference/api.mdx)). Its `code` is `overloaded`, with `Retry-After: 1`, when too many requests are in flight. It is `timeout` when a request took longer than `HOD_REQUEST_TIMEOUT`. Event streams, downloads, blob uploads, the git proxy and runners are not cut off by it. A request that times out may still have made its change, as when a connection drops.
 
 The server raises its open-file limit to the system's maximum. If that is still too low for `HOD_MAX_CONNECTIONS`, it serves fewer connections and logs a warning: raise the limit (`ulimit -n`, or `nofile` in Docker or systemd).
+
+### Rate limits
+
+Each limit is a number of requests a minute, and all of them may come at once: a client that used them all gets one more every 60/N seconds.
+
+| Limit | Counted per | Counts |
+|---|---|---|
+| `HOD_RATE_LIMIT_SIGN_IN` | client address | starting and finishing a sign-in, signing a browser in, `hod login`'s code exchange |
+| `HOD_RATE_LIMIT_ANONYMOUS` | client address | the web UI, OIDC discovery, and API requests without credentials or with ones that fail |
+| `HOD_RATE_LIMIT_CALLER` | user | API requests with good credentials; the admin token counts as one user |
+| `HOD_RATE_LIMIT_GIT` | job | git proxy requests with the job's token |
+
+Health checks, blob transfers, runners and forge webhooks aren't limited. An IPv6 client counts by its `/64`.
+
+The counts are kept in memory on each server: with several servers behind a load balancer, a client may get up to the limit times the number of servers.
+
+Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`. Without it every client's address is the proxy's, and all anonymous visitors share one limit.
+
+`hod` sends a read that got `429` or `503` once more by itself when `Retry-After` is 10 seconds or less.

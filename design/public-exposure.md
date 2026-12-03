@@ -7,7 +7,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 1. The client's IP address | KIL-177 | built 2026-12-02 |
 | 2. Connection limits | KIL-178 | built 2026-12-03 |
 | 3. Request limits | KIL-179 | built 2026-12-03 |
-| 4. Rate limits | KIL-180 | designed 2026-12-03 |
+| 4. Rate limits | KIL-180 | built 2026-12-03 |
 | Stream caps | KIL-181 | not designed |
 | Security headers | KIL-182 | not designed |
 | Outbound SSRF guard | KIL-183 | not designed |
@@ -389,13 +389,14 @@ Requests per minute; `0` turns the limit off. Per-org limits by plan come with K
 
 - `Gcra`: a sharded map from key to the instant the bucket is full again (the "theoretical arrival time"), read through the server's `Clock`, so tests move time by hand. `check(key)` either allows and moves the instant on, or answers how long until one request is allowed. It is about 60 lines of our own code: `governor` would add a second clock and `dashmap`'s API for no gain. A sweep every minute drops keys whose bucket is full again, which is the same as not being there, so memory holds only the keys active in the last minute.
 - `classify(method, path)` gives **sign-in**, **ip** (always counted by address), **caller** (counted once the caller is known), **git** or **exempt**.
-- One middleware, outside the in-flight pools so a flood doesn't take permits, and inside `client_ip` and the trace layer. It counts sign-in and ip requests, and caller requests that carry neither a bearer token nor a session cookie, by address.
+- One middleware, outside the in-flight pools so a flood doesn't take permits, and inside `client_ip` and the trace layer. It counts sign-in and ip requests, and caller requests that carry neither a bearer token nor a session cookie, by address. A caller request with credentials whose handler never checks them is counted against its address once answered, and the answer becomes a 429 once that runs out.
 - The `Caller` extractor counts a caller request once its credentials check out, against the user's bucket. If they fail, it counts against the address's anonymous bucket before answering 401, so made-up tokens don't escape the limit.
-- The git proxy counts against the job's bucket after the job credential checks out. A bad credential counts against the address. A stranger can't spend a real job's budget.
+- The git proxy counts against the job's bucket after the job credential checks out. A request refused for its credentials (or for a job that doesn't exist) counts against the address. Other refusals, such as a repository on no forge, don't. A stranger can't spend a real job's budget.
 - A refusal is `ApiError::rate_limited(retry_after)`: 429, `rate_limited`, `Retry-After` in whole seconds (at least 1). The git proxy answers git's plain-text 429. A refusal is logged at most once a minute per limit, with the key's address or user (as for full pools, 90fd18f).
 
 ### Tests
 
+- The test harness turns rate limits off unless a test sets `TestOptions::rate_limits`.
 - Unit: `Gcra` with a test clock (N at once, then refused with the right wait, then one more after 60/N seconds, `0` never refuses); the /64 key; the sweep; the `classify` table; config for each variable.
 - Integration:
   - the 11th sign-in start in a minute gets 429 with `Retry-After`;
@@ -409,7 +410,7 @@ Requests per minute; `0` turns the limit off. Per-org limits by plan come with K
 
 `docs/content/self-hosting/configuration.md`, "Limits": the four variables, what a client sees (429, `Retry-After`), that counts are per server, and why `trusted_proxies` matters for them. ### Clients
 
-- The CLI (`crates/hod`) doesn't read `Retry-After` today. With this issue, a GET answered 429 or 503 is retried once after `Retry-After` when that is 10 s or less. Otherwise, and for every other method, the CLI says how long to wait.
+- The CLI (`crates/hod`) sends a GET answered 429 or 503 once more after `Retry-After`, when that is 10 s or less. Otherwise it shows the server's message, which for a 429 says how long to wait.
 - The UI shows the problem's message ("Too many requests, try again in N s") as it shows any other error.
 
 ### Not in this issue
