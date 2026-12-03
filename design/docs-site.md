@@ -181,7 +181,7 @@ Set up 2026-12-02. The site is served at `docs.hod.sh` by a Cloudflare Worker wi
 - **`docs/wrangler.jsonc`** is an assets-only Worker named `hod-docs` that serves `doc_build/`:
   - `html_handling: auto-trailing-slash` matches Rspress's clean URLs. `/editor` serves `editor.html`, `/self-hosting/` serves `self-hosting/index.html`, and the `.html` and wrong-slash forms get a 307 to them.
   - `not_found_handling: 404-page` serves Rspress's `404.html` with status 404.
-  - `.md`, `llms.txt`, `openapi.json` and `schema/pipeline.json` are served as they are, as `text/markdown`, `text/plain` and `application/json`.
+  - `.md`, `llms.txt`, `openapi.json`, `schema/pipeline.json` and `schema/jobs.json` are served as they are, as `text/markdown`, `text/plain` and `application/json`.
   - No `workers.dev` URL and no preview URLs.
   - `docs.hod.sh` is a Custom Domain: Cloudflare creates its DNS record and certificate, so `hod-ci/infra` must not add a record for it.
 - **`docs/scripts/headers.mjs`** runs after `rspress build` and writes `doc_build/_headers`:

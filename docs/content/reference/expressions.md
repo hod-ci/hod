@@ -11,8 +11,8 @@ Expressions are [CEL](https://cel.dev). `if:` and `vars:` are expressions as wri
 
 | Name | Where | |
 |---|---|---|
-| `event` | everywhere | The event that started the run ([below](#values-hod-gives-you)) |
-| `vars.<name>` | everywhere but earlier `vars` | Named values ([Events and conditions](../pipelines/events.md#named-values)) |
+| `event` | everywhere but `runs-on`, which reads only `matrix` | The event that started the run ([below](#values-hod-gives-you)) |
+| `vars.<name>` | everywhere but `runs-on` and earlier `vars` | Named values ([Events and conditions](../pipelines/events.md#named-values)) |
 | `matrix.<key>` | in a matrix job | The instance's values, as strings ([Matrix](../pipelines/matrix.md)) |
 | `jobs.<name>.result` | a job's `if:` | `"success"`, `"failure"`, `"cancelled"` or `"skipped"`, for the jobs in its `needs:` |
 | `jobs.<name>.outputs.<output>` | jobs that need it | Typed outputs ([Files and outputs](../pipelines/files-and-outputs.md)) |
@@ -48,4 +48,4 @@ In expressions the event is `event`, and in every step's environment Hod sets th
 | `event.actor` | `login` | |
 | `event.pull_request` | set for pull requests: `number`, `title`, `base_branch`, `head_branch`, `from_fork`, `draft`, `labels` | `HOD_BASE_BRANCH` (`base_branch`) |
 
-Steps also get `CI=true`, `HOD=true`, `HOD_JOB`, `HOD_RUN_ID`, `HOD_RUN_ATTEMPT`, `HOD_WORKSPACE`, `HOD_OUTPUTS` (the directory a step writes its `outputs` to) `HOD_SECRETS` (the directory holding the step's granted secrets, one file each) and, for a step granted `identity`, `HOD_IDENTITY_TOKEN_FILE`. Hod's own variables (`HOD` and the `HOD_*` names in this section) can't be set in `env:`; other names, such as `HOD_SERVER` for a job that calls `hod`, can.
+Steps also get `CI=true`, `HOD=true`, `HOD_JOB`, `HOD_RUN_ID`, `HOD_RUN_ATTEMPT`, `HOD_WORKSPACE`, `HOD_OUTPUTS` (the directory a step writes its `outputs` to), `HOD_SECRETS` (the directory holding the step's granted secrets, one file each) and, for a step granted `identity`, `HOD_IDENTITY_TOKEN_FILE`. Hod's own variables (`HOD` and the `HOD_*` names in this section) can't be set in `env:`; other names, such as `HOD_SERVER` for a job that calls `hod`, can.

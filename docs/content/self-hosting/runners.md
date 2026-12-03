@@ -39,6 +39,7 @@ HOD_RUNNER_TOKEN=<unprotected token> hod runner start --server https://ci.exampl
 - **Registration tokens.** `hod runner tokens create --trust protected|unprotected [--pool P] [--one-time] [--expires-in 7d]`.
 - **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/hod/runner`), so it needs the registration token only the first time. An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
 - **Ephemeral runners.** `hod runner start --ephemeral` takes one job and exits, keeping its key in memory. With a one-time token, no long-lived secret stays on the machine.
+
 ## Jobs on a runner
 
 - **Docker in jobs.** Jobs with `docker: true` get a Docker daemon of their own in a privileged container, and only run on runners started with `--allow-docker`. The Compose protected runner allows it; allow it on an unprotected runner only on a machine of its own ([Runner trust](#runner-trust)).

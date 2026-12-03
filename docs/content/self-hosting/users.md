@@ -44,7 +44,7 @@ The rule's role replaces the one it gave before; `""` takes it away. A role gran
 
 ## With the admin token
 
-Users can also be created and given roles with the admin token:
+Users can also be created and given roles with the admin token (`API` and `AUTH` set as in [Role rules](#role-rules)):
 
 ```sh
 curl -H "$AUTH" -X POST $API/users -d '{"name": "alice"}' -H 'content-type: application/json'

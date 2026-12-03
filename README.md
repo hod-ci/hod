@@ -60,7 +60,7 @@ hod plan       # what would run for a push to this branch, and why
 hod local run  # run it in Docker
 ```
 
-[Pipelines](docs/content/index.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Hod.
+[Install](docs/content/index.md) and [A first pipeline](docs/content/start/first-pipeline.md) get you started; [Writing pipelines](docs/content/pipelines/events.md) covers events, caches, files and the rest of the format, and [Coming from GitHub Actions](docs/content/start/from-github-actions.md) maps GitHub Actions to Hod.
 
 ## Self-hosting
 
@@ -77,7 +77,8 @@ The user docs in `docs/content/` are also a site: `just docs-dev` serves it loca
 
 | | |
 |---|---|
-| [Pipelines](docs/content/index.md) | Install `hod`, write and run a first pipeline |
+| [Install](docs/content/index.md) | Install `hod`, write and run a first pipeline |
+| [Writing pipelines](docs/content/pipelines/events.md) | One page per part of the pipeline format |
 | [Self-hosting](docs/content/self-hosting/index.md) | Run the server and runners |
 | [Reference](docs/content/reference/) | The pipeline format, the CLI, the runner, `hod.lock` and the REST API |
 | [VISION.md](VISION.md) | Why Hod exists, who it's for, non-goals |

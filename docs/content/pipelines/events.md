@@ -25,7 +25,7 @@ jobs:
 ```
 
 - **`push`** starts runs for pushes of branches and tags. Without filters, every push. With filters, a branch push needs `branches` to match and a tag needs `tags` to.
-- **`pull_request`** starts runs for pull requests, filtered by their base branch. Pull requests from forks don't run yet.
+- **`pull_request`** starts runs for pull requests, filtered by their base branch. Without filters, every pull request. Pull requests from forks don't run yet.
 - Filters are globs on the name, where `*` doesn't cross `/`.
 
 Schedules aren't in the pipeline: they are created on the server (`hod schedule create nightly --cron 'H 3 * * *'`), and every pipeline runs on its project's schedules. Manual runs (`hod run trigger`) and scheduled runs start whatever `on:` says. `hod local run` runs any event you give it, and `hod plan` says whether the forge would have started it.

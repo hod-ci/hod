@@ -52,6 +52,7 @@ password_file = "/run/secrets/registry-token"
 - **The policy** is stored per org in Postgres and replaced from this file on
   every start. Blocking a version stops the next run that uses it, even if
   it is already locked.
+
 ## Secrets sealed to components
 
 - **A secret sealed to components** (`hod secret set DEPLOY_KEY
