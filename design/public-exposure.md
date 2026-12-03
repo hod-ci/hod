@@ -13,7 +13,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 7. Outbound SSRF guard | KIL-183 | built 2026-12-03 |
 | Per-org quotas | KIL-184 | not designed |
 | Metrics | KIL-185 | not designed |
-| SECURITY.md, security.txt | KIL-186 | not designed |
+| 8. Security policy | KIL-186 | built 2026-12-03 |
 | Self-hosting exposure docs | KIL-187 (needs KIL-177, KIL-182) | not designed |
 
 ## 1. The client's IP address (KIL-177)
@@ -714,3 +714,50 @@ With `HTTPS_PROXY` set, the resolver sees the proxy's name, not the target's, so
 - [Smokescreen](https://github.com/stripe/smokescreen)
 - [IANA IPv4 special-purpose address registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml), [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml)
 - [RFC 6890: special-purpose IP address registries](https://www.rfc-editor.org/rfc/rfc6890)
+
+## 8. Security policy (KIL-186)
+
+### The problem
+
+Someone who finds a vulnerability in Hod has no private way to report it: there's no `SECURITY.md` in the repository and no `security.txt` on Hod's sites. Reports would arrive as public issues, or not at all. Both are expected of a public server project, and the repository goes public soon.
+
+### Prior art
+
+| | Channel | Times promised | Supported | security.txt |
+|---|---|---|---|---|
+| Gitea | GitHub private advisories only; "reports sent by mail are not accepted" | none | the latest major release and `main` | gitea.com: Contact and Policy point at SECURITY.md, no Expires (not valid RFC 9116) |
+| Forgejo / Codeberg | `security@forgejo.org`, PGP key | | | codeberg.org: PGP-signed, Contact, Encryption, Policy, Expires; comments send instance problems to its admins |
+| Tokio | `security@tokio.rs`, then a GitHub advisory and RustSec | none | | |
+| github.com | HackerOne | | | Contact, Policy, Canonical, Expires about a year ahead |
+| OpenSSF maintainer guide | private reporting on the forge **and** an email address; link SECURITY.md from the README | acknowledge in 1–2 days; disclosure deadlines are a starting point (CERT/CC 45 days, Google 90) | | |
+
+RFC 9116: `Contact` and `Expires` are required. `Expires` should be less than a year ahead. The file lives at `/.well-known/security.txt` over HTTPS as `text/plain; charset=utf-8`, applies to that host only, and is recommended to be OpenPGP-signed with a `Canonical` field.
+
+### Decisions (2026-12-03)
+
+1. **Two channels:** GitHub private vulnerability reporting first, `security@hod.sh` as the fallback for reporters without a GitHub account (OpenSSF). The mailbox is Cloudflare Email Routing to the maintainer.
+2. **Times:** acknowledge within 3 working days, and fix and publish a GitHub Security Advisory (CVE from GitHub's CNA) within 90 days. Hard cases can agree a different date. The reporter is credited unless they decline. One maintainer can't promise OpenSSF's 1–2 days.
+3. **security.txt on docs.hod.sh, generated at build time** (`docs/scripts/security-txt.mjs`), with `Expires` 180 days after the build. Every deploy renews it. A site that goes 6 months without a deploy lets it lapse, which honestly says nobody is looking after it. Not signed: renewing on every build would need the signing key in the build.
+4. **Self-hosted servers serve no security.txt.** Their admin is the contact for their install. The docs say so, and admins can serve their own at the proxy.
+5. **No bounty, no PGP key.** Good-faith research that follows the policy is welcome.
+
+### Built
+
+- `SECURITY.md` at the root, linked from the README and the self-hosting quick start.
+- `docs/scripts/security-txt.mjs`, run after `rspress build`, writes `doc_build/.well-known/security.txt`. `headers.mjs` gives it `text/plain; charset=utf-8`.
+
+### Not in this issue
+
+- hod.sh's own security.txt: it comes with the landing page.
+- app.hod.sh's: it comes when that server goes up.
+- Turning on private vulnerability reporting for hod-ci/hod, and the `security@hod.sh` route: settings, done by hand once the repository is transferred.
+
+### Sources
+
+- [RFC 9116: security.txt](https://www.rfc-editor.org/rfc/rfc9116)
+- [OpenSSF: guide to coordinated vulnerability disclosure for open source maintainers](https://github.com/ossf/oss-vulnerability-guide/blob/main/maintainer-guide.md)
+- [GitHub: configuring private vulnerability reporting for a repository](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)
+- [Gitea SECURITY.md](https://github.com/go-gitea/gitea/blob/main/SECURITY.md), [gitea.com security.txt](https://gitea.com/.well-known/security.txt)
+- [Codeberg security.txt](https://codeberg.org/.well-known/security.txt)
+- [Tokio SECURITY.md](https://github.com/tokio-rs/tokio/blob/master/SECURITY.md)
+- [github.com security.txt](https://github.com/.well-known/security.txt)
