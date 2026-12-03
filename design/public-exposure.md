@@ -5,8 +5,8 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | Section | Issue | State |
 |---|---|---|
 | 1. The client's IP address | KIL-177 | built 2026-12-02 |
-| Connection limits | KIL-178 | not designed |
-| Request limits | KIL-179 | not designed |
+| 2. Connection limits | KIL-178 | designed 2026-12-03 |
+| 3. Request limits | KIL-179 | designed 2026-12-03 |
 | Rate limiting | KIL-180 (needs KIL-177) | not designed |
 | Stream caps | KIL-181 | not designed |
 | Security headers | KIL-182 | not designed |
@@ -134,3 +134,195 @@ An IP address is personal data under the GDPR (Art. 4, Recital 49). Recording it
 - [Caddy global options (trusted_proxies)](https://caddyserver.com/docs/caddyfile/options), [Keycloak reverse proxy](https://www.keycloak.org/26.6/server/reverseproxy), [Nextcloud reverse proxy](https://docs.nextcloud.com/server/stable/admin_manual/configuration_server/reverse_proxy_configuration.html), [Mastodon config](https://docs.joinmastodon.org/admin/config/)
 - [RFC 7239](https://datatracker.ietf.org/doc/html/rfc7239), [nginx on Forwarded](https://mailman.nginx.org/pipermail/nginx-devel/2017-August/010367.html)
 - [axum-client-ip](https://docs.rs/axum-client-ip), [tower-real-ip](https://docs.rs/tower-real-ip), [proxy-protocol-rs](https://docs.rs/crate/proxy-protocol-rs/0.8.0), [ppp](https://docs.rs/crate/ppp/latest)
+
+## 2. Connection limits (KIL-178)
+
+### The problem
+
+The server accepts connections with `axum_server`'s defaults (`serve_with`, `lib.rs`) and sets no limits of its own. Cheap attacks hold its sockets and tasks without ever sending a full request. Most self-hosters won't have a proxy in front, so the server must protect itself.
+
+### What the libraries do today
+
+Read from the source of the versions in `Cargo.lock` (axum-server 0.8.0, hyper 1.12.0, hyper-util 0.1.21, h2 0.4.20):
+
+| Concern | Today |
+|---|---|
+| TLS handshake | 10 s timeout, already on (`RustlsAcceptor`; 1 s under `cfg(test)`) |
+| HTTP/1 header read | hyper's default is 30 s, but it is **silently off**: axum_server builds hyper-util's `auto::Builder` without a timer, and hyper drops a default timeout when there is no timer (a configured one without a timer panics) |
+| HTTP/1 idle keep-alive | The same timer: a server reads first, so hyper arms the header timer while the connection waits for its next request. With a timer, the header timeout is also the idle timeout |
+| Protocol sniff | **No timeout at all.** The auto builder reads up to 24 bytes to tell HTTP/1 from the HTTP/2 preface before hyper's timer exists. A client that sends nothing, or a prefix of `PRI * HTTP/2.0`, holds the connection forever, with or without TLS. Open upstream as hyperium/hyper#3962 |
+| HTTP/2 idle | hyper has no idle timeout for HTTP/2. Keep-alive pings are off |
+| HTTP/2 streams | 200 concurrent streams (hyper), 20 pending-accept resets (h2), 1024 local error resets, a 16 KiB header list, CONTINUATION frames capped from the header list size. The Rapid Reset (CVE-2023-44487) and CONTINUATION flood fixes are in these versions |
+| HTTP/1 headers | 100 headers, a read buffer of about 400 KiB |
+| Connection count | No cap. `Handle::connection_count()` only reports |
+
+Nothing of Hod's needs cleartext HTTP/2: browsers use HTTP/2 only over TLS (ALPN offers `h2, http/1.1`), and the runner's plaintext client is hyper-util's legacy client, which speaks HTTP/1.1.
+
+### Prior art
+
+| | Header read | Idle | Write | HTTP/2 streams |
+|---|---|---|---|---|
+| nginx | `client_header_timeout 60s` | `keepalive_timeout 75s` | `send_timeout 60s` between writes | `http2_max_concurrent_streams 128` |
+| Caddy | `read_header` 1 min | `idle` 5 min | none | Go's 250 |
+| Go `net/http` | `ReadHeaderTimeout` (none by default; gosec flags it) | `IdleTimeout` (sends GOAWAY on HTTP/2) | `WriteTimeout` (whole response, breaks streaming) | 250 |
+| Envoy (edge guide) | `request_headers_timeout` | `idle_timeout` 1 h, only with no streams open | stream timeouts off for streaming | 100 |
+
+Go also raises the soft `RLIMIT_NOFILE` to the hard limit at start-up (since 1.19), so a server isn't capped at 1024 sockets by an old default.
+
+### Decisions (2026-12-03)
+
+1. **Keep axum_server and add a guard acceptor.** Our own `Accept` wraps the TLS one (`Server::map`). It takes a connection-cap permit before the handshake, then wraps the stream and the per-connection service. Owning the accept loop instead (ALPN picks the protocol, so there is no sniff) would still need custom HTTP/2 idle code, plus taking over graceful shutdown and certificate reload.
+2. **Turn on hyper's timers** (`TokioTimer`) and set every HTTP/1 and HTTP/2 value explicitly, even where it equals the default, so it is written down and tested.
+3. **The cap is configurable; the protocol values are documented constants**, as in Caddy and Go.
+
+### Settings
+
+| Variable | File | Default | |
+|---|---|---|---|
+| `HOD_MAX_CONNECTIONS` | `max_connections` | `4096` | Open connections, TLS handshakes included. Past it, a new connection is closed at once |
+
+Constants:
+
+| What | Value |
+|---|---|
+| TLS handshake | 10 s |
+| First bytes: from accept until the bytes stop matching the HTTP/2 preface, or all 24 match | 30 s |
+| HTTP/1 request head; also how long an idle HTTP/1 connection stays open | 30 s |
+| Idle connection, nothing in flight (in practice HTTP/2, since HTTP/1 hits the header timer first) | 60 s |
+| HTTP/2 keep-alive ping | every 30 s, 20 s to answer |
+| HTTP/2 concurrent streams | 100 |
+| HTTP/2 header list, pending-accept resets, local error resets | 16 KiB, 20, 1024 |
+| Write stall: no write progress for this long closes the connection | 60 s |
+
+At start-up the server raises its soft `RLIMIT_NOFILE` to the hard limit. If that is still below `max_connections + 256`, it lowers the cap to fit and logs a warning.
+
+### How it works
+
+`limits/conn.rs`:
+
+- **`Guard<A>`** runs inside axum_server's per-connection task. It takes a permit from a semaphore without waiting; when there is none, it returns an error, so the socket closes (logged at most once a minute). Then it runs the inner acceptor (TLS) and returns the wrapped stream and service.
+- **`Guarded<IO>`** holds the permit and the connection's shared state:
+  - the **first-bytes deadline**, until the protocol sniff is decided;
+  - the **idle deadline**, checked on read, since hyper always has a read pending on an idle connection: no request in flight for 60 s, and the read fails with `TimedOut`;
+  - the **write stall**, armed when a write or flush is pending and cleared on progress. A client that stops reading an event stream is cut off the same way.
+- **`Tracked<S>`** counts requests in flight on the connection, from `call` until the response body ends or is dropped. That count is what keeps a connection carrying an event stream from looking idle.
+- `serve_with` configures `http_builder()` with the timer and the values above.
+
+### Tests
+
+- Unit: the preface matcher (bytes one at a time, a full match, a mismatch, a prefix), config tests.
+- Integration, over real TCP, with ms-scale limits through `TestOptions`:
+  - a silent connection is closed, with and without TLS;
+  - a partial HTTP/2 preface is closed;
+  - a header trickle (slowloris) is closed;
+  - an idle HTTP/1 keep-alive connection is closed;
+  - an idle cleartext HTTP/2 connection is closed;
+  - **an event stream outlives the idle and header limits, on HTTP/1 and on HTTP/2**;
+  - with a cap of 2, a third connection is closed, and a new one works once one ends;
+  - a client that never reads a large blob download is cut off after the write stall.
+
+### Docs
+
+`docs/content/self-hosting/configuration.md`: the variable, and a short "Limits" section listing the constants and what a client sees (a closed connection).
+
+### Not in this issue
+
+- Connections per IP (KIL-180).
+- PROXY protocol (KIL-188).
+- `TCP_USER_TIMEOUT` for peers that vanish under a quiet stream; the HTTP/2 ping covers HTTP/2, and the event streams' 15 s keep-alives eventually fill the send buffer on HTTP/1.
+
+### Sources
+
+- [hyperium/hyper#3962: a timeout on ReadVersion](https://github.com/hyperium/hyper/issues/3962)
+- [Envoy: configuring Envoy as an edge proxy](https://envoyproxy.io/docs/envoy/latest/configuration/best_practices/edge)
+- [Caddy: HTTP server timeouts](https://caddyserver.com/api/docs/config/apps/http/servers)
+- [nginx core module](https://nginx.org/en/docs/http/ngx_http_core_module.html), [nginx HTTP/2 module](https://nginx.org/en/docs/http/ngx_http_v2_module.html)
+- [Go net/http Server](https://pkg.go.dev/net/http#Server)
+
+## 3. Request limits (KIL-179)
+
+### The problem
+
+Once a request is in, nothing bounds it:
+
+- no time limit, so a request stuck on a slow forge, IdP or database holds its task and a database connection;
+- no cap on requests in flight, so under overload latency grows for everyone and the database pool (16 connections, 10 s acquire timeout) runs dry;
+- no time limit on reading a body, so a client can trickle a 5 MiB webhook a byte at a time;
+- size limits only on the API router.
+
+### What the routes do
+
+| Route | Answers when |
+|---|---|
+| API, UI, auth, OIDC | after the work is done; `get_log` buffers the whole log first |
+| Event streams (`events`, `log/stream`, `rows/stream`), blob GET, runner downloads | headers at once, then a stream |
+| Blob PUT | after the whole upload (capped by the signed size) |
+| Git proxy | after the forge answers, which for a push is after the whole pack (the forge client: 10 s connect, 300 s read, no overall limit) |
+| Runner `Sync` | a 30 s long poll; every runner always holds one |
+| Webhooks | after storing the delivery (inside the API router, `Bytes`, 5 MiB) |
+
+### Prior art
+
+tower and tower-http: `TimeoutLayer` (empty-bodied 408 by default), `ConcurrencyLimitLayer` + `LoadShedLayer`, `RequestBodyTimeoutLayer` (idle between frames). Go's `http.TimeoutHandler` answers 503. Envoy's overload manager sheds with 503, with per-route timeouts that streaming routes turn off.
+
+### Decisions (2026-12-03)
+
+1. **Three in-flight pools:** the runner protocol, forge webhooks, and everything else. A webhook flood or a busy UI can't stop jobs from moving, and runners can't starve the UI.
+2. **The deadline runs until the response headers,** so event streams and downloads aren't cut, and their slot is freed once headers go out. Blob uploads and git are exempt: they are bounded by the body idle timeout instead.
+3. **503 problem+json for both,** with `code` `overloaded` (and `Retry-After: 1`) or `timeout`, as Go and Envoy do. Not 408, which blames the client.
+4. **The deadline and the caps are configurable;** the body idle timeout and size limits are constants.
+
+### Settings
+
+| Variable | File | Default | |
+|---|---|---|---|
+| `HOD_REQUEST_TIMEOUT` | `request_timeout` | `30s` | How long an ordinary request may take to answer. Not blob uploads or git. The runner protocol gets its long poll plus 30 s |
+| `HOD_MAX_REQUESTS` | `max_requests` | `256` | Requests in flight for the API, UI, auth and OIDC |
+| `HOD_MAX_RUNNER_REQUESTS` | `max_runner_requests` | `512` | The same for the runner protocol; each connected runner holds one during its long poll |
+| `HOD_MAX_WEBHOOK_REQUESTS` | `max_webhook_requests` | `64` | The same for forge webhooks |
+
+Constants:
+
+| What | Value |
+|---|---|
+| Request body idle, between frames, every route | 30 s |
+| API bodies (`DefaultBodyLimit`) | 5 MiB |
+| Runner messages and bodies (connectrpc `Limits`, set explicitly) | 4 MiB |
+| Blob uploads | the signed size |
+| Git pushes | the forge's own limit |
+
+### How it works
+
+`limits/request.rs`:
+
+- `classify(method, path)`: the runner service's path is **runner**; `POST` to `/api/v1/orgs/{org}/webhooks/{github,gitlab,forgejo}` is **webhook**; `/blobs/`, `/git/`, `/healthz` and `/readyz` are **exempt**; everything else is **general**.
+- One middleware, inside `client_ip` and the trace layer, so rejections are logged with the address. It takes a permit from the class's semaphore without waiting (503 `overloaded` if none), then runs the request under the class's deadline (503 `timeout`).
+- `ApiError` gains an optional `Retry-After` and an `unavailable` constructor.
+- `RequestBodyTimeoutLayer` (tower-http's `timeout` feature) on the whole router. Its clock runs only while the body is read, so backpressure from the forge during a push doesn't trip it.
+
+### Tests
+
+- Unit: the `classify` table; the middleware on a test router (a sleeping handler gives 503 `timeout`; with every permit held, 503 `overloaded` with `Retry-After`); config tests for each variable.
+- Integration:
+  - a stalled upload ends after the body idle timeout;
+  - a runner long poll still completes;
+  - a runner message over 4 MiB gives `resource_exhausted`;
+  - an API body over 5 MiB gives 413.
+
+### Docs
+
+`docs/content/self-hosting/configuration.md`: the four variables, and what a client sees (503, `Retry-After`) in the "Limits" section.
+
+### Not in this issue
+
+- Limits per IP, user or token (KIL-180).
+- Caps on event-stream subscribers (KIL-181).
+- Metrics for rejections (KIL-185).
+- A size cap on git pushes.
+
+### Sources
+
+- [tower-http timeout](https://docs.rs/tower-http/latest/tower_http/timeout/index.html), [tower limit](https://docs.rs/tower/latest/tower/limit/index.html), [tower load_shed](https://docs.rs/tower/latest/tower/load_shed/index.html)
+- [Go http.TimeoutHandler](https://pkg.go.dev/net/http#TimeoutHandler)
+- [Envoy overload manager](https://www.envoyproxy.io/docs/envoy/latest/configuration/operations/overload_manager/overload_manager)
+- [RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110#field.retry-after), [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
