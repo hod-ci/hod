@@ -53,6 +53,11 @@ export default defineConfig({
   icon: '/favicon.svg',
   logo: { light: '/mark-light.svg', dark: '/mark-dark.svg' },
   logoText: 'hod',
+  // Rspress writes this title in capitals; the outline's style is sentence case.
+  i18nSource: (source) => ({
+    ...source,
+    outlineTitle: { ...source.outlineTitle, en: 'On this page' },
+  }),
   markdown: {
     // Files in public/ are static files, not pages.
     link: {

@@ -20,12 +20,16 @@
   --rp-c-text-0: #23211e;
   --rp-c-text-1: #23211e;
   --rp-c-text-2: #5a5650;
-  --rp-c-text-3: #8c8780;
+  /* Faint text, darker than the app's #8c8780 so it holds 4.5:1 on every
+     docs surface, the raised one included. */
+  --rp-c-text-3: #6b665f;
   --rp-c-text-4: #cfcbc4;
   --rp-c-text-code: #23211e;
   --rp-c-text-code-bg: #eceae6;
   --rp-c-text-code-border: #dfdcd6;
-  --rp-c-link: var(--rp-c-brand);
+  /* Links and the current sidebar page: terracotta itself is 4.4:1 on
+     Clay's page, so they take its darker step (5.9:1, 5.2:1 on the tint). */
+  --rp-c-link: var(--rp-c-brand-dark);
 
   --rp-c-brand: #b8532a;
   --rp-c-brand-rgb: 184, 83, 42;
@@ -50,7 +54,7 @@
      like the rest of Hod. */
   --shiki-token-constant: #8a5f00;
   --shiki-token-string: #3f6e53;
-  --shiki-token-comment: #8c8780;
+  --shiki-token-comment: #6b665f;
   --shiki-token-keyword: #2d5fa6;
   --shiki-token-parameter: #8a5f00;
   --shiki-token-function: #2d5fa6;
@@ -99,7 +103,7 @@ html.dark {
   --rp-c-text-0: #edebe7;
   --rp-c-text-1: #edebe7;
   --rp-c-text-2: #b4b0aa;
-  --rp-c-text-3: #7d7973;
+  --rp-c-text-3: #8e8a84;
   --rp-c-text-4: #44413d;
   --rp-c-text-code: #edebe7;
   --rp-c-text-code-bg: #252422;
@@ -121,7 +125,7 @@ html.dark {
 
   --shiki-token-constant: #e8b85c;
   --shiki-token-string: #b5dcc2;
-  --shiki-token-comment: #7d7973;
+  --shiki-token-comment: #8e8a84;
   --shiki-token-keyword: #9dbff0;
   --shiki-token-parameter: #e8b85c;
   --shiki-token-function: #9dbff0;
@@ -218,6 +222,11 @@ html.dark {
 
 .hod-sidebar-search .rp-search-button--mobile {
   display: none;
+}
+
+.rp-search-button__hotkey,
+.rp-search-button__hotkey span {
+  color: var(--rp-c-text-2);
 }
 
 .rp-search-button__hotkey {
@@ -412,4 +421,131 @@ html.dark {
 /* Search left the top bar; nothing is left for this divider to separate. */
 .rp-nav__others .rp-nav-menu__divider {
   display: none;
+}
+
+/* Code buttons: visible at rest (touch has no hover), a 32px target on the
+   code's own ground so they stay legible over a long first line. */
+.rp-code-button-group {
+  top: 8px;
+  right: 8px;
+  gap: 2px;
+}
+
+.rp-code-button-group .rp-code-button-group__button {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--rp-radius-small);
+  background: var(--rp-code-block-bg);
+  opacity: 0.7;
+}
+
+.rp-code-button-group .rp-code-button-group__button:hover {
+  background: var(--rp-c-bg-mute);
+}
+
+.rp-code-button-group .rp-code-button-group__button:hover,
+.rp-code-button-group .rp-code-button-group__button:focus-visible,
+.rp-codeblock__content:hover .rp-code-button-group .rp-code-button-group__button {
+  opacity: 1;
+}
+
+.rp-code-button-group__icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Copied / wrapped: the passed colour, not Rspress's emerald. */
+.rp-code-copy-button__icon--success,
+.rp-code-button-group__icon--wrapped {
+  color: var(--rp-c-passed);
+}
+
+:root {
+  --rp-c-passed: #4a7d60;
+}
+
+html.rp-dark,
+html.dark {
+  --rp-c-passed: #93c2a4;
+}
+
+/* On phones a long line runs off the right edge. A shadow there, in the
+   text colour so it shows on Soot too, says the block scrolls; it is
+   covered once the reader scrolls to the end (a "local" cover over a
+   "scroll" shadow). */
+@media (max-width: 768px) {
+  .rp-codeblock__content__scroll-container {
+    background:
+      linear-gradient(to left, var(--rp-code-block-bg) 40%, transparent) right / 24px 100% no-repeat
+      local,
+      radial-gradient(
+        farthest-side at 100% 50%,
+        color-mix(in srgb, var(--rp-c-text-1) 22%, transparent),
+        transparent
+      )
+      right / 12px 100% no-repeat scroll,
+      var(--rp-code-block-bg);
+  }
+}
+
+/* The theme switch (theme/index.tsx): a real button, in the top bar at every
+   width; it replaces Rspress's hamburger, whose sheet held only this. */
+.hod-theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--rp-radius-small);
+  background: transparent;
+  color: var(--rp-c-text-2);
+  cursor: pointer;
+}
+
+.hod-theme-toggle:hover {
+  background: var(--rp-c-bg-mute);
+  color: var(--rp-c-text-1);
+}
+
+.hod-theme-toggle__moon,
+html.rp-dark .hod-theme-toggle__sun {
+  display: none;
+}
+
+html.rp-dark .hod-theme-toggle__moon {
+  display: block;
+}
+
+/* Below 1280px Rspress hides the top bar's own switch and shows the
+   hamburger, which is now this switch. */
+.hod-theme-toggle--narrow {
+  display: none;
+}
+
+@media (max-width: 1280px) {
+  .hod-theme-toggle--narrow {
+    display: inline-grid;
+  }
+}
+
+/* Keyboard focus: the app's ring (DESIGN.md), on every control Rspress
+   draws. Rspress turns the outline off on some (the search button),
+   so this has to outrank those rules, and comes last. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
+.rp-search-button:focus-visible,
+.rp-sidebar-item:focus-visible,
+.rp-prev-next-page__item:focus-visible {
+  outline: 2px solid var(--rp-c-brand);
+  outline-offset: 2px;
+}
+
+/* A page without headings has nothing to outline: no empty column with a
+   progress ring on wide screens, no disabled "On this page" button on
+   phones (Rspress disables it but still shows it). */
+.rp-doc-layout__outline:not(:has(.rp-toc-item)) {
+  display: none;
+}
+
+.rp-sidebar-menu__right:disabled {
+  visibility: hidden;
 }
