@@ -1,12 +1,13 @@
-/* Hod's look on Rspress's default theme: the web UI's pottery palette
-   (ui/src/styles/app.css: Soot dark, Clay light), IBM Plex, and the docs
-   mockup in design/mockups/hod-docs.figcraft. Stone surfaces; warmth only
-   in the accent and the callouts. */
+/* Hod's look on Rspress's default theme. The interface is ink: no colour
+   accent, links in the text colour and underlined, stone surfaces on light
+   and neutral graphite on dark. Brick colour lives only in the mark and the
+   section illustrations; green, red, blue and amber mean passed, failed,
+   running and warning. IBM Plex throughout. */
 @import "@fontsource-variable/ibm-plex-sans";
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 
-/* Clay (light). */
+/* Light: stone surfaces, ink. */
 :root {
   --rp-font-family-base: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --rp-font-family-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -27,17 +28,20 @@
   --rp-c-text-code: #23211e;
   --rp-c-text-code-bg: #eceae6;
   --rp-c-text-code-border: #dfdcd6;
-  /* Links and the current sidebar page: terracotta itself is 4.4:1 on
-     Clay's page, so they take its darker step (5.9:1, 5.2:1 on the tint). */
-  --rp-c-link: var(--rp-c-brand-dark);
+  /* The "brand" is ink: links, the current page and focus rings take the
+     text colour; the current page sits on a faint grey tint. */
+  --rp-c-link: #16181b;
 
-  --rp-c-brand: #b8532a;
-  --rp-c-brand-rgb: 184, 83, 42;
-  --rp-c-brand-light: #c8673e;
-  --rp-c-brand-lighter: #e8c4b3;
-  --rp-c-brand-dark: #9c4422;
-  --rp-c-brand-darker: #7e361a;
-  --rp-c-brand-tint: rgb(184 83 42 / 0.1);
+  --rp-c-brand: #16181b;
+  --rp-c-brand-rgb: 22, 24, 27;
+  --rp-c-brand-light: #3a3c41;
+  --rp-c-brand-lighter: #8a8d93;
+  --rp-c-brand-dark: #16181b;
+  --rp-c-brand-darker: #000000;
+  --rp-c-brand-tint: rgb(22 24 27 / 0.07);
+
+  /* Section illustrations: wet mortar. */
+  --hod-illo-mortar: #cfcac2;
 
   --rp-radius: 10px;
   --rp-radius-small: 6px;
@@ -60,18 +64,18 @@
   --shiki-token-function: #2d5fa6;
   --shiki-token-string-expression: #3f6e53;
   --shiki-token-punctuation: #5a5650;
-  --shiki-token-link: #b8532a;
+  --shiki-token-link: #16181b;
   --shiki-token-deleted: #a8322a;
   --shiki-token-inserted: #4a7d60;
 
-  /* Callouts: tip in the accent, the rest in status colours. */
+  /* Callouts: tip in ink, the rest in status colours. */
   --rp-container-note-bg: #fdfdfb;
   --rp-container-note-border: #8c8780;
   --rp-container-note-text: #5a5650;
-  --rp-container-tip-bg: rgb(184 83 42 / 0.08);
-  --rp-container-tip-border: #b8532a;
-  --rp-container-tip-text: #b8532a;
-  --rp-container-tip-code-bg: rgb(184 83 42 / 0.1);
+  --rp-container-tip-bg: rgb(22 24 27 / 0.04);
+  --rp-container-tip-border: #16181b;
+  --rp-container-tip-text: #16181b;
+  --rp-container-tip-code-bg: rgb(22 24 27 / 0.07);
   --rp-container-info-bg: #e8eef7;
   --rp-container-info-border: #2d5fa6;
   --rp-container-info-text: #2d5fa6;
@@ -91,57 +95,60 @@
   --rp-container-details-border: #dfdcd6;
 }
 
-/* Soot (dark). Rspress puts both classes on <html>. */
+/* Graphite (dark): neutral, no warm cast. Rspress puts both classes on
+   <html>. */
 html.rp-dark,
 html.dark {
-  --rp-c-bg: #141413;
-  --rp-c-bg-soft: #1c1b1a;
-  --rp-c-bg-mute: #252422;
-  --rp-c-bg-alt: #100f0e;
-  --rp-c-divider: #44413d;
-  --rp-c-divider-light: #32302d;
-  --rp-c-text-0: #edebe7;
-  --rp-c-text-1: #edebe7;
-  --rp-c-text-2: #b4b0aa;
-  --rp-c-text-3: #8e8a84;
-  --rp-c-text-4: #44413d;
-  --rp-c-text-code: #edebe7;
-  --rp-c-text-code-bg: #252422;
-  --rp-c-text-code-border: #32302d;
-  --rp-c-link: var(--rp-c-brand);
+  --rp-c-bg: #111214;
+  --rp-c-bg-soft: #18191c;
+  --rp-c-bg-mute: #222327;
+  --rp-c-bg-alt: #0c0d0e;
+  --rp-c-divider: #3a3c41;
+  --rp-c-divider-light: #2a2c30;
+  --rp-c-text-0: #ececeb;
+  --rp-c-text-1: #ececeb;
+  --rp-c-text-2: #a9abb0;
+  --rp-c-text-3: #8a8d93;
+  --rp-c-text-4: #3a3c41;
+  --rp-c-text-code: #ececeb;
+  --rp-c-text-code-bg: #222327;
+  --rp-c-text-code-border: #2a2c30;
+  --rp-c-link: #f2f2f0;
 
-  --rp-c-brand: #e2733c;
-  --rp-c-brand-rgb: 226, 115, 60;
-  --rp-c-brand-light: #ea8a5a;
-  --rp-c-brand-lighter: #f2a77f;
-  --rp-c-brand-dark: #cc6331;
-  --rp-c-brand-darker: #a94f25;
-  --rp-c-brand-tint: rgb(226 115 60 / 0.14);
+  --rp-c-brand: #f2f2f0;
+  --rp-c-brand-rgb: 242, 242, 240;
+  --rp-c-brand-light: #ffffff;
+  --rp-c-brand-lighter: #ffffff;
+  --rp-c-brand-dark: #f2f2f0;
+  --rp-c-brand-darker: #d6d6d4;
+  --rp-c-brand-tint: rgb(242 242 240 / 0.09);
 
-  --rp-code-title-bg: #1c1b1a;
-  --rp-code-block-color: #edebe7;
-  --rp-code-block-bg: #1a1918;
-  --rp-code-block-border: 1px solid #32302d;
+  --hod-illo-mortar: #4a4846;
+
+  --rp-code-title-bg: #18191c;
+  --rp-code-block-color: #ececeb;
+  --rp-code-block-bg: #17181b;
+  --rp-code-block-border: 1px solid #2a2c30;
 
   --shiki-token-constant: #e8b85c;
   --shiki-token-string: #b5dcc2;
-  --shiki-token-comment: #8e8a84;
+  --shiki-token-comment: #8a8d93;
   --shiki-token-keyword: #9dbff0;
   --shiki-token-parameter: #e8b85c;
   --shiki-token-function: #9dbff0;
   --shiki-token-string-expression: #b5dcc2;
-  --shiki-token-punctuation: #b4b0aa;
-  --shiki-token-link: #e2733c;
+  --shiki-token-punctuation: #a9abb0;
+  --shiki-token-link: #f2f2f0;
   --shiki-token-deleted: #f07c69;
   --shiki-token-inserted: #93c2a4;
 
-  --rp-container-note-bg: #1c1b1a;
-  --rp-container-note-border: #7d7973;
-  --rp-container-note-text: #b4b0aa;
-  --rp-container-tip-bg: rgb(226 115 60 / 0.12);
-  --rp-container-tip-border: #e2733c;
-  --rp-container-tip-text: #e2733c;
-  --rp-container-tip-code-bg: rgb(226 115 60 / 0.14);
+  --rp-container-note-bg: #18191c;
+  --rp-container-note-border: #8a8d93;
+  --rp-container-note-text: #a9abb0;
+  --rp-container-tip-bg: rgb(242 242 240 / 0.05);
+  --rp-container-tip-border: #f2f2f0;
+  --rp-container-tip-text: #f2f2f0;
+  --rp-container-tip-code-bg: rgb(242 242 240 / 0.09);
   --rp-container-info-bg: #172233;
   --rp-container-info-border: #76a4e4;
   --rp-container-info-text: #76a4e4;
@@ -157,8 +164,8 @@ html.dark {
   --rp-container-danger-border: #e0533f;
   --rp-container-danger-text: #e0533f;
   --rp-container-danger-code-bg: rgb(224 83 63 / 0.14);
-  --rp-container-details-bg: #1c1b1a;
-  --rp-container-details-border: #32302d;
+  --rp-container-details-bg: #18191c;
+  --rp-container-details-border: #2a2c30;
 }
 
 /* Nav: flat, one hairline under it, a "docs" chip after the wordmark. */
@@ -249,7 +256,33 @@ html.dark {
 
 .rp-sidebar-item--active,
 .rp-sidebar-item--active:hover {
-  font-weight: 500;
+  font-weight: 600;
+}
+
+/* Links in prose: ink, so the underline is what says "link". */
+.rp-doc a.rp-link:not(.rp-header-anchor) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.rp-doc a.rp-link:not(.rp-header-anchor):hover {
+  text-decoration-thickness: 2px;
+}
+
+/* Section illustrations (theme/Illustration.tsx): brush drawings under a
+   section's first page title. Ink follows the text colour; the bricks keep
+   their colour in both themes. */
+.hod-illo {
+  max-width: 680px;
+  margin: 8px 0 28px;
+  color: var(--rp-c-text-1);
+}
+
+.hod-illo svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 /* The tint marks the current page; no extra bar beside it. */
@@ -388,7 +421,7 @@ html.dark {
   --rp-callout-bar: var(--rp-container-danger-border);
 }
 
-/* On this page: the active entry in the accent with a 2px bar. */
+/* On this page: the active entry in ink with a 2px bar. */
 .rp-outline__title {
   font-size: 12.5px;
   font-weight: 600;
@@ -470,7 +503,7 @@ html.dark {
 }
 
 /* On phones a long line runs off the right edge. A shadow there, in the
-   text colour so it shows on Soot too, says the block scrolls; it is
+   text colour so it shows on dark too, says the block scrolls; it is
    covered once the reader scrolls to the end (a "local" cover over a
    "scroll" shadow). */
 @media (max-width: 768px) {
@@ -563,7 +596,7 @@ html.rp-dark .hod-theme-toggle__moon {
 
 html.rp-dark,
 html.dark {
-  --hod-output-bg: #100f0e;
+  --hod-output-bg: #0c0d0e;
   --hod-failed: #e0533f;
   --hod-passed: #93c2a4;
   --hod-passed-text: #93c2a4;

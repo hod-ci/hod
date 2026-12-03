@@ -89,7 +89,7 @@ export default defineConfig({
               .map((page) => [new URL(page.link).pathname.replace(/\.md$/, ''), page]),
           )
           byPath.set('/index', {
-            ...frontmatter('index.md'),
+            ...frontmatter('index.mdx'),
             link: new URL('/index.md', siteOrigin).href,
           })
           const lines = groups.flatMap(([dir, heading]) => [

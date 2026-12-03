@@ -55,4 +55,4 @@ The schema checks the shape of a pipeline: which keys exist where, which values 
 - jobs and components that a pipeline names but that don't exist;
 - cycles in `needs:` and in `vars:`.
 
-So a pipeline the editor accepts can still fail `hod validate`. The other way round shouldn't happen: what the editor underlines, `hod validate` refuses too. Hod's tests check the schema against the compiler; if you find a pipeline where they disagree, tell us ([Feedback](../index.md#feedback)).
+So a pipeline the editor accepts can still fail `hod validate`. The other way round shouldn't happen: what the editor underlines, `hod validate` refuses too. Hod's tests check the schema against the compiler; if you find a pipeline where they disagree, tell us ([Feedback](../index.mdx#feedback)).
