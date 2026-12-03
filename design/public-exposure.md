@@ -9,7 +9,7 @@ Hod's server is meant to face the internet. This doc covers the hardening that n
 | 3. Request limits | KIL-179 | built 2026-12-03 |
 | 4. Rate limits | KIL-180 | built 2026-12-03 |
 | 5. Stream caps | KIL-181 | built 2026-12-03 |
-| 6. Security headers | KIL-182 | designed 2026-12-03 |
+| 6. Security headers | KIL-182 | built 2026-12-03 |
 | Outbound SSRF guard | KIL-183 | not designed |
 | Per-org quotas | KIL-184 | not designed |
 | Metrics | KIL-185 | not designed |

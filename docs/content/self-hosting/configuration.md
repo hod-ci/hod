@@ -42,6 +42,7 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_MAX_STREAMS_PER_ADDRESS` | `32` | The same per client address, for streams opened without signing in |
 | `HOD_TRUSTED_PROXIES` | | Reverse proxies, load balancers or CDNs in front of the server, as addresses and CIDRs, comma-separated (`10.0.0.5, 172.16.0.0/12`). `private_ranges` stands for `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128` and `fc00::/7`. Only from these is the client's address in `HOD_CLIENT_IP_HEADER` believed; without any, the client is the connection's peer |
 | `HOD_CLIENT_IP_HEADER` | `X-Forwarded-For` | The header the trusted proxies put the client's address in. `X-Forwarded-For` is read from the right, past the trusted proxies; any other name (`CF-Connecting-IP`, `X-Real-IP`) must hold one address that the proxy always sets. Needs `HOD_TRUSTED_PROXIES` |
+| `HOD_HSTS_MAX_AGE` | `365d` | How long browsers keep to https for this host (`Strict-Transport-Security`), a duration such as `30d`; sent only when `HOD_PUBLIC_URL` is https. `0` turns it off ([Security headers](#security-headers)) |
 | `HOD_TLS_CERT`, `HOD_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](./tls.md)) |
 | `HOD_SECRETS_KEY_FILE` | | The key stored secrets are encrypted with; without it, none can be stored ([Secrets](./secrets.md)) |
 | `HOD_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `hod-server rotate-key` has moved off them |
@@ -100,3 +101,19 @@ Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`. Without it every client's add
 Event, log and log-row streams (the web UI's live updates and log view, `hod logs -f`) stay open for as long as the client keeps them. The caps limit how many are open at once: per signed-in user (the admin token counts as one user), per client address for anonymous viewers of public projects, and on the whole server. A browser tab holds one or two; `hod logs -f` holds one per running job.
 
 Past a cap, a new stream gets `429` with `Retry-After: 5`, and streams already open are left alone. The web UI and `hod` try again by themselves. Like rate limits, the counts are kept on each server, and an IPv6 client counts by its `/64`. Behind a reverse proxy, set `HOD_TRUSTED_PROXIES`: without it, all anonymous viewers share the proxy's address, and so one cap of 32 streams.
+
+## Security headers
+
+Every response carries:
+
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: same-origin`: Hod's URLs, which name orgs, projects and branches, aren't sent to other sites
+- `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`
+- `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and `X-Frame-Options: DENY`; the web UI's pages and the sign-in pages have stricter policies of their own, which still forbid framing
+- `Strict-Transport-Security: max-age=31536000` when `HOD_PUBLIC_URL` is https, whether the server or a proxy in front ends TLS. It covers only this host: no `includeSubDomains`, no `preload`
+
+API responses (`/api/`) also carry `Cache-Control: no-store`, so neither the browser nor a shared cache keeps them: some show a secret once.
+
+Blob downloads from the server's own storage are `application/octet-stream`, with `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`, so a browser saves them and never runs them as a page. With `s3://` storage, runners fetch blobs from the bucket, and the bucket's settings apply.
+
+If a reverse proxy in front adds its own `Strict-Transport-Security`, set `HOD_HSTS_MAX_AGE=0`, or drop it from the proxy: two HSTS headers on one response are an error some scanners flag, and browsers use only the first.
