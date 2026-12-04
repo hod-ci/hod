@@ -52,6 +52,11 @@ export default defineConfig({
   globalStyles: path.join(import.meta.dirname, 'theme/hod.css'),
   // The Hod mark (ui/public/favicon.svg), one ink per theme.
   icon: '/favicon.svg',
+  // The PNG for browsers without SVG favicons, and the home-screen icon.
+  head: [
+    '<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+  ],
   logo: { light: '/mark-light.svg', dark: '/mark-dark.svg' },
   logoText: 'hod',
   // Rspress writes this title in capitals; the outline's style is sentence case.
