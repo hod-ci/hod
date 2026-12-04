@@ -4,12 +4,12 @@
 @import "@fontsource/ibm-plex-mono/500.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 
-/* Hod's tokens: the "pottery" palette from the mockups' "Brand
-   explorations" variables (design/mockups/hod-ui.figcraft, modes Soot
-   and Clay; design/ui.md, section 2). Stone surfaces; warmth only in the
-   accent and the status colours. Soot (dark) is the default; Clay (light)
-   follows the OS unless a theme was picked (public/theme.js sets
-   data-theme). Status colours always come with a mark or text. */
+/* Hod's tokens, shared with the docs (docs/theme/hod.css). The interface
+   is ink: the accent is the text colour itself, so colour is left to the
+   status colours and to the mark's bricks. Graphite (dark, neutral) is the
+   default; light (stone surfaces) follows the OS unless a theme was picked
+   (public/theme.js sets data-theme). Status colours always come with a
+   mark or text. */
 @theme {
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -18,27 +18,28 @@
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  --color-bg: #100f0e;
-  --color-base: #141413;
-  --color-canvas: #171615;
-  --color-surface: #1c1b1a;
-  --color-raised: #252422;
-  --color-hover: #2c2a28;
-  --color-subtle: #32302d;
-  --color-strong: #44413d;
-  --color-dot: #34322f;
+  --color-bg: #0c0d0e;
+  --color-base: #111214;
+  --color-canvas: #141518;
+  --color-surface: #18191c;
+  --color-raised: #222327;
+  --color-hover: #292a2e;
+  --color-subtle: #2a2c30;
+  --color-strong: #3a3c41;
+  --color-dot: #2e3034;
 
-  --color-primary: #edebe7;
-  --color-secondary: #b4b0aa;
-  --color-faint: #7d7973;
-  --color-on: #1a0e08;
+  --color-primary: #ececeb;
+  --color-secondary: #a9abb0;
+  --color-faint: #8a8d93;
+  --color-on: #111214;
 
-  --color-accent: #e2733c;
-  /* The mark's bricks: fired brick, apart from the accent. */
+  /* Ink: selection, focus, primary buttons, the current tab. */
+  --color-accent: #f2f2f0;
+  /* The mark's bricks, the only brand colour. */
   --color-brick: #b9553a;
-  --color-soft: rgb(226 115 60 / 0.3);
-  --color-fire-hot: #ffc46b;
-  --color-fire-deep: #b8321e;
+  --color-soft: rgb(242 242 240 / 0.3);
+  /* The newest run's halo in the history strip. */
+  --color-fire-hot: #f2f2f0;
 
   --color-passed: #93c2a4;
   --color-failed: #e0533f;
@@ -47,39 +48,35 @@
   --color-running-bg: #172233;
   --color-flaky: #d28fb8;
   --color-waiting: #a89cc4;
-  --color-skipped: #7d7973;
+  --color-skipped: #8a8d93;
 }
 
-/* The primary button's glaze: the accent, lit from above by the fire. */
+/* The primary button: flat ink. */
 @utility bg-fire {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in oklab, var(--color-fire-hot) 40%, var(--color-accent)),
-    var(--color-accent)
-  );
+  background: var(--color-accent);
 }
 
 @layer base {
   :root {
     color-scheme: dark;
     /* Terminal colours 0-15 for the log (log/palette.ts), per theme. */
-    --ansi-0: #4a4743;
+    --ansi-0: #46484d;
     --ansi-1: #e0533f;
     --ansi-2: #93c2a4;
     --ansi-3: #e8b85c;
     --ansi-4: #76a4e4;
     --ansi-5: #d28fb8;
     --ansi-6: #7cc4c0;
-    --ansi-7: #cfcbc4;
-    --ansi-8: #7d7973;
+    --ansi-7: #cdcfd3;
+    --ansi-8: #8a8d93;
     --ansi-9: #f07c69;
     --ansi-10: #b5dcc2;
     --ansi-11: #f5d07e;
     --ansi-12: #9dbff0;
     --ansi-13: #e8b0d2;
     --ansi-14: #a3dad6;
-    --ansi-15: #edebe7;
-    --log-bg: #1c1b1a;
+    --ansi-15: #ececeb;
+    --log-bg: #17181b;
   }
 
   /* The light theme: picked, or the OS's when nothing was picked. The two
@@ -97,12 +94,11 @@
     --color-primary: #23211e;
     --color-secondary: #5a5650;
     --color-faint: #8c8780;
-    --color-on: #fff7ef;
-    --color-accent: #b8532a;
+    --color-on: #fdfdfb;
+    --color-accent: #16181b;
     --color-brick: #a8442c;
-    --color-soft: rgb(184 83 42 / 0.3);
-    --color-fire-hot: #e3802f;
-    --color-fire-deep: #8e2a17;
+    --color-soft: rgb(22 24 27 / 0.3);
+    --color-fire-hot: #16181b;
     --color-passed: #4a7d60;
     --color-failed: #a8322a;
     --color-failed-bg: #f8e9e6;
@@ -145,12 +141,11 @@
       --color-primary: #23211e;
       --color-secondary: #5a5650;
       --color-faint: #8c8780;
-      --color-on: #fff7ef;
-      --color-accent: #b8532a;
+      --color-on: #fdfdfb;
+      --color-accent: #16181b;
       --color-brick: #a8442c;
-      --color-soft: rgb(184 83 42 / 0.3);
-      --color-fire-hot: #e3802f;
-      --color-fire-deep: #8e2a17;
+      --color-soft: rgb(22 24 27 / 0.3);
+      --color-fire-hot: #16181b;
       --color-passed: #4a7d60;
       --color-failed: #a8322a;
       --color-failed-bg: #f8e9e6;

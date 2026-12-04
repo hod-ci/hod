@@ -1,8 +1,8 @@
 /**
  * The Hod mark: a brush-drawn hod (the builder's trough on a pole) carrying
- * three bricks. Drawn inline so the ink follows the app's theme (Soot or
- * Clay), not the OS; public/favicon.svg is the same drawing with its own
- * light and dark inks.
+ * three bricks. Drawn inline so the ink follows the app's theme (dark or
+ * light), not the OS; public/favicon.svg is the same drawing with its own
+ * light and dark inks. The bricks are the one brand colour in the app.
  */
 export function Mark({ className }: { className?: string }) {
   return (
