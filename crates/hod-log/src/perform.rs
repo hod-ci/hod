@@ -25,6 +25,12 @@ fn arg(params: &Params, i: usize, default: u16) -> usize {
     }
 }
 
+/// Whether a sequence has no parameters: the parser gives an absent one as 0,
+/// so `CSI s` comes as one 0, never as none.
+fn bare(params: &Params) -> bool {
+    params.iter().all(|p| p.iter().all(|&v| v == 0))
+}
+
 impl Perform for Perf<'_> {
     fn print(&mut self, c: char) {
         self.c.print(c);
@@ -105,7 +111,8 @@ impl Perform for Perf<'_> {
             'X' => c.erase_chars(arg(params, 0, 1)),
             'P' => c.delete_chars(arg(params, 0, 1)),
             '@' => c.insert_chars(arg(params, 0, 1)),
-            's' if params.is_empty() => c.save_cursor(),
+            // With parameters it is DECSLRM, the left and right margins.
+            's' if bare(params) => c.save_cursor(),
             'u' => c.restore_cursor(),
             _ => c.s.ignored += 1,
         }

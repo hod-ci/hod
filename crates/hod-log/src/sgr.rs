@@ -45,16 +45,8 @@ impl Core {
     }
 
     /// Applies `CSI … m`.
+    /// A bare `CSI m` comes as one 0, so it resets like `CSI 0 m`.
     pub(crate) fn sgr(&mut self, params: &Params) {
-        if params.is_empty() {
-            self.set_pen(|p| {
-                *p = LogStyle {
-                    link: p.link.take(),
-                    ..LogStyle::default()
-                }
-            });
-            return;
-        }
         let mut it = params.iter();
         while let Some(p) = it.next() {
             let n = p[0];

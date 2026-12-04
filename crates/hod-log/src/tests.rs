@@ -80,6 +80,20 @@ fn colours_become_styled_spans() {
 }
 
 #[test]
+fn a_bare_sgr_resets() {
+    let out = run(b"\x1b[1mbold\x1b[mplain\n");
+    let r = &out.rows[0];
+    assert_eq!(r.plain, "boldplain");
+    assert_eq!(r.spans[1].style, 0);
+}
+
+#[test]
+fn csi_s_and_u_save_and_restore_the_cursor() {
+    let out = run(b"ab\x1b[sXY\x1b[u!\n1\x1b[0s2\x1b[u3\n");
+    assert_eq!(plain(&out), ["ab!Y", "13"]);
+}
+
+#[test]
 fn the_style_table_is_capped() {
     let mut input = Vec::new();
     for i in 0..MAX_STYLES + 10 {
