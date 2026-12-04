@@ -394,7 +394,7 @@ Review changes (2026-12-03): failed or unchecked credentials count per address i
 - One middleware, outside the in-flight pools so a flood doesn't take permits, and inside `client_ip` and the trace layer. It counts sign-in and ip requests, and caller requests that carry neither a bearer token nor a session cookie, by address. A caller request with credentials whose handler never checks them is counted against its address once answered, and the answer becomes a 429 once that runs out.
 - The `Caller` extractor counts a caller request once its credentials check out, against the user's bucket. If they fail, it counts against the address's anonymous bucket before answering 401, so made-up tokens don't escape the limit.
 - The git proxy counts against the job's bucket after the job credential checks out. A request refused for its credentials (or for a job that doesn't exist) counts against the address. Other refusals, such as a repository on no forge, don't. A stranger can't spend a real job's budget.
-- A refusal is `ApiError::rate_limited(retry_after)`: 429, `rate_limited`, `Retry-After` in whole seconds (at least 1). The git proxy answers git's plain-text 429. A refusal is logged at most once a minute per limit, with the key's address or user (as for full pools, 90fd18f).
+- A refusal is `ApiError::rate_limited(retry_after)`: 429, `rate_limited`, `Retry-After` in whole seconds (at least 1). The git proxy answers git's plain-text 429. A refusal is logged at most once a minute per limit, with the key's address or user (as for full pools, 4e79f71).
 
 ### Tests
 
