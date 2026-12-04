@@ -43,9 +43,9 @@ password_file = "/run/secrets/registry-token"
 - **Globs** are anchored: `*` stays within a `/`-separated segment, `**`
   crosses segments. Identities are matched the same way, never as regexes.
 - **`hod/`** components are signed with the Hod project key, built into
-  Hod. Pulling one reaches `registry.hod.sh`, `ghcr.io` and
+  Hod. Pulling one reaches `registry.hod.sh` and
   `pkg-containers.githubusercontent.com` (GHCR's blobs), so egress allow
-  lists need all three. `hod_prefix` and `hod_key_file` point `hod/` at a
+  lists need both. `hod_prefix` and `hod_key_file` point `hod/` at a
   mirror signed with a key of your own.
 - **The cooldown** counts from the signature's proved time, or from when
   the server first saw the version; never from a date the publisher wrote.
