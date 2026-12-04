@@ -6,6 +6,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "hod-docs",
   "compatibility_date": "2026-12-02",
+  // No anonymous usage telemetry from wrangler.
+  "send_metrics": false,
   // Only docs.hod.sh serves it: no workers.dev URL, no preview URLs (previews
   // per pull request will turn preview_urls back on).
   "workers_dev": false,

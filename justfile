@@ -104,16 +104,19 @@ docs-check: docs-install
 docs-serve: docs-build
     cd docs && pnpm serve
 
-# Build and deploy the docs site to docs.hod.sh, from a clean main (design/docs-site.md)
+# Build and deploy the docs site to docs.hod.sh, from a clean main that is origin/main (design/docs-site.md)
 docs-deploy: docs-install
     #!/usr/bin/env bash
     set -euo pipefail
     [ "$(git branch --show-current)" = main ] || { echo "docs-deploy: deploy from main"; exit 1; }
     git diff --quiet HEAD || { echo "docs-deploy: commit or stash local changes first"; exit 1; }
     [ -z "$(git ls-files --others --exclude-standard -- docs/content docs/theme docs/scripts)" ] || { echo "docs-deploy: untracked files in docs/"; exit 1; }
+    git fetch --quiet origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "docs-deploy: main is not origin/main"; exit 1; }
     cd docs
     pnpm build
-    pnpm exec wrangler deploy
+    # --strict refuses if the Worker was changed outside this recipe (the dashboard).
+    pnpm exec wrangler deploy --strict --tag "$(git rev-parse --short=12 HEAD)" --message "$(git log -1 --format=%s)"
 
 # Write the CLI's and the runner's Markdown references (docs/content/reference/cli.md,
 # runner.md) and the CLI's man pages (target/man) from their command trees
