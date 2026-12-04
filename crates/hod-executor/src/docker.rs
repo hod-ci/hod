@@ -48,9 +48,11 @@ pub const DOCKER_HOST: &str = "tcp://127.0.0.1:2375";
 const DAEMON_START: Duration = Duration::from_secs(60);
 
 /// The labels on everything a job creates: what it is, the process that
-/// made it, and the host that process runs on, so cleanup finds it
-/// ([`Docker::remove_own_containers`], [`Docker::remove_orphans`]).
-fn job_labels() -> [String; 6] {
+/// made it and the host that process runs on (for
+/// [`Docker::remove_orphans`]), and a token only that process has (for
+/// [`Docker::remove_own_containers`]: two runners on one daemon can share a
+/// pid, such as 1 in containers).
+fn job_labels() -> [String; 8] {
     [
         "--label".into(),
         "sh.hod.job=true".into(),
@@ -58,6 +60,8 @@ fn job_labels() -> [String; 6] {
         pid_label(),
         "--label".into(),
         host_label(),
+        "--label".into(),
+        owner_label(),
     ]
 }
 
@@ -65,23 +69,60 @@ fn pid_label() -> String {
     format!("sh.hod.pid={}", std::process::id())
 }
 
+/// A token of this process's alone, whatever pids other processes using the
+/// daemon have.
+fn owner_label() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static OWNER: OnceLock<String> = OnceLock::new();
+    let owner = OWNER.get_or_init(|| {
+        // RandomState's keys come from the OS's random source.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u32(std::process::id());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        h.write_u128(now.as_nanos());
+        format!("{:016x}", h.finish())
+    });
+    format!("sh.hod.owner={owner}")
+}
+
+/// The host, and on Linux its pid namespace: [`Docker::remove_orphans`]
+/// judges pids only where they name the same processes. Runners in
+/// containers can share a hostname (`--network host`) but not their pids.
 fn host_label() -> String {
     static HOST: OnceLock<String> = OnceLock::new();
     let host = HOST.get_or_init(|| {
-        #[cfg(unix)]
-        {
-            let mut buf = [0u8; 256];
-            // SAFETY: the buffer is writable for its length.
-            let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            let name = String::from_utf8_lossy(&buf[..end]).into_owned();
-            if ok && !name.is_empty() {
-                return name;
-            }
+        let name = hostname();
+        // `pid:[4026531836]`; not there off Linux.
+        let ns = std::fs::read_link("/proc/self/ns/pid").ok();
+        let id = ns.as_ref().and_then(|l| {
+            let l = l.to_str()?;
+            l.strip_prefix("pid:[")?
+                .strip_suffix(']')
+                .map(str::to_owned)
+        });
+        match id {
+            Some(id) => format!("{name}/{id}"),
+            None => name,
         }
-        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into())
     });
     format!("sh.hod.host={host}")
+}
+
+fn hostname() -> String {
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: the buffer is writable for its length.
+        let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let name = String::from_utf8_lossy(&buf[..end]).into_owned();
+        if ok && !name.is_empty() {
+            return name;
+        }
+    }
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into())
 }
 
 /// Runs each job in a container from its image: one container per job, kept
@@ -144,7 +185,7 @@ impl Docker {
     /// volumes, then the volumes and networks it created for them. Running
     /// steps end at once; used to cancel a run.
     pub fn remove_own_containers(&self) {
-        let own = format!("label={}", pid_label());
+        let own = format!("label={}", owner_label());
         if let Some(ids) = self.own_containers()
             && !ids.is_empty()
         {
@@ -165,8 +206,8 @@ impl Docker {
     /// process killed before it cleaned up (SIGKILL after a cancel's grace,
     /// an OOM kill, a reboot). Containers, then networks and volumes,
     /// labelled as a job's by a process on this host that no longer exists.
-    /// Docker daemons shared between hosts are safe: the host label keeps
-    /// other hosts' resources out. Returns how many were removed.
+    /// Docker daemons shared between hosts or pid namespaces are safe: the
+    /// host label keeps their resources out. Returns how many were removed.
     pub fn remove_orphans(&self) -> usize {
         let on_host = format!("label={}", host_label());
         let mut removed = 0;
@@ -230,7 +271,7 @@ impl Docker {
     /// IDs of the containers this process started, or `None` if Docker
     /// didn't answer.
     fn own_containers(&self) -> Option<Vec<String>> {
-        let filter = format!("label={}", pid_label());
+        let filter = format!("label={}", owner_label());
         let ids = self
             .output(&["ps", "--all", "--quiet", "--filter", &filter])
             .ok()?;
@@ -1422,6 +1463,8 @@ mod tests {
         child.wait().unwrap();
         let name = |what: &str| format!("hod-orphan-test-{}-{what}", std::process::id());
         let (orphan, alive, elsewhere) = (name("dead"), name("alive"), name("elsewhere"));
+        // Same hostname, another pid namespace: its pids aren't ours to judge.
+        let other_ns = name("other-ns");
         let create = |vol: &str, pid: u32, host: &str| {
             docker(&[
                 "volume",
@@ -1438,6 +1481,7 @@ mod tests {
         create(&orphan, dead, &host_label());
         create(&alive, std::process::id(), &host_label());
         create(&elsewhere, dead, "sh.hod.host=another-host");
+        create(&other_ns, dead, &format!("sh.hod.host={}/1", hostname()));
 
         Docker::new().remove_orphans();
         let left = docker(&[
@@ -1451,7 +1495,37 @@ mod tests {
         assert!(!left.contains(&orphan.as_str()), "{left:?}");
         assert!(left.contains(&alive.as_str()), "{left:?}");
         assert!(left.contains(&elsewhere.as_str()), "{left:?}");
-        docker(&["volume", "rm", &alive, &elsewhere]);
+        assert!(left.contains(&other_ns.as_str()), "{left:?}");
+        docker(&["volume", "rm", &alive, &elsewhere, &other_ns]);
+    }
+
+    #[test]
+    fn another_process_with_our_pid_keeps_its_resources() {
+        if !Docker::available_for_tests() {
+            return;
+        }
+        let vol = format!("hod-owner-test-{}", std::process::id());
+        docker(&[
+            "volume",
+            "create",
+            "--label",
+            "sh.hod.job=true",
+            "--label",
+            &pid_label(),
+            "--label",
+            "sh.hod.owner=someone-else",
+            &vol,
+        ]);
+        Docker::new().remove_own_containers();
+        let left = docker(&[
+            "volume",
+            "ls",
+            "--quiet",
+            "--filter",
+            &format!("name={vol}"),
+        ]);
+        docker(&["volume", "rm", &vol]);
+        assert_eq!(left, vol);
     }
 
     #[test]
