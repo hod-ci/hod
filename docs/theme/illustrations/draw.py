@@ -119,8 +119,10 @@ def svg(title, body):
 
 def install():
     random.seed(7)
-    paths = re.findall(r'<path d="([^"]+)"', MARK.read_text())
-    ink_paths, brick_paths = paths[:2], paths[2:]
+    # The mark's first group is the ink, the second its bricks.
+    ink_group, brick_group = re.findall(r"<g[^>]*>(.*?)</g>", MARK.read_text())
+    ink_paths = re.findall(r'<path d="([^"]+)"', ink_group)
+    brick_paths = re.findall(r'<path d="([^"]+)"', brick_group)
     out = [ground()]
     # The wall, racked back on both ends: courses get shorter going up.
     x0, courses = 330, 11
