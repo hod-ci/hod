@@ -132,7 +132,7 @@ Past a cap, a new stream gets `429` with `Retry-After: 5`, and streams already o
 
 ## Outbound requests
 
-Any org member can trigger a run of any repository URL, and the server fetches the pipeline file from it. So that nobody can use the server to reach the network behind it, a repository URL that isn't under a configured forge's URL ([Forgejo](./forgejo.md), [GitLab](./gitlab.md), [GitHub](./github.md)):
+Any org member can trigger a run of any repository URL, and the server fetches the pipeline file from it. So that nobody can use the server to reach the network behind it, a repository URL that isn't under a configured forge's URL ([Forgejo](./forges/forgejo.md), [GitLab](./forges/gitlab.md), [GitHub](./forges/github.md)):
 
 - must resolve to public addresses only: not loopback, private (RFC 1918, `fc00::/7`), link-local, CGNAT (`100.64.0.0/10`) or other special-purpose ranges, in any form, IPv4-mapped IPv6 and NAT64 included. The addresses checked are the ones connected to, so a name that resolves differently the second time gains nothing;
 - follows no redirects.
