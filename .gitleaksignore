@@ -3,16 +3,16 @@
 # tokens, and the GitHub App test key made for the tests. Lines since then
 # carry `gitleaks:allow` instead. The fingerprints name commits, so a history
 # rewrite means regenerating them: `just secrets` lists the new ones.
-2aec384b099836bf25a5f288caae37dc96f0ce0c:crates/kiln-server/tests/it/secrets.rs:generic-api-key:62
-59f782ce3c5495c36aebe211962ed9cfa5fbf2fb:crates/hod-auth/src/token.rs:hod-token:241
-59f782ce3c5495c36aebe211962ed9cfa5fbf2fb:crates/hod-auth/src/token.rs:hod-token:245
-59f782ce3c5495c36aebe211962ed9cfa5fbf2fb:crates/hod/src/github/tests.rs:generic-api-key:101
-6fb1f1afd72863ce519276a747c0f00a57c521f1:crates/kiln/src/github/tests.rs:generic-api-key:33
-72208b9a4e77d6d80d7e24a0cdff5652f3bd3e04:crates/kiln-executor/src/mask.rs:generic-api-key:573
-76e0294f165c4b96872ee249f8e746bffca7ef39:crates/kiln/src/github.rs:generic-api-key:375
-76e0294f165c4b96872ee249f8e746bffca7ef39:crates/kiln/src/github.rs:generic-api-key:445
-76e0294f165c4b96872ee249f8e746bffca7ef39:crates/kiln/src/github.rs:private-key:376
-9c908622c41afa454d2adbda3be35bc390448e26:crates/kiln-forge/tests/fixtures/github/test-app-key.pem:private-key:1
-cec5bdbd4fa674db0cd073ebcf9c18148024a018:crates/kiln/src/github/tests.rs:generic-api-key:101
-cec5bdbd4fa674db0cd073ebcf9c18148024a018:crates/kiln/src/github/tests.rs:generic-api-key:33
-cec5bdbd4fa674db0cd073ebcf9c18148024a018:crates/kiln/src/github/tests.rs:private-key:34
+0843ac3d71d2e069f55743203b73cd2a5cd13317:crates/kiln-executor/src/mask.rs:generic-api-key:573
+241cc3993511beeabd59ca18aa815bd3f974f5b1:crates/kiln-forge/tests/fixtures/github/test-app-key.pem:private-key:1
+426cabb35bb891a6d0def8bee12ee563e275711d:crates/hod-auth/src/token.rs:hod-token:241
+426cabb35bb891a6d0def8bee12ee563e275711d:crates/hod-auth/src/token.rs:hod-token:245
+426cabb35bb891a6d0def8bee12ee563e275711d:crates/hod/src/github/tests.rs:generic-api-key:101
+4e7790ad7ac09e6331cb53a4c574eff53b267dc8:crates/kiln/src/github/tests.rs:generic-api-key:33
+c925904249da2f01536d68d9bb3e12412a24a4e9:crates/kiln/src/github.rs:generic-api-key:375
+c925904249da2f01536d68d9bb3e12412a24a4e9:crates/kiln/src/github.rs:generic-api-key:445
+c925904249da2f01536d68d9bb3e12412a24a4e9:crates/kiln/src/github.rs:private-key:376
+f2e9071ebda76f79478304da43f011367484712b:crates/kiln/src/github/tests.rs:generic-api-key:101
+f2e9071ebda76f79478304da43f011367484712b:crates/kiln/src/github/tests.rs:generic-api-key:33
+f2e9071ebda76f79478304da43f011367484712b:crates/kiln/src/github/tests.rs:private-key:34
+fee8983d5920f864a403889d49cb117f952ea3a8:crates/kiln-server/tests/it/secrets.rs:generic-api-key:62
