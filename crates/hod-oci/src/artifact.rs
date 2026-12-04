@@ -235,11 +235,13 @@ impl Artifact {
                 }
                 EntryType::Regular | EntryType::Continuous => {
                     let mode = entry.header().mode().unwrap_or(0o644);
+                    // Before making its directories: through a link they
+                    // could be made outside `dir`.
+                    refuse_through_link(dir, &path)?;
                     if let Some(parent) = to.parent() {
                         fs::create_dir_all(parent)
                             .map_err(|e| ArtifactError::Write(to.clone(), e))?;
                     }
-                    refuse_through_link(dir, &path)?;
                     // create_new: never write through a link an earlier
                     // entry put here.
                     let mut out = fs::OpenOptions::new()
@@ -262,11 +264,11 @@ impl Artifact {
                     if !inside(&path, &target) {
                         return Err(ArtifactError::Link(path, target));
                     }
+                    refuse_through_link(dir, &path)?;
                     if let Some(parent) = to.parent() {
                         fs::create_dir_all(parent)
                             .map_err(|e| ArtifactError::Write(to.clone(), e))?;
                     }
-                    refuse_through_link(dir, &path)?;
                     symlink(&target, &to)?;
                     links.push((path, target));
                 }
@@ -622,6 +624,20 @@ mod tests {
             ],
             vec![("f", Symlink, "g"), ("f", Regular, "")],
             vec![("d", Symlink, "e"), ("d/", Directory, "")],
+            // `b` leads to the unpack directory's parent; a file or link
+            // under it is refused before its directories are made there.
+            vec![
+                ("a/", Directory, ""),
+                ("a/l", Symlink, ".."),
+                ("b", Symlink, "a/l/.."),
+                ("b/made/f", Regular, ""),
+            ],
+            vec![
+                ("a/", Directory, ""),
+                ("a/l", Symlink, ".."),
+                ("b", Symlink, "a/l/.."),
+                ("b/made-by-link/s", Symlink, "t"),
+            ],
         ]
         .into_iter()
         .enumerate()
@@ -632,6 +648,7 @@ mod tests {
             );
         }
         assert!(!base.join("g").exists() && !base.join("x").exists());
+        assert!(!base.join("made").exists() && !base.join("made-by-link").exists());
         let _ = fs::remove_dir_all(base);
     }
 
