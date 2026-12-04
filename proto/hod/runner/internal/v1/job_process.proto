@@ -49,6 +49,10 @@ message JobStart {
   // Where the supervisor unpacked the published components the job's steps
   // use, one directory per manifest digest's hex. Empty if none.
   string components_dir = 8;
+  // What the job's Docker resources are cleaned up under once the job
+  // process is gone: the runner's identity, which survives a restart of its
+  // container. Empty: the host's.
+  string cleanup_scope = 9;
 }
 
 // StorageReply answers one StorageRequest. Each request says which

@@ -78,6 +78,9 @@ pub(crate) fn run() -> Result<ExitCode> {
         _ => return Err(anyhow::anyhow!("expected a JobStart message on stdin")),
     };
     let out = Arc::new(Pipe::new(io::stdout()));
+    if !start.cleanup_scope.is_empty() {
+        hod_executor::set_cleanup_scope(&start.cleanup_scope);
+    }
 
     let cancel = Arc::new(AtomicBool::new(false));
     let docker = Docker::new()

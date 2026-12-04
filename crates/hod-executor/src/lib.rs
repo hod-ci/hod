@@ -24,7 +24,7 @@ mod host;
 mod mask;
 pub mod signals;
 
-pub use docker::{DIND_IMAGE, DOCKER_HOST, Docker};
+pub use docker::{DIND_IMAGE, DOCKER_HOST, Docker, set_cleanup_scope};
 pub use host::Host;
 pub use mask::{MASK, MIN_VALUE, MaskStream, Masker, unmaskable};
 

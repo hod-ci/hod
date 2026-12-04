@@ -374,6 +374,7 @@ impl Task {
                     } else {
                         self.dir.join("components").to_string_lossy().into_owned()
                     },
+                    cleanup_scope: self.shared.cleanup_scope.clone(),
                     ..Default::default()
                 }
                 .into(),

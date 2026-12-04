@@ -47,17 +47,19 @@ pub const DOCKER_HOST: &str = "tcp://127.0.0.1:2375";
 /// How long a job's Docker daemon may take to answer.
 const DAEMON_START: Duration = Duration::from_secs(60);
 
-/// The labels on everything a job creates: what it is, the process that
-/// made it and the host that process runs on (for
-/// [`Docker::remove_orphans`]), and a token only that process has (for
+/// The labels on everything a job creates: what it is; the process that
+/// made it, its pid namespace and its cleanup scope (for
+/// [`Docker::remove_orphans`]); and a token only that process has (for
 /// [`Docker::remove_own_containers`]: two runners on one daemon can share a
 /// pid, such as 1 in containers).
-fn job_labels() -> [String; 8] {
+fn job_labels() -> [String; 10] {
     [
         "--label".into(),
         "sh.hod.job=true".into(),
         "--label".into(),
         pid_label(),
+        "--label".into(),
+        format!("sh.hod.pidns={}", pid_namespace()),
         "--label".into(),
         host_label(),
         "--label".into(),
@@ -87,27 +89,55 @@ fn owner_label() -> String {
     format!("sh.hod.owner={owner}")
 }
 
-/// The host, and on Linux its pid namespace: [`Docker::remove_orphans`]
-/// judges pids only where they name the same processes. Runners in
-/// containers can share a hostname (`--network host`) but not their pids.
+/// The cleanup scope set with [`set_cleanup_scope`], if any.
+static SCOPE: OnceLock<String> = OnceLock::new();
+
+/// Names whose resources [`Docker::remove_orphans`] removes: one identity
+/// that only one live process tree has at a time and that outlives it, such
+/// as a registered runner's ID. Without it, the scope is the hostname.
+///
+/// Under a scope set here, what another pid namespace made is a past life
+/// of the same identity (a runner whose container restarted), so its
+/// resources are orphans. Under the hostname, it may be another runner's
+/// that shares the hostname (`--network host`), so it stays. Takes effect
+/// only before the first job's resources are made; later calls do nothing.
+pub fn set_cleanup_scope(scope: &str) {
+    let _ = SCOPE.set(scope.to_owned());
+}
+
+/// The pid namespace this process's pids mean something in; empty off
+/// Linux.
+fn pid_namespace() -> &'static str {
+    static NS: OnceLock<String> = OnceLock::new();
+    NS.get_or_init(|| {
+        // `pid:[4026531836]`.
+        let link = std::fs::read_link("/proc/self/ns/pid").ok();
+        link.as_ref()
+            .and_then(|l| l.to_str()?.strip_prefix("pid:[")?.strip_suffix(']'))
+            .unwrap_or_default()
+            .to_owned()
+    })
+}
+
+/// The cleanup scope: a runner's identity, or the host.
 fn host_label() -> String {
     static HOST: OnceLock<String> = OnceLock::new();
-    let host = HOST.get_or_init(|| {
-        let name = hostname();
-        // `pid:[4026531836]`; not there off Linux.
-        let ns = std::fs::read_link("/proc/self/ns/pid").ok();
-        let id = ns.as_ref().and_then(|l| {
-            let l = l.to_str()?;
-            l.strip_prefix("pid:[")?
-                .strip_suffix(']')
-                .map(str::to_owned)
-        });
-        match id {
-            Some(id) => format!("{name}/{id}"),
-            None => name,
-        }
-    });
+    let host = SCOPE
+        .get()
+        .map(|s| format!("runner:{s}"))
+        .unwrap_or_else(|| HOST.get_or_init(hostname).clone());
     format!("sh.hod.host={host}")
+}
+
+/// Whether a resource made by `pid` in pid namespace `ns` is an orphan, to
+/// a process in namespace `own` (empty: not known). `scoped`: under a scope
+/// from [`set_cleanup_scope`], see there.
+fn orphaned(pid: &str, ns: &str, own: &str, scoped: bool) -> bool {
+    if ns.is_empty() || own.is_empty() || ns == own {
+        pid.parse().is_ok_and(|p| !crate::process_alive(p))
+    } else {
+        scoped
+    }
 }
 
 fn hostname() -> String {
@@ -205,11 +235,13 @@ impl Docker {
     /// Removes what the jobs of processes that are gone left behind: a job
     /// process killed before it cleaned up (SIGKILL after a cancel's grace,
     /// an OOM kill, a reboot). Containers, then networks and volumes,
-    /// labelled as a job's by a process on this host that no longer exists.
-    /// Docker daemons shared between hosts or pid namespaces are safe: the
-    /// host label keeps their resources out. Returns how many were removed.
+    /// labelled as a job's by a process in this cleanup scope (this runner,
+    /// or this host; [`set_cleanup_scope`]) that no longer exists. Docker
+    /// daemons shared between hosts or runners are safe: the scope keeps
+    /// their resources out. Returns how many were removed.
     pub fn remove_orphans(&self) -> usize {
         let on_host = format!("label={}", host_label());
+        let (own, scoped) = (pid_namespace(), SCOPE.get().is_some());
         let mut removed = 0;
         for (kind, rm) in [
             ("container", &["rm", "--force", "--volumes"][..]),
@@ -226,7 +258,9 @@ impl Docker {
             } else {
                 "{{.ID}}"
             };
-            let format = format!("{id} {{{{.Label \"sh.hod.pid\"}}}}");
+            // The namespace before the pid: it may be empty, the pid not.
+            let format =
+                format!("{id} {{{{.Label \"sh.hod.pidns\"}}}} {{{{.Label \"sh.hod.pid\"}}}}");
             let mut args = list.to_vec();
             args.extend(["--filter", "label=sh.hod.job=true", "--filter", &on_host]);
             args.extend(["--format", &format]);
@@ -235,9 +269,11 @@ impl Docker {
             };
             let dead: Vec<&str> = out
                 .lines()
-                .filter_map(|l| l.split_once(' '))
-                .filter(|(_, pid)| pid.parse().is_ok_and(|p| !crate::process_alive(p)))
-                .map(|(id, _)| id)
+                .filter_map(|l| {
+                    let mut f = l.split(' ');
+                    let (id, ns, pid) = (f.next()?, f.next()?, f.next()?);
+                    orphaned(pid, ns, own, scoped).then_some(id)
+                })
                 .collect();
             for id in dead {
                 let mut args = rm.to_vec();
@@ -1465,7 +1501,7 @@ mod tests {
         let (orphan, alive, elsewhere) = (name("dead"), name("alive"), name("elsewhere"));
         // Same hostname, another pid namespace: its pids aren't ours to judge.
         let other_ns = name("other-ns");
-        let create = |vol: &str, pid: u32, host: &str| {
+        let create = |vol: &str, pid: u32, ns: &str, host: &str| {
             docker(&[
                 "volume",
                 "create",
@@ -1474,14 +1510,17 @@ mod tests {
                 "--label",
                 &format!("sh.hod.pid={pid}"),
                 "--label",
+                &format!("sh.hod.pidns={ns}"),
+                "--label",
                 host,
                 vol,
             ]);
         };
-        create(&orphan, dead, &host_label());
-        create(&alive, std::process::id(), &host_label());
-        create(&elsewhere, dead, "sh.hod.host=another-host");
-        create(&other_ns, dead, &format!("sh.hod.host={}/1", hostname()));
+        let own = pid_namespace();
+        create(&orphan, dead, own, &host_label());
+        create(&alive, std::process::id(), own, &host_label());
+        create(&elsewhere, dead, own, "sh.hod.host=another-host");
+        create(&other_ns, dead, "1", &host_label());
 
         Docker::new().remove_orphans();
         let left = docker(&[
@@ -1497,6 +1536,17 @@ mod tests {
         assert!(left.contains(&elsewhere.as_str()), "{left:?}");
         assert!(left.contains(&other_ns.as_str()), "{left:?}");
         docker(&["volume", "rm", &alive, &elsewhere, &other_ns]);
+    }
+
+    #[test]
+    fn another_namespace_is_a_past_life_only_under_a_runner_scope() {
+        let own = "4026531836";
+        // Same namespace, or one not known: the pid decides.
+        assert!(!orphaned(&std::process::id().to_string(), own, own, true));
+        assert!(!orphaned(&std::process::id().to_string(), "", own, false));
+        // Another namespace: a restarted runner's, or another runner's.
+        assert!(orphaned(&std::process::id().to_string(), "9", own, true));
+        assert!(!orphaned("1", "9", own, false));
     }
 
     #[test]
@@ -1516,16 +1566,17 @@ mod tests {
             "sh.hod.owner=someone-else",
             &vol,
         ]);
-        Docker::new().remove_own_containers();
-        let left = docker(&[
+        // What remove_own_containers would remove, without removing it:
+        // under `cargo test` other tests in this process own resources too.
+        let own = docker(&[
             "volume",
             "ls",
             "--quiet",
             "--filter",
-            &format!("name={vol}"),
+            &format!("label={}", owner_label()),
         ]);
         docker(&["volume", "rm", &vol]);
-        assert_eq!(left, vol);
+        assert!(!own.split_whitespace().any(|v| v == vol), "{own:?}");
     }
 
     #[test]

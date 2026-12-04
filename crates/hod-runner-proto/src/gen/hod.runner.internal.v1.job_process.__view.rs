@@ -441,6 +441,12 @@ pub struct JobStartView<'a> {
     ///
     /// Field 8: `components_dir`
     pub components_dir: &'a str,
+    /// What the job's Docker resources are cleaned up under once the job
+    /// process is gone: the runner's identity, which survives a restart of its
+    /// container. Empty: the host's.
+    ///
+    /// Field 9: `cleanup_scope`
+    pub cleanup_scope: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
@@ -543,6 +549,13 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
                 )?;
                 view.components_dir = ::buffa::types::borrow_str(&mut cur)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.cleanup_scope = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -581,6 +594,7 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
             dind_image: self.dind_image.to_string(),
             ca_cert: self.ca_cert.to_string(),
             components_dir: self.components_dir.to_string(),
+            cleanup_scope: self.cleanup_scope.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -623,6 +637,10 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
                 += 1u64
                     + ::buffa::types::string_encoded_len(&self.components_dir) as u64;
         }
+        if !self.cleanup_scope.is_empty() {
+            size
+                += 1u64 + ::buffa::types::string_encoded_len(&self.cleanup_scope) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -662,6 +680,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         }
         if !self.components_dir.is_empty() {
             ::buffa::types::put_string_field(8u32, &self.components_dir, buf);
+        }
+        if !self.cleanup_scope.is_empty() {
+            ::buffa::types::put_string_field(9u32, &self.cleanup_scope, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -709,6 +730,9 @@ impl<'__a> ::serde::Serialize for JobStartView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.components_dir) {
             __map.serialize_entry("componentsDir", self.components_dir)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.cleanup_scope) {
+            __map.serialize_entry("cleanupScope", self.cleanup_scope)?;
         }
         __map.end()
     }
@@ -866,6 +890,15 @@ impl JobStartOwnedView {
     #[must_use]
     pub fn components_dir(&self) -> &'_ str {
         self.0.reborrow().components_dir
+    }
+    /// What the job's Docker resources are cleaned up under once the job
+    /// process is gone: the runner's identity, which survives a restart of its
+    /// container. Empty: the host's.
+    ///
+    /// Field 9: `cleanup_scope`
+    #[must_use]
+    pub fn cleanup_scope(&self) -> &'_ str {
+        self.0.reborrow().cleanup_scope
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobStartView<'static>>>

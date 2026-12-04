@@ -115,6 +115,11 @@ pub(crate) struct Shared {
     pub(crate) ca_cert: Option<PathBuf>,
     /// This binary, to start `hod-runner job`.
     pub(crate) exe: PathBuf,
+    /// What job processes clean up their Docker resources under: the
+    /// runner's ID while it is kept in a state directory, so a restarted
+    /// runner container sweeps what its past life left. Empty for an
+    /// ephemeral runner: the host's.
+    pub(crate) cleanup_scope: String,
 }
 
 impl Shared {
@@ -504,6 +509,14 @@ impl Supervisor {
         let info = runner_info(args, &labels);
         let session = connect(&server, token.as_deref(), state_dir.as_deref(), &info).await?;
         let runner_id = session.identity.runner_id.clone();
+        // The ID at start, even if the runner registers again later: what
+        // it left under this one is still swept.
+        let cleanup_scope = if state_dir.is_some() {
+            hod_executor::set_cleanup_scope(&runner_id);
+            runner_id.clone()
+        } else {
+            String::new()
+        };
         eprintln!(
             "hod-runner: connected to {server} as {runner_id} (labels {}, {} slot{}{})",
             labels.join(","),
@@ -529,6 +542,7 @@ impl Supervisor {
             default_image: args.default_image.clone().unwrap_or_default(),
             git_protocols: args.git_protocols.clone(),
             exe: std::env::current_exe()?,
+            cleanup_scope,
         });
         let (done_tx, done_rx) = mpsc::unbounded_channel();
         Ok(Supervisor {
