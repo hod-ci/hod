@@ -197,13 +197,7 @@ impl IdentityFiles for HostIdentity {
     fn write(&self, name: &str, token: &str) -> Result<(), Error> {
         let path = self.0.join(name);
         let new = self.0.join(format!("{name}.new"));
-        let _ = std::fs::remove_file(&new);
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o400);
-        opts.open(&new)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, token.as_bytes()))
+        write_0400(&new, token.as_bytes())
             // Renamed over it: a reader never sees half a token.
             .and_then(|()| std::fs::rename(&new, &path))
             .map_err(|e| {
@@ -230,6 +224,18 @@ impl HostEnv {
     }
 }
 
+/// Writes `bytes` to a new file at `path`, mode 0400 (on unix): only this
+/// user can read it, and nobody can write it. A file there already, which
+/// a crashed step may have left read-only, is replaced.
+fn write_0400(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(path);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o400);
+    std::io::Write::write_all(&mut opts.open(path)?, bytes)
+}
+
 /// A step's secret files, removed when it is dropped.
 struct WrittenSecrets(Vec<PathBuf>);
 
@@ -239,15 +245,8 @@ impl WrittenSecrets {
         let mut out = WrittenSecrets(Vec::new());
         for s in secrets {
             let path = dir.join(&s.name);
-            // A file a crashed step left behind would be read-only.
-            let _ = std::fs::remove_file(&path);
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o400);
-            let written = opts.open(&path).and_then(|mut f| {
-                std::io::Write::write_all(&mut f, s.value.expose_secret().as_bytes())
-            });
+            let written = write_0400(&path, s.value.expose_secret().as_bytes());
+            // Removed when dropped, even if half written.
             out.0.push(path);
             written.map_err(|e| Error::io(format!("writing secret {}", s.name), e))?;
         }
