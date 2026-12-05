@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{docker, hod_executor_available};
+use super::{Container, docker, hod_executor_available, shared_container};
 
 /// The Vault image tests use.
 pub const VAULT_IMAGE: &str = "hashicorp/vault:1.21";
@@ -134,35 +134,14 @@ impl Drop for VaultServer {
 
 /// Makes sure the shared test Vault is running, from [`VAULT_IMAGE`].
 fn shared_vault() {
-    let inspect = |format: &str| {
-        docker(&[
-            "inspect".into(),
-            "--format".into(),
-            format.into(),
-            VAULT_CONTAINER.into(),
-        ])
-        .ok()
-        .map(|s| s.trim().to_string())
-    };
-    let image = inspect(&format!(
-        "{{{{index .Config.Labels \"{VAULT_IMAGE_LABEL}\"}}}}"
-    ));
-    if image.as_deref().is_some_and(|i| i != VAULT_IMAGE) {
-        let _ = docker(&[
-            "rm".into(),
-            "--force".into(),
-            "--volumes".into(),
-            VAULT_CONTAINER.into(),
-        ]);
-    }
-    match inspect("{{.State.Running}}").as_deref() {
-        Some("true") => {}
-        Some(_) => {
+    match shared_container(VAULT_CONTAINER, VAULT_IMAGE, VAULT_IMAGE_LABEL) {
+        Container::Running => {}
+        Container::Stopped => {
             let _ = docker(&["start".into(), VAULT_CONTAINER.into()]);
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
-        None => {
+        Container::Missing => {
             let args = [
                 "run",
                 "--detach",

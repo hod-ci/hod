@@ -1179,38 +1179,53 @@ fn forgejo_container(name: &str, port: u16) -> Result<String, String> {
     docker(&args)
 }
 
-/// Makes sure the shared test Forgejo is running, from [`FORGEJO_IMAGE`]:
-/// starts it if it is stopped, and replaces it if it runs another image.
-fn shared_forgejo() {
+/// What [`shared_container`] found.
+enum Container {
+    Running,
+    Stopped,
+    Missing,
+}
+
+/// The state of the shared test container `name`, once it is removed if it
+/// was made from an image other than `image`, as its `label` says.
+fn shared_container(name: &str, image: &str, label: &str) -> Container {
     let inspect = |format: &str| {
         docker(&[
             "inspect".into(),
             "--format".into(),
             format.into(),
-            FORGEJO_CONTAINER.into(),
+            name.into(),
         ])
         .ok()
         .map(|s| s.trim().to_string())
     };
-    let image = inspect(&format!(
-        "{{{{index .Config.Labels \"{FORGEJO_IMAGE_LABEL}\"}}}}"
-    ));
-    if image.as_deref().is_some_and(|i| i != FORGEJO_IMAGE) {
+    let made_from = inspect(&format!("{{{{index .Config.Labels \"{label}\"}}}}"));
+    if made_from.as_deref().is_some_and(|i| i != image) {
         let _ = docker(&[
             "rm".into(),
             "--force".into(),
             "--volumes".into(),
-            FORGEJO_CONTAINER.into(),
+            name.into(),
         ]);
     }
     match inspect("{{.State.Running}}").as_deref() {
-        Some("true") => {}
-        Some(_) => {
+        Some("true") => Container::Running,
+        Some(_) => Container::Stopped,
+        None => Container::Missing,
+    }
+}
+
+/// Makes sure the shared test Forgejo is running, from [`FORGEJO_IMAGE`]:
+/// starts it if it is stopped, and replaces it if it runs another image.
+fn shared_forgejo() {
+    match shared_container(FORGEJO_CONTAINER, FORGEJO_IMAGE, FORGEJO_IMAGE_LABEL) {
+        Container::Running => {}
+        Container::Stopped => {
             let _ = docker(&["start".into(), FORGEJO_CONTAINER.into()]);
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
-        None => {
+        Container::Missing => {
             let _ = forgejo_container(FORGEJO_CONTAINER, FORGEJO_PORT);
         }
     }

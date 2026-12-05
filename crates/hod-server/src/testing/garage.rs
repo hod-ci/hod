@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{docker, hod_executor_available};
+use super::{Container, docker, hod_executor_available, shared_container};
 
 /// The Garage image tests use.
 pub const GARAGE_IMAGE: &str = "dxflrs/garage:v2.6.0";
@@ -67,27 +67,6 @@ impl Garage {
 
 /// Makes sure the shared test Garage is running, from [`GARAGE_IMAGE`].
 fn shared_garage() {
-    let inspect = |format: &str| {
-        docker(&[
-            "inspect".into(),
-            "--format".into(),
-            format.into(),
-            GARAGE_CONTAINER.into(),
-        ])
-        .ok()
-        .map(|s| s.trim().to_string())
-    };
-    let image = inspect(&format!(
-        "{{{{index .Config.Labels \"{GARAGE_IMAGE_LABEL}\"}}}}"
-    ));
-    if image.as_deref().is_some_and(|i| i != GARAGE_IMAGE) {
-        let _ = docker(&[
-            "rm".into(),
-            "--force".into(),
-            "--volumes".into(),
-            GARAGE_CONTAINER.into(),
-        ]);
-    }
     // The image has no shell: the config goes in as a file, written again
     // before a start too, since a reboot clears the temporary directory a
     // stopped container still mounts it from.
@@ -111,16 +90,16 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
         );
         std::fs::write(&config, text).is_ok()
     };
-    match inspect("{{.State.Running}}").as_deref() {
-        Some("true") => {}
-        Some(_) => {
+    match shared_container(GARAGE_CONTAINER, GARAGE_IMAGE, GARAGE_IMAGE_LABEL) {
+        Container::Running => {}
+        Container::Stopped => {
             if write_config() {
                 let _ = docker(&["start".into(), GARAGE_CONTAINER.into()]);
             }
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
-        None => {
+        Container::Missing => {
             if !write_config() {
                 return;
             }
