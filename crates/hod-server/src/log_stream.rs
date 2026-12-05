@@ -13,20 +13,19 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event, Sse};
 use futures_util::Stream;
-use hod_api::{JobStatus, LOG_END_EVENT, LOG_EVENT, LogEnd, LogText};
+use hod_api::{JobStatus, LOG_EVENT, LogText};
 use hod_store::OrgId;
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
 use crate::App;
+use crate::sse::{Stop, emit, end_event, recv_live};
 use crate::stream_gate::StreamEnd;
 
 /// How long a stream waits for a live chunk before it reads the database.
 const POLL: Duration = Duration::from_secs(1);
-/// How often an idle stream sends a comment, so proxies keep it open.
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// The stream of `job`'s `attempt`'s log from `offset`, or of its
 /// `service`'s.
@@ -39,7 +38,7 @@ pub fn stream(
     offset: u64,
     ended: StreamEnd,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let (tx, mut rx) = mpsc::channel(16);
+    let (tx, rx) = mpsc::channel(16);
     tokio::spawn(async move {
         let mut f = Follower {
             app: app.clone(),
@@ -52,13 +51,12 @@ pub fn stream(
             tx,
             ended,
         };
-        if let Err(e) = f.run().await {
+        if let Err(e) = crate::sse::outcome(f.follow().await) {
             tracing::warn!(%job, attempt, error = %Chain(&*e), "streaming a log");
         }
         app.logs.unsubscribe(job, attempt, f.service.as_deref());
     });
-    let events = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx).map(|e| e.map(Ok)));
-    Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+    crate::sse::sse(rx)
 }
 
 /// One viewer of one attempt's log.
@@ -77,27 +75,7 @@ struct Follower {
     ended: StreamEnd,
 }
 
-/// Why a stream stops early.
-enum Stop {
-    /// The viewer went away.
-    Gone,
-    Error(crate::Error),
-}
-
-impl<E: Into<crate::Error>> From<E> for Stop {
-    fn from(e: E) -> Stop {
-        Stop::Error(e.into())
-    }
-}
-
 impl Follower {
-    async fn run(&mut self) -> Result<(), crate::Error> {
-        match self.follow().await {
-            Ok(()) | Err(Stop::Gone) => Ok(()),
-            Err(Stop::Error(e)) => Err(e),
-        }
-    }
-
     async fn follow(&mut self) -> Result<(), Stop> {
         // Subscribe first, so nothing stored after the first read is
         // missed: it comes live, or the next read has it.
@@ -112,22 +90,15 @@ impl Follower {
             }
             // Live chunks while they continue where the stream is.
             loop {
-                let next = match &mut live {
-                    // An ended stream (the server stopping, or access
-                    // changed) stops; the viewer reconnects from its last
-                    // event, to another server or to this one once it is
-                    // back, and is checked again.
-                    Some(rx) => tokio::select! {
-                        r = rx.recv() => Some(r),
-                        () = tokio::time::sleep(POLL) => None,
-                        () = self.tx.closed() => return Err(Stop::Gone),
-                        () = self.ended.cancelled() => return Err(Stop::Gone),
-                    },
-                    None => tokio::select! {
-                        () = tokio::time::sleep(POLL) => None,
-                        () = self.tx.closed() => return Err(Stop::Gone),
-                        () = self.ended.cancelled() => return Err(Stop::Gone),
-                    },
+                // An ended stream (the server stopping, or access changed)
+                // stops; the viewer reconnects from its last event, to
+                // another server or to this one once it is back, and is
+                // checked again.
+                let next = tokio::select! {
+                    r = recv_live(&mut live) => Some(r),
+                    () = tokio::time::sleep(POLL) => None,
+                    () = self.tx.closed() => return Err(Stop::Gone),
+                    () = self.ended.cancelled() => return Err(Stop::Gone),
                 };
                 match next {
                     Some(Ok(chunk)) => {
@@ -230,30 +201,12 @@ impl Follower {
             )
             .await?;
         }
-        let result = self
-            .app
-            .store
-            .job_attempts(self.org, self.job)
-            .await?
-            .into_iter()
-            .find(|a| a.attempt == self.attempt)
-            .and_then(|a| a.result);
-        self.emit(Event::default().event(LOG_END_EVENT).json_data(LogEnd {
-            attempt: self.attempt,
-            result,
-        })?)
-        .await
+        let end = end_event(&self.app, self.org, self.job, self.attempt).await?;
+        self.emit(end).await
     }
 
     async fn emit(&self, event: Event) -> Result<(), Stop> {
-        // Nothing more once the stream has ended, even with room to send
-        // it: the caller may no longer be allowed to see it. A viewer too
-        // slow to take it doesn't hold a stopping server up.
-        tokio::select! {
-            biased;
-            () = self.ended.cancelled() => Err(Stop::Gone),
-            sent = self.tx.send(event) => sent.map_err(|_| Stop::Gone),
-        }
+        emit(&self.ended, &self.tx, event).await
     }
 }
 

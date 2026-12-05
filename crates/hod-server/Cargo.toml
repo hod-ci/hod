@@ -92,6 +92,8 @@ required-features = ["testing"]
 
 [dev-dependencies]
 proptest.workspace = true
+# Paused time, for keep-alive tests (sse.rs).
+tokio = { workspace = true, features = ["test-util"] }
 hod-server = { workspace = true, features = ["testing"] }
 connectrpc = { workspace = true, features = ["client"] }
 hod-runner-proto = { workspace = true, features = ["client"] }

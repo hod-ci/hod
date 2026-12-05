@@ -16,7 +16,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event, Sse};
 use futures_util::Stream;
 use hod_api::{Chain, HELLO_EVENT, Hello, JOB_EVENT, JobHint, RESYNC_EVENT, RUN_EVENT, RunHint};
 use hod_store::OrgId;
@@ -28,8 +28,6 @@ use crate::App;
 
 /// How long announcements of one run are gathered before it is read.
 pub const GATHER: Duration = Duration::from_millis(250);
-/// How often an idle stream sends a comment, so proxies keep it open.
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// Changes an org's broadcast holds for its slowest stream; one further
 /// behind gets `resync`.
 const BACKLOG: usize = 1024;
@@ -248,7 +246,7 @@ pub fn stream(
     topic: Topic,
     ended: crate::stream_gate::StreamEnd,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let (tx, mut rx) = mpsc::channel(16);
+    let (tx, rx) = mpsc::channel(16);
     // Subscribed before `hello`, so a client that refetches after it
     // misses nothing.
     let changes = app.events.subscribe(org);
@@ -257,8 +255,7 @@ pub fn stream(
             tracing::warn!(error = %Chain(&e), "streaming events");
         }
     });
-    let events = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx).map(|e| e.map(Ok)));
-    Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+    crate::sse::sse(rx)
 }
 
 async fn follow(
@@ -269,15 +266,10 @@ async fn follow(
     ended: &CancellationToken,
 ) -> Result<(), axum::Error> {
     let now = app.store.clock().now();
-    if !emit(
-        ended,
-        tx,
-        Event::default()
-            .event(HELLO_EVENT)
-            .json_data(Hello { server_time: now })?,
-    )
-    .await
-    {
+    let hello = Event::default()
+        .event(HELLO_EVENT)
+        .json_data(Hello { server_time: now })?;
+    if crate::sse::emit(ended, tx, hello).await.is_err() {
         return Ok(());
     }
     loop {
@@ -298,7 +290,7 @@ async fn follow(
             Err(broadcast::error::RecvError::Lagged(_)) => resync()?,
             Err(broadcast::error::RecvError::Closed) => return Ok(()),
         };
-        if !emit(ended, tx, event).await {
+        if crate::sse::emit(ended, tx, event).await.is_err() {
             return Ok(());
         }
     }
@@ -308,16 +300,6 @@ fn resync() -> Result<Event, axum::Error> {
     Event::default()
         .event(RESYNC_EVENT)
         .json_data(serde_json::json!({}))
-}
-
-/// Sends `event`; false once the client has gone or the stream ended.
-async fn emit(ended: &CancellationToken, tx: &mpsc::Sender<Event>, event: Event) -> bool {
-    // Nothing more once the stream has ended, even with room to send it.
-    tokio::select! {
-        biased;
-        () = ended.cancelled() => false,
-        sent = tx.send(event) => sent.is_ok(),
-    }
 }
 
 #[cfg(test)]
