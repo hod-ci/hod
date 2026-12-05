@@ -99,8 +99,9 @@ fn vars(s: &str) -> Result<String, String> {
     let mut i = 0;
     while i < b.len() {
         if b[i] != b'$' {
-            out.push(b[i] as char);
-            i += 1;
+            let end = s[i..].find('$').map_or(s.len(), |n| i + n);
+            out.push_str(&s[i..end]);
+            i = end;
             continue;
         }
         i += 1;
@@ -171,6 +172,13 @@ pub fn check_key_file(k: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vars_takes_out_only_the_vars() {
+        assert_eq!(vars("é/${X:-ü}/$Y/.cache").unwrap(), "é/ü//.cache");
+        assert!(vars("${X").is_err());
+        assert!(vars("$-").is_err());
+    }
 
     #[test]
     fn every_builtin_preset_parses() {
