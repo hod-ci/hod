@@ -181,60 +181,23 @@ impl Task {
         )
         .await
         {
-            // Nothing ran: the setup log says why.
-            let msg = format!("hod: checking out {}: {e}\n", source.clone_url);
-            self.events.push(rp::JobEvent {
-                seq: 1,
-                time_ms: now_ms(),
-                event: Some(
-                    rp::LogChunk {
-                        stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
-                        data: msg.into_bytes(),
-                        hod: true,
-                        ..Default::default()
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            });
-            self.flush_all().await;
-            self.complete(
-                outcome(Some(ReasonCode::Checkout)),
-                &format!("checkout failed: {e}"),
-                1,
-                [],
-                None,
-            )
-            .await;
-            return;
+            return self
+                .fail_setup(
+                    format!("hod: checking out {}: {e}\n", source.clone_url),
+                    ReasonCode::Checkout,
+                    &format!("checkout failed: {e}"),
+                )
+                .await;
         }
 
         if let Err(e) = self.fetch_components().await {
-            let msg = format!("hod: fetching the job's components: {e}\n");
-            self.events.push(rp::JobEvent {
-                seq: 1,
-                time_ms: now_ms(),
-                event: Some(
-                    rp::LogChunk {
-                        stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
-                        data: msg.into_bytes(),
-                        hod: true,
-                        ..Default::default()
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            });
-            self.flush_all().await;
-            self.complete(
-                outcome(Some(ReasonCode::Setup)),
-                &format!("fetching components: {e}"),
-                1,
-                [],
-                None,
-            )
-            .await;
-            return;
+            return self
+                .fail_setup(
+                    format!("hod: fetching the job's components: {e}\n"),
+                    ReasonCode::Setup,
+                    &format!("fetching components: {e}"),
+                )
+                .await;
         }
 
         let (outcome, reason, last_seq, outputs, guard) = match self.supervise(&src).await {
@@ -511,6 +474,28 @@ impl Task {
             }
             Err(e) => eprintln!("hod-runner: sending events: {e}; will retry"),
         }
+    }
+
+    /// Ends a job whose setup failed before anything ran: `log` is its only
+    /// line, in the setup log, then the job completes with `code`.
+    async fn fail_setup(&mut self, log: String, code: ReasonCode, reason: &str) {
+        self.events.push(rp::JobEvent {
+            seq: 1,
+            time_ms: now_ms(),
+            event: Some(
+                rp::LogChunk {
+                    stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
+                    data: log.into_bytes(),
+                    hod: true,
+                    ..Default::default()
+                }
+                .into(),
+            ),
+            ..Default::default()
+        });
+        self.flush_all().await;
+        self.complete(outcome(Some(code)), reason, 1, [], None)
+            .await;
     }
 
     /// Sends every waiting event, retrying for a while.
