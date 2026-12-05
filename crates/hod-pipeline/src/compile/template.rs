@@ -10,7 +10,7 @@ use hod_proto::hod::v1 as ir;
 
 use super::component::Manifest;
 use super::names::{did_you_mean, is_ident};
-use super::{CALLER_KEYS, Compiler, Entry, JOB_FUTURE, JOB_KEYS, Matrix, Want};
+use super::{CALLER_KEYS, Compiler, Entry, JOB_FUTURE, JOB_KEYS, Matrix};
 use crate::diag::Pos;
 use crate::yaml::{Kind, Node};
 
@@ -221,19 +221,9 @@ impl Compiler<'_> {
         };
         let get = |k: &str| entries.iter().find(|f| f.key == k);
         let siblings: HashMap<String, String> = call.names.iter().cloned().collect();
-        let needs = match get("needs") {
-            Some(f) => {
-                let list = self.string_list(&f.value, &format!("{what}: needs"));
-                let list = self.check_caller_needs(list, &siblings, &e.key, &what, f.value.pos);
-                self.expand_needs(list)
-            }
-            None => Vec::new(),
-        };
-        let matrix = get("matrix").map(|f| self.matrix(&f.value, &e.key));
+        let (needs, matrix, caller_if) = self.caller_parts(&entries, &siblings, e, &what);
         let keys = matrix.as_ref().map(|m| &m.keys);
         let scope = super::Scope::Job(&needs, keys, None);
-        let caller_if =
-            get("if").and_then(|f| self.expr(&f.value, format!("{what}: if"), Want::Bool, scope));
         let (inputs, steps, info) =
             self.template_inputs(get("with").map(|f| &f.value), &m, &what, e.key_pos, scope);
         let secrets = self.secret_map(get("secrets"), t, &m.ir.origin, &what, e.key_pos);

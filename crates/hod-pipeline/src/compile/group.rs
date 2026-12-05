@@ -11,7 +11,7 @@ use hod_proto::hod::v1 as ir;
 use super::names::{did_you_mean, is_job_name};
 use super::template::{Caller, Via};
 use super::{
-    CALLER_KEYS, Compiler, Entry, GROUP_FILE_KEYS, GROUP_KEYS, JOB_FUTURE, JOB_KEYS, Want,
+    CALLER_KEYS, Compiler, Entry, GROUP_FILE_KEYS, GROUP_KEYS, JOB_FUTURE, JOB_KEYS, Matrix, Want,
 };
 use crate::diag::Pos;
 use crate::files::FileKind;
@@ -369,20 +369,7 @@ impl Compiler<'_> {
             return Vec::new();
         }
         let siblings = group.siblings();
-        let get = |k: &str| entries.iter().find(|f| f.key == k);
-        let needs = match get("needs") {
-            Some(f) => {
-                let list = self.string_list(&f.value, &format!("{what}: needs"));
-                let list = self.check_caller_needs(list, &siblings, &e.key, &what, f.value.pos);
-                self.expand_needs(list)
-            }
-            None => Vec::new(),
-        };
-        let matrix = get("matrix").map(|f| self.matrix(&f.value, &e.key));
-        let keys = matrix.as_ref().map(|m| &m.keys);
-        let scope = super::Scope::Job(&needs, keys, None);
-        let caller_if =
-            get("if").and_then(|f| self.expr(&f.value, format!("{what}: if"), Want::Bool, scope));
+        let (needs, matrix, caller_if) = self.caller_parts(&entries, &siblings, e, &what);
 
         let old = self.siblings.replace(Rc::new(siblings.clone()));
         let mut out = Vec::new();
@@ -416,6 +403,32 @@ impl Compiler<'_> {
     /// hide: inside, `jobs.<name>` means the sibling. Returns `needs`
     /// without the caller itself, reported here once rather than again for
     /// each of its jobs.
+    /// A template's or group's call: its own `needs:`, `matrix:` and
+    /// `if:`, checked in that order, for the jobs it makes.
+    pub(super) fn caller_parts(
+        &mut self,
+        entries: &[Entry],
+        siblings: &HashMap<String, String>,
+        e: &Entry,
+        what: &str,
+    ) -> (Vec<String>, Option<Matrix>, Option<ir::Expr>) {
+        let get = |k: &str| entries.iter().find(|f| f.key == k);
+        let needs = match get("needs") {
+            Some(f) => {
+                let list = self.string_list(&f.value, &format!("{what}: needs"));
+                let list = self.check_caller_needs(list, siblings, &e.key, what, f.value.pos);
+                self.expand_needs(list)
+            }
+            None => Vec::new(),
+        };
+        let matrix = get("matrix").map(|f| self.matrix(&f.value, &e.key));
+        let keys = matrix.as_ref().map(|m| &m.keys);
+        let scope = super::Scope::Job(&needs, keys, None);
+        let caller_if =
+            get("if").and_then(|f| self.expr(&f.value, format!("{what}: if"), Want::Bool, scope));
+        (needs, matrix, caller_if)
+    }
+
     pub(super) fn check_caller_needs(
         &mut self,
         mut needs: Vec<String>,
