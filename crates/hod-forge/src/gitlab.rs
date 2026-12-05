@@ -18,7 +18,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, is_zero_sha,
+    StatusError, StatusState, WebhookError, checked_delivery_id, header, is_zero_sha, truncate,
 };
 
 type HmacSha256 = hmac::Hmac<sha2::Sha256>;
@@ -92,12 +92,7 @@ impl GitLab {
             token: token.into(),
             secret: secret.map(Into::into),
             signing_key,
-            http: hod_tls::http(None)
-                .expect("TLS with the system's roots")
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("building the HTTP client"),
+            http: crate::http_client(),
         })
     }
 
@@ -115,14 +110,6 @@ impl GitLab {
     fn api(&self, path: &str) -> String {
         format!("{}/api/v4/{path}", self.url)
     }
-}
-
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
 }
 
 /// The `webhook-signature` value GitLab sends for a delivery signed with
@@ -223,10 +210,7 @@ impl Forge for GitLab {
             .ok_or_else(|| {
                 WebhookError::Invalid("no webhook-id or Idempotency-Key header".into())
             })?;
-        if id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(WebhookError::Invalid("malformed webhook-id".into()));
-        }
-        Ok(id.to_string())
+        checked_delivery_id(id, "webhook-id")
     }
 
     fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError> {
@@ -404,15 +388,6 @@ fn repo_ref(path: &str) -> Option<RepoRef> {
 /// A project's ID in API paths: its URL-encoded path.
 fn project_id(repo: &RepoRef) -> String {
     format!("{}%2F{}", repo.owner.replace('/', "%2F"), repo.name)
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut t: String = s.chars().take(max - 1).collect();
-    t.push('…');
-    t
 }
 
 // --- Payloads: only the fields Hod reads. ---

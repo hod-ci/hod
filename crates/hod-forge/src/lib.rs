@@ -370,8 +370,62 @@ pub struct StatusError {
     pub message: String,
 }
 
+/// The value of header `name`, trimmed; `None` if it is missing, empty or
+/// not text.
+pub(crate) fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+/// A delivery's ID from header `name`, as the server stores it to spot
+/// repeats: at most 100 printable ASCII characters.
+pub(crate) fn checked_delivery_id(id: &str, name: &str) -> Result<String, WebhookError> {
+    if id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(WebhookError::Invalid(format!("malformed {name}")));
+    }
+    Ok(id.to_string())
+}
+
+/// `s`, cut to `max` characters with an ellipsis if it is longer.
+pub(crate) fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().take(max - 1).collect();
+    t.push('…');
+    t
+}
+
+/// A client builder for calls to a forge, with the system's roots and the
+/// timeouts every forge call gets.
+pub(crate) fn http_builder() -> reqwest::ClientBuilder {
+    hod_tls::http(None)
+        .expect("TLS with the system's roots")
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+}
+
+/// A client for calls to a forge: [`http_builder`], built.
+pub(crate) fn http_client() -> reqwest::Client {
+    http_builder().build().expect("building the HTTP client")
+}
+
 /// A git object ID of all zeros: the "before" of a new branch, the "after" of
 /// a deleted one.
 pub(crate) fn is_zero_sha(sha: &str) -> bool {
     !sha.is_empty() && sha.bytes().all(|b| b == b'0')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_on_characters() {
+        assert_eq!(truncate("abc", 5), "abc");
+        assert_eq!(truncate("ééééé", 3), "éé…");
+    }
 }

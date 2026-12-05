@@ -5,14 +5,11 @@
 //! may read. The user's token is dropped when that's done.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use crate::github::GitHubApp;
-
-const API_VERSION: &str = "2022-11-28";
 
 /// The most pages of orgs or teams read (100 a page).
 const MAX_PAGES: usize = 10;
@@ -67,10 +64,7 @@ impl GitHubSignIn {
             url,
             client_id: app.client_id.clone(),
             client_secret: secret,
-            http: hod_tls::http(None)
-                .expect("TLS with the system's roots")
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(30))
+            http: crate::http_builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("building the HTTP client"),
@@ -252,7 +246,7 @@ impl GitHubSignIn {
             .http
             .get(&url)
             .header("accept", "application/vnd.github+json")
-            .header("x-github-api-version", API_VERSION)
+            .header("x-github-api-version", crate::github::API_VERSION)
             .bearer_auth(token.expose_secret())
             .send()
             .await

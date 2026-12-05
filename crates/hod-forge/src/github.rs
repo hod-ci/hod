@@ -24,13 +24,14 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, GitAuth, HeaderMap, Hook, HookRun,
-    RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError, is_zero_sha,
+    RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError, checked_delivery_id,
+    header, is_zero_sha, truncate,
 };
 
 type HmacSha256 = hmac::Hmac<sha2::Sha256>;
 
 /// The REST API version Hod is written against.
-const API_VERSION: &str = "2022-11-28";
+pub(crate) const API_VERSION: &str = "2022-11-28";
 /// How long a repository's installation ID is remembered.
 const INSTALLATION_TTL: Duration = Duration::from_secs(3600);
 /// A token this close to expiring is replaced.
@@ -113,12 +114,7 @@ impl GitHub {
             issuer,
             key,
             secret: app.webhook_secret.clone(),
-            http: hod_tls::http(None)
-                .expect("TLS with the system's roots")
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("building the HTTP client"),
+            http: crate::http_client(),
             installations: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
         })
@@ -366,14 +362,6 @@ async fn ok(r: reqwest::Response, doing: &str) -> Result<reqwest::Response, Stat
     })
 }
 
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-}
-
 /// The signature of `body`, as GitHub sends it in `X-Hub-Signature-256`:
 /// `sha256=` and the lowercase hex HMAC-SHA256 of the raw body, keyed by the
 /// secret.
@@ -381,15 +369,6 @@ pub fn signature(secret: &str, body: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC takes any key");
     mac.update(body);
     format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut t: String = s.chars().take(max - 1).collect();
-    t.push('…');
-    t
 }
 
 /// A check run's name: the status context without `hod/`, since GitHub
@@ -500,10 +479,7 @@ impl Forge for GitHub {
     fn delivery_id(&self, headers: &HeaderMap) -> Result<String, WebhookError> {
         let id = header(headers, "x-github-delivery")
             .ok_or_else(|| WebhookError::Invalid("no X-GitHub-Delivery header".into()))?;
-        if id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(WebhookError::Invalid("malformed X-GitHub-Delivery".into()));
-        }
-        Ok(id.to_string())
+        checked_delivery_id(id, "X-GitHub-Delivery")
     }
 
     fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError> {

@@ -4,7 +4,6 @@
 
 use hod_api::Chain;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use buffa::MessageField;
 use hmac::{KeyInit, Mac};
@@ -15,7 +14,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, is_zero_sha,
+    StatusError, StatusState, WebhookError, checked_delivery_id, header, is_zero_sha, truncate,
 };
 
 type HmacSha256 = hmac::Hmac<sha2::Sha256>;
@@ -42,12 +41,7 @@ impl Forgejo {
             url: url.trim_end_matches('/').to_string(),
             token: token.into(),
             secret: secret.into(),
-            http: hod_tls::http(None)
-                .expect("TLS with the system's roots")
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("building the HTTP client"),
+            http: crate::http_client(),
             skipped: AtomicBool::new(true),
         }
     }
@@ -56,14 +50,6 @@ impl Forgejo {
     pub fn url(&self) -> &str {
         &self.url
     }
-}
-
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
 }
 
 /// The signature of `body`, as Forgejo sends it in `X-Forgejo-Signature`:
@@ -108,10 +94,7 @@ impl Forge for Forgejo {
         let id = header(headers, "x-forgejo-delivery")
             .or_else(|| header(headers, "x-gitea-delivery"))
             .ok_or_else(|| WebhookError::Invalid("no X-Forgejo-Delivery header".into()))?;
-        if id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(WebhookError::Invalid("malformed X-Forgejo-Delivery".into()));
-        }
-        Ok(id.to_string())
+        checked_delivery_id(id, "X-Forgejo-Delivery")
     }
 
     fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError> {
@@ -286,15 +269,6 @@ impl Forge for Forgejo {
 /// The major version of `17.0.1+gitea-1.22.0`.
 fn major(version: &str) -> Option<u32> {
     version.split(['.', '+', '-']).next()?.parse().ok()
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut t: String = s.chars().take(max - 1).collect();
-    t.push('…');
-    t
 }
 
 // --- Payloads: only the fields Hod reads. ---
@@ -508,12 +482,6 @@ mod tests {
         assert_eq!(major("17.0.1+gitea-1.22.0"), Some(17));
         assert_eq!(major("1.21.11-1"), Some(1));
         assert_eq!(major("dev"), None);
-    }
-
-    #[test]
-    fn truncates_on_characters() {
-        assert_eq!(truncate("abc", 5), "abc");
-        assert_eq!(truncate("ééééé", 3), "éé…");
     }
 
     #[test]
