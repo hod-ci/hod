@@ -15,6 +15,7 @@
 use anyhow::Context as _;
 use std::io::{IsTerminal, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -124,17 +125,7 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
         None => {
             let made = browser_token(&target, &args.ask, "hod on")?;
             let info = made.info;
-            let path = save(&url, &target, |h| {
-                h.orgs.insert(
-                    info.org.clone(),
-                    OrgToken {
-                        token: made.token.into(),
-                        id: Some(info.id.clone()),
-                        expires_at: info.expires_at.format(&Rfc3339).ok(),
-                    },
-                );
-                h.org = Some(info.org.clone());
-            })?;
+            let path = save_personal(&url, &target, made.token.into(), &info)?;
             eprintln!(
                 "logged in to {url} as {} in org {}, with a {} token that expires {}",
                 info.user_name,
@@ -151,7 +142,7 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
 
 /// Checks a token from stdin or `HOD_TOKEN` and saves it: a personal
 /// token for its org, any other (the admin token) for every org.
-fn login_with_token(url: &str, target: &Server, token: SecretString) -> Result<std::path::PathBuf> {
+fn login_with_token(url: &str, target: &Server, token: SecretString) -> Result<PathBuf> {
     let trimmed = token.expose_secret().trim();
     if trimmed.is_empty() {
         return Err(anyhow::anyhow!("hod login: the token is empty"));
@@ -163,17 +154,7 @@ fn login_with_token(url: &str, target: &Server, token: SecretString) -> Result<s
         .starts_with(hod_api::PERSONAL_TOKEN_PREFIX)
     {
         let t: PersonalToken = api.send(api.get("/tokens/current"))?;
-        let path = save(url, target, |h| {
-            h.orgs.insert(
-                t.org.clone(),
-                OrgToken {
-                    token,
-                    id: Some(t.id.clone()),
-                    expires_at: t.expires_at.format(&Rfc3339).ok(),
-                },
-            );
-            h.org = Some(t.org.clone());
-        })?;
+        let path = save_personal(url, target, token, &t)?;
         eprintln!(
             "logged in to {url} as {} in org {}, with a {} token",
             t.user_name,
@@ -195,8 +176,29 @@ fn login_with_token(url: &str, target: &Server, token: SecretString) -> Result<s
     Ok(path)
 }
 
+/// Saves personal token `token`, which `info` describes, for its org, and
+/// makes that org the default: the file it went to.
+fn save_personal(
+    url: &str,
+    target: &Server,
+    token: SecretString,
+    info: &PersonalToken,
+) -> Result<PathBuf> {
+    save(url, target, |h| {
+        h.orgs.insert(
+            info.org.clone(),
+            OrgToken {
+                token,
+                id: Some(info.id.clone()),
+                expires_at: info.expires_at.format(&Rfc3339).ok(),
+            },
+        );
+        h.org = Some(info.org.clone());
+    })
+}
+
 /// Updates the saved entry for `url` and makes it the current server.
-fn save(url: &str, target: &Server, update: impl FnOnce(&mut Host)) -> Result<std::path::PathBuf> {
+fn save(url: &str, target: &Server, update: impl FnOnce(&mut Host)) -> Result<PathBuf> {
     // Saved for commands run from any directory, so not relative to this one.
     let ca_cert = match target.tls.ca_cert.clone() {
         Some(p) => Some(std::path::absolute(&p).with_context(|| p.display().to_string())?),
