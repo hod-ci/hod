@@ -152,6 +152,22 @@ impl Cell {
     }
 }
 
+/// `cells`' text as runs of one style, `(style, text)`, with combining
+/// marks after their characters: a row's spans, and the saved cells.
+fn runs(cells: &[Cell]) -> Vec<(u16, String)> {
+    let mut runs: Vec<(u16, String)> = Vec::new();
+    for c in cells.iter().filter(|c| !c.is_continuation()) {
+        match runs.last_mut() {
+            Some((style, text)) if *style == c.style => text.push(c.ch),
+            _ => runs.push((c.style, c.ch.to_string())),
+        }
+        if let Some(marks) = &c.marks {
+            runs.last_mut().expect("just pushed").1.push_str(marks);
+        }
+    }
+    runs
+}
+
 /// A row of the live area.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct LiveRow {
@@ -512,22 +528,10 @@ impl Core {
             .iter()
             .rposition(|c| !c.is_blank() && !c.is_continuation())
             .map_or(0, |i| i + 1);
-        let mut spans: Vec<LogSpan> = Vec::new();
-        for cell in &r.cells[..end] {
-            if cell.is_continuation() {
-                continue;
-            }
-            match spans.last_mut() {
-                Some(s) if s.style == cell.style => s.text.push(cell.ch),
-                _ => spans.push(LogSpan {
-                    text: cell.ch.to_string(),
-                    style: cell.style,
-                }),
-            }
-            if let Some(comb) = &cell.marks {
-                spans.last_mut().expect("just pushed").text.push_str(comb);
-            }
-        }
+        let spans: Vec<LogSpan> = runs(&r.cells[..end])
+            .into_iter()
+            .map(|(style, text)| LogSpan { text, style })
+            .collect();
         let plain: String = spans.iter().map(|s| s.text.as_str()).collect();
         let cols = u32::try_from(plain.width()).unwrap_or(u32::MAX);
         LogRow {
@@ -661,17 +665,7 @@ mod cells {
     use crate::Cell;
 
     pub(super) fn serialize<S: Serializer>(cells: &[Cell], s: S) -> Result<S::Ok, S::Error> {
-        let mut runs: Vec<(u16, String)> = Vec::new();
-        for c in cells.iter().filter(|c| !c.is_continuation()) {
-            match runs.last_mut() {
-                Some((style, text)) if *style == c.style => text.push(c.ch),
-                _ => runs.push((c.style, c.ch.to_string())),
-            }
-            if let Some(comb) = &c.marks {
-                runs.last_mut().expect("just pushed").1.push_str(comb);
-            }
-        }
-        runs.serialize(s)
+        crate::runs(cells).serialize(s)
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Cell>, D::Error> {
