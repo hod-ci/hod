@@ -245,16 +245,14 @@ impl Task {
                 done.outputs,
                 done.guard.into_option(),
             ),
-            Err(e) if self.cancelled => (
-                outcome(Some(ReasonCode::Cancelled)).into(),
-                e,
-                self.last_seq(),
-                Default::default(),
-                None,
-            ),
-            // The job process died without a result.
+            // Cancelled, or the job process died without a result.
             Err(e) => (
-                outcome(Some(ReasonCode::RunnerError)).into(),
+                outcome(Some(if self.cancelled {
+                    ReasonCode::Cancelled
+                } else {
+                    ReasonCode::RunnerError
+                }))
+                .into(),
                 e,
                 self.last_seq(),
                 Default::default(),
