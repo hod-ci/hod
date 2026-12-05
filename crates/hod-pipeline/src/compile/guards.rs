@@ -54,22 +54,19 @@ impl Compiler<'_> {
                 );
                 continue;
             }
-            {
-                if let Some(first) = &gateway {
-                    self.diags.add(
-                        uses.value.pos,
-                        format!(
-                            "{what}: {} and {first} are both gateways; a job has one way out",
-                            m.ir.origin
-                        ),
-                    );
-                    continue;
-                }
-                gateway = Some(m.ir.origin.clone());
+            if let Some(first) = &gateway {
+                self.diags.add(
+                    uses.value.pos,
+                    format!(
+                        "{what}: {} and {first} are both gateways; a job has one way out",
+                        m.ir.origin
+                    ),
+                );
+                continue;
             }
+            gateway = Some(m.ir.origin.clone());
             let with = entries.iter().find(|e| e.key == "with").map(|e| &e.value);
-            let at = item.pos;
-            let with = self.with_inputs(with, &m, &what, at, scope);
+            let with = self.with_inputs(with, &m, &what, item.pos, scope);
             out.push(ir::Guard {
                 component: buffa::MessageField::some(m.ir.clone()),
                 with,
