@@ -220,13 +220,14 @@ impl Docker {
         ))
     }
 
-    fn running(&self, container: &str) -> bool {
+    /// Whether `container` is running.
+    pub(super) fn running(&self, container: &str) -> bool {
         self.output(&["inspect", "--format", "{{.State.Running}}", container])
             .is_ok_and(|r| r == "true")
     }
 
     /// A container's last `n` lines of output, on one line.
-    fn last_lines(&self, container: &str, n: usize) -> String {
+    pub(super) fn last_lines(&self, container: &str, n: usize) -> String {
         self.cli()
             .args(["logs", "--tail", &n.to_string(), container])
             .stdin(Stdio::null())

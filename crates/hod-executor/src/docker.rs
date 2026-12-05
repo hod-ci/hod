@@ -595,30 +595,14 @@ impl Docker {
         res.sidecar = Some(sidecar.clone());
 
         let deadline = Instant::now() + DAEMON_START;
-        loop {
-            if self
-                .output(&["exec", &sidecar, "docker", "-H", DOCKER_HOST, "version"])
-                .is_ok()
-            {
-                break;
-            }
-            let running = self
-                .output(&["inspect", "--format", "{{.State.Running}}", &sidecar])
-                .is_ok_and(|r| r == "true");
-            if !running || Instant::now() >= deadline {
-                let logs = self
-                    .cli()
-                    .args(["logs", "--tail", "5", &sidecar])
-                    .stdin(Stdio::null())
-                    .output()
-                    .map(|o| {
-                        let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-                        s.push_str(&String::from_utf8_lossy(&o.stderr));
-                        s.trim().replace('\n', "; ")
-                    })
-                    .unwrap_or_default();
+        while self
+            .output(&["exec", &sidecar, "docker", "-H", DOCKER_HOST, "version"])
+            .is_err()
+        {
+            if !self.running(&sidecar) || Instant::now() >= deadline {
                 return Err(Error::infra(format!(
-                    "the job's Docker daemon didn't start: {logs}"
+                    "the job's Docker daemon didn't start: {}",
+                    self.last_lines(&sidecar, 5)
                 )));
             }
             std::thread::sleep(Duration::from_millis(200));
