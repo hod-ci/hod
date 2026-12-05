@@ -523,12 +523,20 @@ async fn the_proxy_sends_a_credential_only_under_its_url() {
         url.strip_suffix("/app.git").unwrap().to_string()
     };
 
-    // The forge's own credential, and the owner's: on past the check (the
-    // file:// upstream then fails).
+    // The forge's own credential, and the owner's: on past the check, to
+    // the file:// upstream, which then fails.
     for auth_url in [None, Some(owner_url("acme-evil"))] {
         *forge.auth_url.lock().unwrap() = auth_url.clone();
         let (status, body) = refs().await;
-        assert!(!body.contains(REFUSED), "{auth_url:?}: {status} {body}");
+        assert_eq!(
+            status,
+            reqwest::StatusCode::BAD_GATEWAY,
+            "{auth_url:?}: {body}"
+        );
+        assert!(
+            body.contains("the forge didn't answer"),
+            "{auth_url:?}: {body}"
+        );
     }
     // Another owner's whose name is a prefix of this one's: refused.
     *forge.auth_url.lock().unwrap() = Some(owner_url("acme"));
