@@ -115,7 +115,7 @@ impl Throttle {
     /// Whether to log now; if so, the next one waits.
     pub(crate) fn ready(&self) -> bool {
         let now = tokio::time::Instant::now();
-        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = crate::lock(&self.0);
         if last.is_none_or(|at| now.duration_since(at) >= WARNING_EVERY) {
             *last = Some(now);
             return true;

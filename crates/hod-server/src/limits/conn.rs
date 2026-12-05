@@ -162,7 +162,7 @@ impl ConnState {
     }
 
     fn idle_since(&self) -> Instant {
-        *self.idle_since.lock().unwrap_or_else(|e| e.into_inner())
+        *crate::lock(&self.idle_since)
     }
 }
 
@@ -174,7 +174,7 @@ impl Drop for InFlight {
         let state = &self.0;
         // Set before the count drops, so a reader that sees 0 sees the
         // new time.
-        *state.idle_since.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        *crate::lock(&state.idle_since) = Instant::now();
         if state.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
             state.reader.wake();
         }

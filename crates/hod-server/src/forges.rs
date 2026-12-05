@@ -604,11 +604,7 @@ pub async fn send_statuses(app: Arc<App>) {
         let (app, forge) = (app.clone(), forge.clone());
         tokio::spawn(async move {
             probe(&app, forge.as_ref()).await;
-            app.forge_wake
-                .probed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(forge.kind().to_string());
+            crate::lock(&app.forge_wake.probed).insert(forge.kind().to_string());
             app.forge_wake.statuses.notify_one();
         });
     }
@@ -665,11 +661,7 @@ pub async fn send_due(app: &App) -> Result<bool, hod_store::Error> {
     let s = &app.forge_settings;
     // Only forges that have answered their probe: the others' statuses
     // wait, untouched, without holding up these.
-    let probed: Vec<String> = app
-        .forge_wake
-        .probed
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    let probed: Vec<String> = crate::lock(&app.forge_wake.probed)
         .iter()
         .cloned()
         .collect();

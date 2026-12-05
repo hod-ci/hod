@@ -84,7 +84,7 @@ pub struct EventHub {
 impl EventHub {
     /// A new stream's view of `org`'s changes.
     pub fn subscribe(&self, org: OrgId) -> broadcast::Receiver<Arc<Change>> {
-        let mut orgs = lock(&self.orgs);
+        let mut orgs = crate::lock(&self.orgs);
         orgs.entry(org)
             .or_insert_with(|| broadcast::channel(BACKLOG).0)
             .subscribe()
@@ -92,7 +92,7 @@ impl EventHub {
 
     /// The sender of `org`'s changes, if a stream of it is open here.
     fn sender(&self, org: OrgId) -> Option<broadcast::Sender<Arc<Change>>> {
-        let mut orgs = lock(&self.orgs);
+        let mut orgs = crate::lock(&self.orgs);
         let tx = orgs.get(&org)?;
         if tx.receiver_count() == 0 {
             orgs.remove(&org);
@@ -105,13 +105,13 @@ impl EventHub {
     /// unless that is already planned or no stream of its org is open here.
     pub fn changed(app: &Arc<App>, org: OrgId, run: Uuid) {
         let hub = &app.events;
-        if hub.sender(org).is_none() || !lock(&hub.gathering).insert((org, run)) {
+        if hub.sender(org).is_none() || !crate::lock(&hub.gathering).insert((org, run)) {
             return;
         }
         let app = app.clone();
         tokio::spawn(async move {
             tokio::time::sleep(GATHER).await;
-            lock(&app.events.gathering).remove(&(org, run));
+            crate::lock(&app.events.gathering).remove(&(org, run));
             if let Err(e) = app.events.send(&app, org, run).await {
                 tracing::warn!(%run, error = %Chain(&e), "reading a changed run");
                 app.events.resync(Some(org));
@@ -129,7 +129,7 @@ impl EventHub {
         };
         let mut out = Vec::new();
         {
-            let mut sent = lock(&self.sent);
+            let mut sent = crate::lock(&self.sent);
             if sent.len() >= REMEMBERED {
                 sent.retain(|_, s| s.at.elapsed() < IDLE);
                 // Still full: forget the least recently changed half.
@@ -202,7 +202,7 @@ impl EventHub {
     /// Tells `org`'s streams (every org's with `None`) that they may have
     /// missed changes, as when the database's announcements were lost.
     pub fn resync(&self, org: Option<OrgId>) {
-        let orgs = lock(&self.orgs);
+        let orgs = crate::lock(&self.orgs);
         for (o, tx) in orgs.iter() {
             if org.is_none_or(|org| org == *o) {
                 let _ = tx.send(Arc::new(Change::Resync));
@@ -210,13 +210,9 @@ impl EventHub {
         }
         // What was sent before may have been missed too.
         if org.is_none() {
-            lock(&self.sent).clear();
+            crate::lock(&self.sent).clear();
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Which of an org's changes a stream wants.

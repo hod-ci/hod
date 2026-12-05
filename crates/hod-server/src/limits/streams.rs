@@ -73,7 +73,7 @@ impl StreamCaps {
     /// cap is full.
     pub(crate) fn take(self: &Arc<Self>, key: Option<Key>) -> Result<StreamPermit, ApiError> {
         let full = {
-            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let mut open = crate::lock(&self.open);
             let (total, keys) = &mut *open;
             let mine = key
                 .as_ref()
@@ -111,7 +111,7 @@ impl StreamCaps {
     /// Streams open in all, and keys with any open.
     #[cfg(test)]
     pub(crate) fn open(&self) -> (usize, usize) {
-        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let open = crate::lock(&self.open);
         (open.0, open.1.len())
     }
 }
@@ -132,7 +132,7 @@ impl std::fmt::Debug for StreamPermit {
 
 impl Drop for StreamPermit {
     fn drop(&mut self) {
-        let mut open = self.caps.open.lock().unwrap_or_else(|e| e.into_inner());
+        let mut open = crate::lock(&self.caps.open);
         let (total, keys) = &mut *open;
         *total = total.saturating_sub(1);
         if let Some(k) = &self.key

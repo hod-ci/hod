@@ -1220,9 +1220,7 @@ pub struct Wake {
 impl Wake {
     /// The org's wake-up signal.
     pub fn org(&self, org: OrgId) -> Arc<tokio::sync::Notify> {
-        self.orgs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        crate::lock(&self.orgs)
             .entry(org.as_uuid())
             .or_default()
             .clone()
@@ -1230,7 +1228,7 @@ impl Wake {
 
     /// Wakes the org's waiting runners, or everyone's when `org` is `None`.
     pub fn wake(&self, org: Option<Uuid>) {
-        let orgs = self.orgs.lock().unwrap_or_else(|e| e.into_inner());
+        let orgs = crate::lock(&self.orgs);
         match org {
             Some(o) => {
                 if let Some(n) = orgs.get(&o) {

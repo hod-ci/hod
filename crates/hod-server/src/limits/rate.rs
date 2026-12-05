@@ -162,7 +162,7 @@ impl Gcra {
 
     pub(super) fn shard(&self, key: &Key) -> std::sync::MutexGuard<'_, HashMap<Key, u64>> {
         let i = usize::try_from(self.hasher.hash_one(key) % SHARDS as u64).unwrap_or(0);
-        self.shards[i].lock().unwrap_or_else(|e| e.into_inner())
+        crate::lock(&self.shards[i])
     }
 
     /// The latest a key's arrival time may be: an empty bucket. One
@@ -218,7 +218,7 @@ impl Gcra {
     pub(crate) fn sweep(&self) {
         let now = self.now();
         for shard in &self.shards {
-            let mut map = shard.lock().unwrap_or_else(|e| e.into_inner());
+            let mut map = crate::lock(shard);
             map.retain(|_, tat| *tat > now && *tat <= self.latest(now));
             if map.capacity() > 2 * map.len().max(64) {
                 map.shrink_to_fit();
@@ -229,10 +229,7 @@ impl Gcra {
     /// How many keys are held.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.shards
-            .iter()
-            .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()).len())
-            .sum()
+        self.shards.iter().map(|s| crate::lock(s).len()).sum()
     }
 }
 

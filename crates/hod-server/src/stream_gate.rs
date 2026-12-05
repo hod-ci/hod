@@ -85,7 +85,7 @@ impl StreamGate {
         now: OffsetDateTime,
         permit: StreamPermit,
     ) -> StreamEnd {
-        let stream = lock(&self.orgs)
+        let stream = crate::lock(&self.orgs)
             .entry(org)
             .or_insert_with(|| stopping.child_token())
             .child_token();
@@ -96,7 +96,7 @@ impl StreamGate {
             };
         };
         let ended = {
-            let mut sessions = lock(&self.sessions);
+            let mut sessions = crate::lock(&self.sessions);
             let (token, n) = sessions
                 .entry(session.hash)
                 .or_insert_with(|| (CancellationToken::new(), 0));
@@ -112,7 +112,7 @@ impl StreamGate {
                 () = tokio::time::sleep(left) => watch.cancel(),
                 () = watch.cancelled() => {}
             }
-            let mut sessions = lock(&sessions);
+            let mut sessions = crate::lock(&sessions);
             if let Some((_, n)) = sessions.get_mut(&session.hash) {
                 *n -= 1;
                 if *n == 0 {
@@ -129,7 +129,7 @@ impl StreamGate {
     /// Ends the streams of `org` (of every org with `None`, as when
     /// announcements may have been lost).
     pub fn access_changed(&self, org: Option<OrgId>) {
-        let mut orgs = lock(&self.orgs);
+        let mut orgs = crate::lock(&self.orgs);
         match org {
             Some(org) => {
                 if let Some(t) = orgs.remove(&org) {
@@ -146,14 +146,10 @@ impl StreamGate {
             return;
         };
         // Its watchers remove it as they end.
-        if let Some((t, _)) = lock(&self.sessions).get(&hash) {
+        if let Some((t, _)) = crate::lock(&self.sessions).get(&hash) {
             t.cancel();
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -232,7 +228,7 @@ mod tests {
         assert!(!theirs.is_cancelled() && !anonymous.is_cancelled());
         // Its watcher is gone, so the map doesn't grow.
         tokio::time::timeout(SOON, async {
-            while lock(&gate.sessions).contains_key(&[1; 32]) {
+            while crate::lock(&gate.sessions).contains_key(&[1; 32]) {
                 tokio::task::yield_now().await;
             }
         })
@@ -254,7 +250,7 @@ mod tests {
         );
         drop(s);
         tokio::time::timeout(SOON, async {
-            while lock(&gate.sessions).contains_key(&[1; 32]) {
+            while crate::lock(&gate.sessions).contains_key(&[1; 32]) {
                 tokio::task::yield_now().await;
             }
         })

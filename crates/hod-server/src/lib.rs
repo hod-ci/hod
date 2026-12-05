@@ -82,6 +82,13 @@ fn source_url_for(repository: &str, version: &str) -> String {
     }
 }
 
+/// Locks `m`, carrying on past a panic that poisoned it: every mutex the
+/// server holds guards plain state (maps, counters, instants) that a panic
+/// can't leave half-changed in a way that matters more than stopping.
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// What every request handler shares.
 pub struct App {
     /// The database.

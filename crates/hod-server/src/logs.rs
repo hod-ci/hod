@@ -77,10 +77,6 @@ pub fn rows_key(
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl LogHub {
     /// Live chunks of `job`'s `attempt`'s log (or its `service`'s) stored
     /// from now on. The channel closes when the attempt's logs are archived
@@ -91,7 +87,7 @@ impl LogHub {
         attempt: i32,
         service: Option<&str>,
     ) -> broadcast::Receiver<Arc<Chunk>> {
-        lock(&self.live)
+        crate::lock(&self.live)
             .entry((job, attempt, service.map(String::from)))
             .or_insert_with(|| broadcast::channel(LIVE_CHUNKS).0)
             .subscribe()
@@ -99,7 +95,7 @@ impl LogHub {
 
     /// Hands a stored chunk to the attempt's viewers, if it has any.
     pub fn publish(&self, job: Uuid, attempt: i32, service: Option<&str>, chunk: Chunk) {
-        let mut live = lock(&self.live);
+        let mut live = crate::lock(&self.live);
         let key = (job, attempt, service.map(String::from));
         if let Some(tx) = live.get(&key) {
             if tx.receiver_count() == 0 {
@@ -112,7 +108,7 @@ impl LogHub {
 
     /// Forgets a viewer's channel once nobody else follows the attempt.
     pub fn unsubscribe(&self, job: Uuid, attempt: i32, service: Option<&str>) {
-        let mut live = lock(&self.live);
+        let mut live = crate::lock(&self.live);
         let key = (job, attempt, service.map(String::from));
         if live.get(&key).is_some_and(|tx| tx.receiver_count() == 0) {
             live.remove(&key);
@@ -122,20 +118,20 @@ impl LogHub {
     /// The attempt has ended and its log is archived: viewers' channels
     /// close, and its step names are forgotten.
     pub fn end(&self, job: Uuid, attempt: i32) {
-        lock(&self.live).retain(|(j, a, _), _| (*j, *a) != (job, attempt));
-        lock(&self.steps).remove(&(job, attempt));
+        crate::lock(&self.live).retain(|(j, a, _), _| (*j, *a) != (job, attempt));
+        crate::lock(&self.steps).remove(&(job, attempt));
         self.models.forget(job, attempt);
     }
 
     /// The attempt's step names, by index, if known here.
     pub fn steps(&self, job: Uuid, attempt: i32) -> Option<Arc<Vec<String>>> {
-        lock(&self.steps).get(&(job, attempt)).cloned()
+        crate::lock(&self.steps).get(&(job, attempt)).cloned()
     }
 
     /// Remembers the attempt's step names, from its pipeline.
     pub fn set_steps(&self, job: Uuid, attempt: i32, names: Vec<String>) -> Arc<Vec<String>> {
         let names = Arc::new(names);
-        lock(&self.steps).insert((job, attempt), names.clone());
+        crate::lock(&self.steps).insert((job, attempt), names.clone());
         names
     }
 }
@@ -376,7 +372,7 @@ mod tests {
 
         drop(other);
         hub.unsubscribe(job, 2, None);
-        assert!(lock(&hub.live).is_empty());
+        assert!(crate::lock(&hub.live).is_empty());
 
         assert!(hub.steps(job, 1).is_none());
         hub.set_steps(job, 1, vec!["build".into()]);
