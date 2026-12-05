@@ -93,9 +93,8 @@ pub(crate) fn run() -> Result<ExitCode> {
     let grace = start
         .assignment
         .as_option()
-        .map_or(0, |a| a.cancel_grace_ms)
-        .max(1000);
-    let kill_after = Duration::from_millis(grace) * 9 / 10;
+        .map_or(Duration::from_secs(1), super::assignment::grace);
+    let kill_after = grace * 9 / 10;
     hod_executor::signals::on_interrupt(cancel.clone(), docker.clone(), false, Some(kill_after))?;
     {
         // Replies arrive on stdin. When the supervisor goes away, the job
