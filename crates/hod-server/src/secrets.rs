@@ -46,36 +46,22 @@ pub const MAX_VALUE: usize = 48 * 1024;
 pub type DataKey = Zeroizing<[u8; 32]>;
 
 /// Sealing or opening failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CryptoError {
     /// No key in the keyring has this ID.
+    #[error("no key with ID {0} in secrets.key_file or secrets.old_key_files")]
     UnknownKey(String),
     /// The row's format isn't one this server knows.
+    #[error("unknown secret format {0}")]
     UnknownFormat(i16),
     /// The ciphertext or the wrapped key doesn't open: a wrong key, or it
     /// was changed or moved to another secret.
+    #[error("the value doesn't decrypt: a wrong key, or the row was changed or moved")]
     Open,
     /// Encrypting or getting random bytes failed.
+    #[error("encrypting the value failed")]
     Seal,
 }
-
-impl std::fmt::Display for CryptoError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CryptoError::UnknownKey(id) => write!(
-                f,
-                "no key with ID {id} in secrets.key_file or secrets.old_key_files"
-            ),
-            CryptoError::UnknownFormat(v) => write!(f, "unknown secret format {v}"),
-            CryptoError::Open => f.write_str(
-                "the value doesn't decrypt: a wrong key, or the row was changed or moved",
-            ),
-            CryptoError::Seal => f.write_str("encrypting the value failed"),
-        }
-    }
-}
-
-impl std::error::Error for CryptoError {}
 
 /// What a value is bound to: built from the request, not from the row.
 #[derive(Debug, Clone, Copy)]
