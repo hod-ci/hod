@@ -320,9 +320,6 @@ fn check(
     got: Option<&ir::OutputValue>,
 ) {
     let text = match want {
-        Yaml::String(s) | Yaml::Real(s) => s.clone(),
-        Yaml::Integer(i) => i.to_string(),
-        Yaml::Boolean(b) => b.to_string(),
         Yaml::Array(items) => serde_json::Value::Array(
             items
                 .iter()
@@ -330,7 +327,7 @@ fn check(
                 .collect(),
         )
         .to_string(),
-        _ => String::new(),
+        other => scalar(other),
     };
     let want = match hod_pipeline::outputs::parse(ty, text.as_bytes()) {
         Ok(v) => v,
