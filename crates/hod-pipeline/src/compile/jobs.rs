@@ -559,9 +559,6 @@ impl Compiler<'_> {
 }
 
 impl Compiler<'_> {
-    /// A step written in the job's own file: for a template's job, its
-    /// grants renamed to the caller's secrets; for a template's or a group's
-    /// job, its location in that file.
     /// A job's `steps:`, with a template's steps inputs placed. Each step
     /// reads the steps before it that have an id.
     fn job_steps(
@@ -648,6 +645,9 @@ impl Compiler<'_> {
         steps
     }
 
+    /// A step written in the job's own file: for a template's job, its
+    /// grants renamed to the caller's secrets; for a template's or a group's
+    /// job, its location in that file.
     fn own_step(
         &mut self,
         s: &Node,
@@ -670,13 +670,13 @@ impl Compiler<'_> {
     }
 }
 
-/// Records `step` for the steps after it, if it has an id.
 /// Adds `step` to the job's steps, and to those later steps can read.
 fn add_step(prior: &mut Vec<StepDecl>, steps: &mut Vec<ir::Step>, step: ir::Step, unread: bool) {
     declare_step(prior, &step, unread);
     steps.push(step);
 }
 
+/// Records `step` for the steps after it, if it has an id.
 fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step, unread: bool) {
     if step.id.is_empty() || prior.iter().any(|p| p.id == step.id) {
         return;

@@ -399,10 +399,6 @@ impl Compiler<'_> {
         out
     }
 
-    /// Reports a caller's `needs:` that its own jobs' short names would
-    /// hide: inside, `jobs.<name>` means the sibling. Returns `needs`
-    /// without the caller itself, reported here once rather than again for
-    /// each of its jobs.
     /// A template's or group's call: its own `needs:`, `matrix:` and
     /// `if:`, checked in that order, for the jobs it makes.
     pub(super) fn caller_parts(
@@ -429,6 +425,10 @@ impl Compiler<'_> {
         (needs, matrix, caller_if)
     }
 
+    /// Reports a caller's `needs:` that its own jobs' short names would
+    /// hide: inside, `jobs.<name>` means the sibling. Returns `needs`
+    /// without the caller itself, reported here once rather than again for
+    /// each of its jobs.
     pub(super) fn check_caller_needs(
         &mut self,
         mut needs: Vec<String>,
