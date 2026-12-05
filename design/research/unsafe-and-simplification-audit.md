@@ -325,32 +325,42 @@ Status: done (ebf9565).
 
 **S1. `try_lock_run` and `lock_run` share one row struct** — medium (verifier lowered from high), small. `crates/hod-store/src/runners/leases.rs:472-505`, `runs.rs:973-1006`.
 Same 17 columns and mapping; only `SKIP LOCKED` differs. `pub(crate) struct LockedRunRow` + `into_locked`, read with `query_as!`. Keep both SQL literals byte-identical so `.sqlx/` stays valid; drop the now-unused `Ending` import in leases.rs.
+Status: done (926d4dd): `LockedRunRow` read with `query_as!`, both literals unchanged. `Ending` stays imported in leases.rs (used throughout); the shared struct costs about what the copy did, so the gain is one mapping, not lines.
 
 **S2. Status and delivery row mappings** — medium, small. `crates/hod-store/src/forges.rs:546-576`, `658-688`, `264-280`, `312-329`.
 `StatusRow` with `query_as!` for `next_statuses`/`run_statuses`; one private `deliveries(org, id: Option<Uuid>, limit)` like `schedules()` (schedules.rs:231). Delivery SQL changes, so regenerate `.sqlx/` (on a private DB in a worktree).
+Status: done, changed (4008f12): `StatusRow` and `DeliveryRow` with `query_as!`, and every SQL literal unchanged, so `.sqlx/` stays as it is. No merged `deliveries(id: Option<Uuid>)` query: once Postgres switches to a generic plan, `$2::uuid IS NULL OR d.id = $2` can no longer use the id as an index condition, and `get_delivery` is a point lookup on the webhook path.
 
 **S3. Audit target filter uses `like_escape`** — low, trivial. `crates/hod-store/src/audit.rs:113-119`.
 `format!("{}%", crate::runs::like_escape(p))`; byte-identical output.
+Status: done (d9a2538).
 
 **S4. One `notify_org` helper** — low, small. `crates/hod-store/src/forges.rs:692-701`.
 Six copies of `SELECT pg_notify($1, $2)` (forges.rs:213, 692; schedules.rs:686; leases.rs:942; concurrency.rs:245; users.rs:47). Most send the org id, so `notify_org(executor, channel, org)`; `announce_access` keeps its own formatted payload.
+Status: done (891740b): `notify_org(executor, channel, org)` in lib.rs; each caller keeps its executor and order. `announce_access` keeps its own payload.
 
 **S5. `store_events` flush and read loops** — medium, small. `crates/hod-store/src/logs.rs:489-568`, `636-717`.
 `take_chunk()` (the `len` is just `Building::end()` before the take) and `join_from(offset, rows)` for `read_log`/`read_service_log`. Skip the positional `Building::new(u64, u64, u64, ..)`: three `u64`s by position are easier to get wrong than the named literal.
+Status: done (be813d7, review fix 97a1bee): `Building::take_chunk` (moves `len` to the end; the rows are built from the chunk's offset) and `join_from`, with unit tests for both. Checked with cargo-mutants on logs.rs before and after: the same 11 survivors by name, none new.
 
 **S6. `parse_role<T>`** — low, trivial. `crates/hod-store/src/users.rs:129-137`, `invites.rs:63`, `tokens.rs:86`, `signin.rs:331`.
 Next to `parse` in lib.rs; turbofish where inference needs it.
+Status: done (bcdcb55): `parse_role<T: FromStr<Err = UnknownRole>>`, as `parse` needs `Err = String`.
 
 **S7. `end_user_streams`** — low, trivial. `crates/hod-store/src/signin.rs:272-314`.
 The disable and demote paths share the session/token UNION and NOTIFY loop. Move the SQL text unchanged so the `.sqlx/` entry still matches.
+Status: done (130261f); the literal keeps its inner whitespace, so its `.sqlx` entry still matches.
 
 **S8. User, JobToken and RegistrationToken row mappings** — low, small. `crates/hod-store/src/users.rs:147-217`, `runners/job_tokens.rs:83-89, 167-173`, `runners.rs:272-306`.
 Private row structs with `From`/`TryFrom`; SQL unchanged.
+Status: done for JobToken and RegistrationToken (7003785), whose mappings carry rules (the push grant, `configured`). User skipped: a plain field copy, no rule, no lines saved.
 
 **S9. `rows.rs` small repeats** — low, small. `crates/hod-store/src/rows.rs:154, 219-223, 310-314, 416-420, 453, 539, 678-720`.
 `kind_of(service)`, one `model_version()` (VERSION is 1, so the differing `-1`/`i32::MAX` fallbacks never run), `steps_for(kind, ..)`, and `FromStr`/`as_str` for `GroupKind`/`MarkLevel` in hod-api so `crate::parse` works. `status_enum!` is defined after `mod rows;` (hod-api lib.rs:9 vs 1033), so move the macro up or hand-write the impls.
+Status: done (b8b9012): `kind_of`, `step_starts` takes the kind (all four sites), `MODEL_VERSION` checked at compile time in place of three fallbacks, and `GroupKind::as_str` plus `FromStr` for both enums hand-written in hod-api next to `as_str`, with a round-trip test (`status_enum!` would add `ALL`/`Display`). `MarkLevel` already had `as_str`.
 
 **S10. Small std wins** — low, trivial. `crates/hod-store/src/runs.rs:677-683` (`filter.states.map(state_sets).unzip()`), `runners/leases.rs:847, 863` (compute `looping` once), `secrets.rs:217-218` and `tokens.rs:262` (needless clones), `forges.rs:158` and `cache.rs:98` (identity `secs` wrappers).
+Status: done (4906eb4) but the tokens.rs:262 clone, skipped (no lines saved). The secrets insert keeps sending an empty array, not NULL (`as_deref().unwrap_or_default()`).
 
 ### hod-server
 
