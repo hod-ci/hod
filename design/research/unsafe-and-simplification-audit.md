@@ -610,7 +610,7 @@ Status: done (6f55302), checking through `Mac::verify_slice`.
 Status: done (5b51efd): `req(Method, path)`; the named verbs stay as one-line wrappers, so callers didn't change.
 
 **K2. `server_url()` instead of three copies** — low, trivial. `crates/hod/src/api.rs:337, 358, 370`.
-Status: done (ae04ecb).
+Status: done (ae04ecb): named `server()`.
 
 **K3. Use `context::short_ref`** — medium, trivial. `crates/hod/src/deliveries.rs:60-64`, `runs.rs:263-267`, `main.rs:457-461` (two findings merged).
 Status: done (624494e).
