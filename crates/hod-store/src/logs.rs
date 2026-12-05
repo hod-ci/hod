@@ -241,6 +241,16 @@ impl Building {
         }
     }
 
+    /// The bytes added since the last flush, as a chunk at the stored
+    /// log's end, or `None` if there are none. `len` stays: the rows are
+    /// built from where the chunk starts.
+    fn take_chunk(&mut self) -> Option<Chunk> {
+        (!self.data.is_empty()).then(|| Chunk {
+            offset: self.len,
+            data: std::mem::take(&mut self.data),
+        })
+    }
+
     /// The stored log's length so far.
     fn end(&self) -> u64 {
         self.len + self.data.len() as u64
@@ -272,6 +282,17 @@ impl Building {
 /// itself for a message from Hod.
 fn notice_range(data: &[u8], len: usize) -> Range<usize> {
     (data.len() - len + 1).min(data.len())..data.len()
+}
+
+/// A log from `offset`, joined from its stored chunks (`offset`, bytes) in
+/// order: the ones that end past `offset`, the first cut to start there.
+fn join_from(offset: u64, chunks: impl IntoIterator<Item = (i64, Vec<u8>)>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (start, data) in chunks {
+        let skip = usize::try_from(offset.saturating_sub(from_db(start))).unwrap_or(usize::MAX);
+        out.extend_from_slice(data.get(skip..).unwrap_or_default());
+    }
+    out
 }
 
 impl Store {
@@ -489,10 +510,8 @@ impl Store {
         let mut services_appended = Vec::new();
         let mut rows = Vec::new();
         for (name, mut b, p) in services {
-            let chunk = (!b.data.is_empty()).then(|| Chunk {
-                offset: b.len,
-                data: std::mem::take(&mut b.data),
-            });
+            let len = b.end();
+            let chunk = b.take_chunk();
             if let Some(c) = &chunk {
                 sqlx::query!(
                     r#"INSERT INTO service_log_chunks (org_id, job_id, attempt, service, "offset", data)
@@ -507,9 +526,6 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
             }
-            let len = chunk
-                .as_ref()
-                .map_or(b.len, |c| c.offset + c.data.len() as u64);
             sqlx::query!(
                 r#"UPDATE job_services SET log_received = $5, log_len = $6
                    WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4"#,
@@ -539,10 +555,8 @@ impl Store {
                 services_appended.push((name, c));
             }
         }
-        let appended = (!log.data.is_empty()).then(|| Chunk {
-            offset: log.len,
-            data: std::mem::take(&mut log.data),
-        });
+        let len = log.end();
+        let appended = log.take_chunk();
         if let Some(c) = &appended {
             sqlx::query!(
                 r#"INSERT INTO log_chunks (org_id, job_id, attempt, "offset", data)
@@ -556,9 +570,6 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
-        let len = appended
-            .as_ref()
-            .map_or(log.len, |c| c.offset + c.data.len() as u64);
         if let Some(c) = &appended {
             let built = rows::build(
                 &mut tx, org, job, attempt, None, &c.data, &pieces, log.len, models,
@@ -656,13 +667,10 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        let mut out = Vec::new();
-        for r in rows {
-            let start = from_db(r.offset);
-            let skip = usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX);
-            out.extend_from_slice(r.data.get(skip..).unwrap_or_default());
-        }
-        Ok(out)
+        Ok(join_from(
+            offset,
+            rows.into_iter().map(|r| (r.offset, r.data)),
+        ))
     }
 
     /// Where `job`'s `attempt`'s log is, if the attempt exists.
@@ -707,13 +715,10 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        let mut out = Vec::new();
-        for r in rows {
-            let start = from_db(r.offset);
-            let skip = usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX);
-            out.extend_from_slice(r.data.get(skip..).unwrap_or_default());
-        }
-        Ok(out)
+        Ok(join_from(
+            offset,
+            rows.into_iter().map(|r| (r.offset, r.data)),
+        ))
     }
 
     /// Records that `job`'s `attempt`'s log is in blob storage, and deletes
@@ -821,6 +826,37 @@ mod tests {
     use super::*;
 
     const MAX_LOG: u64 = DEFAULT_LOG_LIMIT;
+
+    #[test]
+    fn a_log_is_joined_from_where_it_is_read() {
+        let chunks = || {
+            vec![
+                (0, b"abc".to_vec()),
+                (3, b"def".to_vec()),
+                (6, b"gh".to_vec()),
+            ]
+        };
+        assert_eq!(join_from(0, chunks()), b"abcdefgh");
+        // Inside a chunk, on a boundary, and past the end.
+        assert_eq!(join_from(4, chunks().into_iter().skip(1)), b"efgh");
+        assert_eq!(join_from(6, chunks().into_iter().skip(2)), b"gh");
+        assert_eq!(join_from(9, chunks().into_iter().skip(2)), b"");
+        // Past i64: nothing, not everything.
+        assert_eq!(join_from(u64::MAX, chunks()), b"");
+    }
+
+    #[test]
+    fn a_chunk_is_taken_from_the_stored_end() {
+        let mut b = building();
+        assert!(b.take_chunk().is_none());
+        b.len = 10;
+        b.data = b"new".to_vec();
+        assert_eq!(b.end(), 13);
+        let c = b.take_chunk().unwrap();
+        assert_eq!((c.offset, c.data.as_slice()), (10, &b"new"[..]));
+        // The rows are built from where the chunk started.
+        assert_eq!((b.len, b.data.len()), (10, 0));
+    }
 
     fn building() -> Building {
         Building {
