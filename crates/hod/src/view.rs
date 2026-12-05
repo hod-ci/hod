@@ -228,12 +228,7 @@ fn guards(api: &Api, org: &str, run: &Run) -> Result<String> {
         .filter(|j| j.result.is_some())
         .take(MAX_GUARD_JOBS)
     {
-        let job: Job = api.send(api.get(&format!(
-            "/orgs/{org}/projects/{}/runs/{}/jobs/{}",
-            run.project,
-            run.number,
-            hod_api::path_segment(&j.name)
-        )))?;
+        let job = get_job(api, org, run, &j.name)?;
         let Some(a) = job.attempts.last() else {
             continue;
         };
@@ -261,16 +256,21 @@ fn guards(api: &Api, org: &str, run: &Run) -> Result<String> {
     Ok(out)
 }
 
+/// Job `name` of `run`, with its attempts.
+fn get_job(api: &Api, org: &str, run: &Run, name: &str) -> Result<Job> {
+    api.send(api.get(&format!(
+        "/orgs/{org}/projects/{}/runs/{}/jobs/{}",
+        run.project,
+        run.number,
+        hod_api::path_segment(name)
+    )))
+}
+
 /// The failed jobs and their failing steps (one request per failed job).
 fn failures(api: &Api, org: &str, run: &Run) -> Result<Vec<Failure>> {
     let mut out = Vec::new();
     for j in run.jobs.iter().filter(|j| failed(j)) {
-        let job: Job = api.send(api.get(&format!(
-            "/orgs/{org}/projects/{}/runs/{}/jobs/{}",
-            run.project,
-            run.number,
-            hod_api::path_segment(&j.name)
-        )))?;
+        let job = get_job(api, org, run, &j.name)?;
         let step = job
             .attempts
             .last()
