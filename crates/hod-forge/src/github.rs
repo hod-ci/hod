@@ -25,7 +25,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, GitAuth, HeaderMap, Hook, HookRun,
     RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError, checked_delivery_id,
-    header, is_zero_sha, truncate,
+    header, is_zero_sha, retryable, truncate,
 };
 
 type HmacSha256 = hmac::Hmac<sha2::Sha256>;
@@ -352,7 +352,7 @@ async fn ok(r: reqwest::Response, doing: &str) -> Result<reqwest::Response, Stat
     }
     let text = r.text().await.unwrap_or_default();
     Err(StatusError {
-        retryable: code.is_server_error() || matches!(code.as_u16(), 401 | 403 | 408 | 429),
+        retryable: retryable(code),
         message: format!(
             "{doing}: {} {}: {}",
             code.as_u16(),

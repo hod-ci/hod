@@ -413,6 +413,19 @@ pub(crate) fn http_client() -> reqwest::Client {
     http_builder().build().expect("building the HTTP client")
 }
 
+/// Whether a forge's refusal may go away if Hod posts again later: 5xx and
+/// 429 (overloaded or rate limited; GitHub rate-limits with 403 too), 408,
+/// and 401/403, a token or App an admin can fix. 404 (repository or commit
+/// gone) and 422 never get better.
+pub(crate) fn retryable(code: reqwest::StatusCode) -> bool {
+    code.is_server_error() || matches!(code.as_u16(), 401 | 403 | 408 | 429)
+}
+
+/// The first 12 characters of a commit ID, for messages.
+pub(crate) fn short_sha(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
 /// A git object ID of all zeros: the "before" of a new branch, the "after" of
 /// a deleted one.
 pub(crate) fn is_zero_sha(sha: &str) -> bool {
@@ -422,6 +435,14 @@ pub(crate) fn is_zero_sha(sha: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_shas() {
+        assert_eq!(short_sha("0123456789abcdef"), "0123456789ab");
+        assert_eq!(short_sha("abc"), "abc");
+        // Byte 12 inside a character: the old slice panicked here.
+        assert_eq!(short_sha("aéééééé"), "aéééééé");
+    }
 
     #[test]
     fn truncates_on_characters() {

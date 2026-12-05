@@ -14,7 +14,8 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, checked_delivery_id, header, is_zero_sha, truncate,
+    StatusError, StatusState, WebhookError, checked_delivery_id, header, is_zero_sha, retryable,
+    short_sha, truncate,
 };
 
 type HmacSha256 = hmac::Hmac<sha2::Sha256>;
@@ -194,14 +195,12 @@ impl Forge for Forgejo {
             }
             let text = r.text().await.unwrap_or_default();
             Err(StatusError {
-                // 401/403: a token an admin can fix; 429 and 5xx: try later.
-                // 404 (repository or commit gone) and 422 never get better.
-                retryable: code.is_server_error() || matches!(code.as_u16(), 401 | 403 | 408 | 429),
+                retryable: retryable(code),
                 message: format!(
                     "{} {} for {repo}@{}: {}",
                     code.as_u16(),
                     code.canonical_reason().unwrap_or(""),
-                    &sha[..sha.len().min(12)],
+                    short_sha(sha),
                     truncate(text.trim(), 200)
                 ),
             })
