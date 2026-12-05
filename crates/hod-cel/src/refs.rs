@@ -148,19 +148,18 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
         return;
     }
     if let Expr::Call(c) = &e.expr {
-        if c.func_name == "_[_]"
-            && c.args.len() == 2
-            && let Some(g @ ("jobs" | "matrix" | "steps" | "inputs")) = global(&c.args[0], scope)
-            && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
-        {
+        let indexed = index_of(c, scope, |x, scope| {
+            global(x, scope).filter(|g| matches!(*g, "jobs" | "matrix" | "steps" | "inputs"))
+        });
+        if let Some((g, name)) = indexed {
             match g {
                 "jobs" => {
-                    add(&mut refs.jobs, name.inner());
-                    add(&mut refs.results, name.inner());
+                    add(&mut refs.jobs, name);
+                    add(&mut refs.results, name);
                 }
-                "steps" => add(&mut refs.steps, name.inner()),
-                "inputs" => add(&mut refs.inputs, name.inner()),
-                _ => add(&mut refs.matrix, name.inner()),
+                "steps" => add(&mut refs.steps, name),
+                "inputs" => add(&mut refs.inputs, name),
+                _ => add(&mut refs.matrix, name),
             }
             return;
         }
@@ -276,12 +275,11 @@ fn renames(
         return;
     }
     if let Expr::Call(c) = &e.expr
-        && c.func_name == "_[_]"
-        && c.args.len() == 2
-        && global(&c.args[0], scope) == Some("jobs")
-        && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
+        && let Some(((), name)) = index_of(c, scope, |x, scope| {
+            (global(x, scope) == Some("jobs")).then_some(())
+        })
     {
-        if let Some(full) = rename(name.inner())
+        if let Some(full) = rename(name)
             && let Some((start, stop)) = info.offset_for(c.args[1].id)
         {
             // `stop` is the start of the token's last character, a quote.
