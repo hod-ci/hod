@@ -677,7 +677,7 @@ impl Executor for Docker {
         if let Some(pid) = pid {
             let (docker, name) = (self.clone(), name.to_string());
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(10));
+                std::thread::sleep(crate::host::INTERRUPT_GRACE);
                 let script = format!("kill -KILL -{pid} 2>/dev/null");
                 let _ = docker.output(&["exec", "--user", "0", &name, "sh", "-c", &script]);
             });

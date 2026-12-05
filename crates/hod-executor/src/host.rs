@@ -132,9 +132,10 @@ impl Executor for Host {
     }
 }
 
-/// How long an interrupted step gets between SIGTERM and SIGKILL: the
-/// server's default cancel grace (execution.md, section 6). Fixed: a
-/// server configured with another grace doesn't change it.
+/// How long an interrupted step gets between SIGTERM and SIGKILL, on the
+/// host and in a job's container: the server's default cancel grace
+/// (execution.md, section 6). Fixed: a server configured with another
+/// grace doesn't change it.
 pub const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
 
 /// [`Host::interrupt`] with `grace` before SIGKILL. Only groups still
