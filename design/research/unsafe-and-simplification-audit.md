@@ -480,18 +480,23 @@ Status: skipped (no lines saved, no trap).
 
 **F1. Shared `header`, `truncate`, `http_client`, `checked_delivery_id`, `API_VERSION`** — medium, small. `crates/hod-forge/src/forgejo.rs:45-67, 111, 291-298` and the same in gitlab.rs, github.rs, github_signin.rs.
 Name the delivery-id helper `checked_delivery_id` so it doesn't read like the `Forge::delivery_id` method. Move the `truncates_on_characters` test to lib.rs.
+Status: done (bfacf5f).
 
 **F2. `retryable` and `http_failure` for status errors** — medium, small. `crates/hod-forge/src/forgejo.rs:208-224`, `gitlab.rs:318-341`, `github.rs:352-367`.
 Keep each forge's message layout (Forgejo/GitLab: "{code} {reason} for {repo}@{sha}: {text}"; GitHub: "{doing}: ..."), so one shared format string won't do. Write the short SHA as `sha.get(..12).unwrap_or(sha)`.
+Status: done (7454414); a temporary test matched the old rules for codes 100-599. GitLab keeps its 409 on top.
 
 **F3. `push_hook` for the three `convert_push`** — medium, medium. `crates/hod-forge/src/forgejo.rs:395-452`, `gitlab.rs:518-575`, `github.rs:745-803`.
 Same tag/branch/diff-base logic, which decides diff bases for `changed()`. Forgejo and GitLab pass `created/deleted: false`. Remove `let _ = p.project.id;` (gitlab.rs:564) and keep the field with `#[allow(dead_code)]` so serde still requires it.
+Status: dropped: the forges mark created and deleted pushes differently, and this decides diff bases for `changed()` (2026-12-05).
 
 **F4. `segment_ok` and `repo_path`** — low, trivial. `crates/hod-forge/src/lib.rs:277-307`.
 Delete gitlab's `repo_ref` wrapper (gitlab.rs:398-402). Only forgejo has a `repos_on_this_forge` test; add GitLab and GitHub cases.
+Status: done (a749f2c), with a GitHub `repos_on_this_forge` test.
 
 **F5. `hmac_sha256` helper** — low, small. `crates/hod-forge/src/forgejo.rs:71-105`, `github.rs:380-384, 487-490`, `gitlab.rs:135-143`.
 `ct_eq` resolves to the slice impl, so the compare stays constant-time.
+Status: done (6f55302), checking through `Mac::verify_slice`.
 
 ### hod (CLI)
 
@@ -542,6 +547,7 @@ In `execute`, keep the message-building closure and end it with `anyhow::Error::
 
 **A1. `named_enum!` for Role, ProjectRole, TokenRole** — medium, small. `crates/hod-auth/src/lib.rs:79-252`.
 Today a new variant compiles even if `ALL` misses it, and `FromStr` then can't parse it. Define the macro before line 79 (macro_rules is textually scoped); keep `impl TokenRole { org_cap, .. }` separate.
+Status: done (df90de1), without a macro: a test checks each `ALL` against strum's `VariantArray`, derived under test only.
 
 ### hod-egress-guard
 
@@ -592,6 +598,7 @@ Do not re-propose these without new evidence.
 - `crates/hod-auth/src/token.rs:62` (derive `Kind::name` from `prefix`): strings still appear in `PATTERN`, a test already ties all three, and byte slicing is less clear.
 - `crates/hod-api/src/lib.rs:1387` (`path_segment` without `format!` per byte): not simpler, negligible speed, and against the codebase's common idiom.
 - `crates/hod-tls/src/lib.rs:135` (shared builder for `http`/`blocking_http`): saves ~2 lines once the required `let` for the clippy allow is kept; the sketch didn't compile.
+- F3, `crates/hod-forge/src/{forgejo,gitlab,github}.rs` `convert_push` (one `push_hook`): the forges mark created and deleted pushes differently (GitLab only by an all-zeros `before`), and this code decides diff bases for `changed()`; the copies stay (2026-12-05).
 - `crates/hod-egress/src/lib.rs:332` (`note()` lock helper): two lock sites in one 20-line impl; the inline form matches the rest of the workspace.
 
 ## 5. Method
