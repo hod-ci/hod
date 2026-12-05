@@ -225,63 +225,84 @@ Add `hex.workspace = true`. Lowercase two-digit output, so cache keys stay byte-
 
 **P1. One `Node::get`; stop deep-cloning YAML subtrees** — medium, small. `crates/hod-pipeline/src/compile/component.rs:127-194`.
 Four copies of "find key in a map node" (group.rs:59-67, component.rs:127-136, steps.rs:16-20, template.rs:107-116, plus `mapping_has` at 454-457); component.rs's copy clones, so `uses_values` and `group_refs` clone whole `jobs:` subtrees to read scalars. Add `impl Node { pub fn get(&self, key) -> Option<&Node> }` in yaml.rs. In `uses_values` use small nested `fn`s, not closures (a closure can't return a borrow of its parameter).
+Status: done (f11f617); the compiled output of a 60-pipeline corpus is unchanged.
 
 **P2. `caller_parts` for template and group calls** — medium, small. `crates/hod-pipeline/src/compile/template.rs:235-249`, `group.rs:384-398`.
 Same needs/matrix/`if:` code; one method next to `check_caller_needs`. Same diagnostics in the same order.
+Status: done (035db2b).
 
 **P3. `grant_secrets` merge helper** — low (verifier lowered), trivial. `crates/hod-pipeline/src/compile/steps.rs:227-243`.
 `fn with_job_grants<T: Clone>(job, own: &mut Vec<T>, name)` for secrets and identities.
+Status: done (35950c2).
 
 **P4. `pos_of` for Location → Pos** — low, trivial. `jobs.rs:472, 491`, `steps.rs:245, 689`, `component.rs:1486`, `matrix.rs:303` (all under `crates/hod-pipeline/src/compile/`).
 `fn pos_of(l: &ir::Location) -> Pos` next to `loc` in compile.rs; use `location.as_option().map_or(fallback, pos_of)`. `check_needs` (jobs.rs:598-610) also takes the file, so only its inner literal changes.
+Status: done (14f2e82), at seven sites.
 
 **P5. `with_inputs` calls `missing_input`** — low, trivial. `crates/hod-pipeline/src/compile/component.rs:1329-1338`.
 Make template.rs:374 `pub(super)`.
+Status: done (1ba84b6).
 
 **P6. Flatten the local component load** — low, small. `crates/hod-pipeline/src/compile/component.rs:414-474`.
 A let-else `read_component_yaml(dir, origin, path) -> Result<(String, String), String>` replaces three nested matches (same messages). Put the "has problems, reported in its component.yaml" text (written at 426, 470, 595) in one `has_problems` helper; keep the diagnostics-count check inline.
+Status: done (91c85b8).
 
 **P7. `redeclared_outputs` takes `&s.outputs` and `pos`** — low, trivial. `crates/hod-pipeline/src/compile/steps.rs:682-692`.
 `s.location` is always `loc(n.pos)` there, so the rebuilt `Pos` always equals `at`.
+Status: done (14f2e82).
 
 **P8. `did_you_mean` helper** — low, trivial. `crates/hod-pipeline/src/compile/names.rs:16`.
 Same `closest(..).map(|s| format!(" (did you mean {s:?}?)")).unwrap_or_default()` at 10 sites. Leave the 8 prefixed variants.
+Status: done (e17dcf9).
 
 **P9. Move `job_with`'s `steps` arm into `job_steps`** — medium (verifier), small. `crates/hod-pipeline/src/compile/jobs.rs:352-433`.
 About 80 lines nested 9 deep. Don't use a closure capturing `&mut prior` (conflicts with `Scope::Job(.., Some(&prior))`); keep `declare_step` + `push` inline or use a free `add_step`. Duplicate `steps:` keys are refused earlier, so assigning `j.steps` is safe.
+Status: done (56c6c12, doc fix f65c170).
 
 **P10. `own_step` passes `&mut step.secrets`** — low, trivial. `crates/hod-pipeline/src/compile/jobs.rs:667-669`.
+Status: skipped (2 lines, no trap).
 
 **P11. Drop the bare block and temporary in `guards()`** — low, trivial. `crates/hod-pipeline/src/compile/guards.rs:57-72` (finding cited 238; corrected).
+Status: done (edbadb2).
 
 **P12. `cond_status` for job and step `if:`** — low, small. `crates/hod-pipeline/src/plan.rs:249-269`, `297-316`.
 One helper returning `Option<(Status, String)>`; decide.rs:72-79 has different wording and stays.
+Status: done (c01bf9c); decide.rs shares the "is false" reason through `if_false`.
 
 **P13. `eval_in`: one `map_err`** — low, small. `crates/hod-pipeline/src/eval.rs:645-669`.
 Build the error once with the message picked by a `match`; split the long format strings so rustfmt can format the block. Optional `eval_error` helper for the other literals (583, 612, 636).
+Status: done (a7991db) as `EvalError::at`; a test of both missing-output messages followed (14fd84c).
 
 **P14. Needs loop without the intermediate `Option<Status>`** — low, trivial. `crates/hod-pipeline/src/plan.rs:216-248`.
 Hoist `!reads_results` to an `if` around the loop and test all-Skip, then Runtime, directly.
+Status: done (4e5e0ff).
 
 **P15. `result_value` / `map_value` helpers** — low, small. `crates/hod-pipeline/src/eval.rs:114-134`, `446-449`.
 `result_value` must take any `IntoIterator<Item = (&String, &OutputValue)>`: step outputs are a BTreeMap, job outputs a HashMap.
+Status: done (695c2e4); the generic part was already `outputs::to_cel_map`.
 
 **P16. `FsFiles::kind` uses `executable()`** — low, trivial. `crates/hod-pipeline/src/files.rs:246-252`.
+Status: done (a391d53).
 
 **P17. `Diagnostics::add` via `add_in`; sort key without clones** — low, trivial. `crates/hod-pipeline/src/diag.rs:44-62`, `113-117`.
 Key `(d.path.as_deref(), d.line, d.column)`: `None` already sorts first.
+Status: done (e9196e3).
 
 **P18. `vars()` copies runs as slices** — low, trivial. `crates/hod-pipeline/src/presets.rs:96-105`.
 Pushing bytes `as char` garbles non-ASCII (`é` → `Ã©`); harmless today because only the `..` segment check reads it.
+Status: done (2dcca95), with a test.
 
 **P19. `ev.semver = semver(&ev.tag).into()`** — low, trivial. `crates/hod-pipeline/src/event.rs:17-20`.
 buffa 0.9.2 has `From<Option<T>> for MessageField`. Drop the `MessageField` import.
+Status: done (7f529d4).
 
 **P20. One `offset_at` / `marker_pos`** — low, small. `crates/hod-pipeline/src/yaml.rs:68-72, 96-107, 138-153` (finding cited 485-541; corrected).
 Shared by the test-only `byte_offset` and production `byte_at`, so `offsets_round_trip` then tests the production path.
+Status: done (f6d28ae).
 
 **P21. Fold `Pipeline::new` into `from_ir`** — low, trivial. `crates/hod-pipeline/src/eval.rs:209-230`.
 `new` is `pub(crate)` with two callers (lib.rs:284, 298).
+Status: done (ebf9565).
 
 ### hod-store
 
