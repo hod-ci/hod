@@ -172,10 +172,9 @@ impl Runner {
         assigned(&r).into_iter().next()
     }
 
-    /// Syncs with one free slot until it gets a job.
+    /// Syncs once with one free slot: the job it gets, which must be there.
     pub(crate) async fn take(&self) -> rp::JobAssignment {
-        let r = self.sync(&[], 1).await;
-        assigned(&r).into_iter().next().expect("a job")
+        self.try_take().await.expect("a job")
     }
 
     pub(crate) async fn push(
