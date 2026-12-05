@@ -16,9 +16,8 @@ use oci_client::{Client, Reference, RegistryOperation};
 
 use crate::artifact::{self, Artifact, Descriptor, MANIFEST_TYPE, Manifest, digest};
 use crate::reference::split;
+use crate::signature::{BUNDLE_TYPE, PREDICATE_TYPE};
 
-/// Media type of a Sigstore bundle, as cosign v3 stores it.
-pub const BUNDLE_TYPE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
 /// Media type of an OCI image index.
 pub const INDEX_TYPE: &str = "application/vnd.oci.image.index.v1+json";
 const EMPTY_TYPE: &str = "application/vnd.oci.empty.v1+json";
@@ -325,7 +324,7 @@ impl Registry {
             }),
             annotations: BTreeMap::from([(
                 "dev.sigstore.bundle.predicateType".to_owned(),
-                crate::signature::PREDICATE_TYPE.to_owned(),
+                PREDICATE_TYPE.to_owned(),
             )]),
         };
         let bytes = serde_json::to_vec(&m).map_err(RegistryError::Json)?;

@@ -27,6 +27,7 @@ use aws_lc_rs::signature::{self as sig, EcdsaKeyPair, KeyPair, UnparsedPublicKey
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
 use sigstore_verify::trust_root::{SIGSTORE_PRODUCTION_TRUSTED_ROOT, TrustedRoot};
 use sigstore_verify::types::{ArtifactDigest, Bundle, DerPublicKey, Sha256Hash};
 use sigstore_verify::{PublicKeyVerificationPolicy, VerificationPolicy, Verifier};
@@ -35,7 +36,8 @@ use sigstore_verify::{PublicKeyVerificationPolicy, VerificationPolicy, Verifier}
 pub const PREDICATE_TYPE: &str = "https://sigstore.dev/cosign/sign/v1";
 const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
 const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
-const BUNDLE_MEDIA_TYPE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
+/// Media type of a Sigstore bundle, as cosign v3 stores it.
+pub const BUNDLE_TYPE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
 
 /// The Hod project's public key, which signs the first-party `hod/`
 /// components. A placeholder whose private half was thrown away, until the
@@ -119,7 +121,7 @@ impl SigningKey {
             .as_der()
             .map_err(|_| SignatureError::Crypto)?;
         let bundle = KeyBundle {
-            media_type: BUNDLE_MEDIA_TYPE.to_owned(),
+            media_type: BUNDLE_TYPE.to_owned(),
             verification_material: Material {
                 public_key: Some(Hint {
                     hint: hex::encode(sha2::Sha256::digest(public.as_ref())),
@@ -138,8 +140,6 @@ impl SigningKey {
         serde_json::to_vec(&bundle).map_err(SignatureError::Json)
     }
 }
-
-use sha2::Digest as _;
 
 /// Who may sign a component.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +258,7 @@ impl Trust {
     ) -> Result<Verified, SignatureError> {
         let hex = sha256_hex(manifest_digest)?;
         let shape: KeyBundle = serde_json::from_slice(bundle).map_err(SignatureError::Json)?;
-        if shape.media_type != BUNDLE_MEDIA_TYPE {
+        if shape.media_type != BUNDLE_TYPE {
             return Err(SignatureError::Bundle("not a v0.3 bundle"));
         }
         check_statement(&shape.dsse_envelope, hex)?;
