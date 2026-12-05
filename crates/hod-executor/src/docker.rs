@@ -883,8 +883,8 @@ impl Container {
         let u = self
             .docker
             .output(&["exec", &self.name, "sh", "-c", "echo $(id -u):$(id -g)"])?;
-        self.user = Some(u.trim().to_string());
-        Ok(u.trim().to_string())
+        self.user = Some(u.clone());
+        Ok(u)
     }
 
     /// Writes the step's secrets to [`SECRETS`], values through stdin, and
@@ -1282,10 +1282,10 @@ impl JobEnv for Container {
             .docker
             .output(&["exec", &self.name, "sh", "-c", "printf %s \"$PATH\""])?;
         // An image that sets no PATH (actions/runner#3210 lost `sh` there).
-        let p = if p.trim().is_empty() {
+        let p = if p.is_empty() {
             DEFAULT_PATH.to_string()
         } else {
-            p.trim().to_string()
+            p
         };
         self.path = Some(p.clone());
         Ok(p)
@@ -1307,13 +1307,10 @@ impl JobEnv for Container {
         self.docker
             .output(&["cp", "--quiet", &src, &format!("{}:{to}", self.name)])?;
         // docker cp leaves files to root; steps may run as the image's user.
-        let user =
-            self.docker
-                .output(&["exec", &self.name, "sh", "-c", "echo $(id -u):$(id -g)"])?;
-        let user = user.trim();
+        let user = self.user()?;
         if !user.is_empty() && user != "0:0" {
             self.docker
-                .output(&["exec", "--user", "0", &self.name, "chown", "-R", user, to])?;
+                .output(&["exec", "--user", "0", &self.name, "chown", "-R", &user, to])?;
         }
         Ok(())
     }
