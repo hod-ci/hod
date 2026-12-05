@@ -8,7 +8,7 @@ use hod_cel::{Activation, Evaluator, Outcome, Value};
 use hod_proto::hod::v1 as ir;
 
 use super::names::is_ident;
-use super::{Compiler, MAX_MATRIX_JOBS, Matrix, MatrixKeys, Scope, loc};
+use super::{Compiler, MAX_MATRIX_JOBS, Matrix, MatrixKeys, Scope, loc, pos_of};
 use crate::diag::Pos;
 use crate::yaml;
 use crate::yaml::{Kind, Node};
@@ -303,10 +303,7 @@ impl Compiler<'_> {
         let pos = labels
             .first()
             .and_then(|t| t.location.as_option())
-            .map(|l| Pos {
-                line: l.line,
-                column: l.column,
-            })
+            .map(pos_of)
             .unwrap_or_default();
         for p in problems {
             self.diags.add(pos, p);

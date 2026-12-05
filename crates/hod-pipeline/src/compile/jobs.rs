@@ -8,9 +8,9 @@ use hod_proto::hod::v1 as ir;
 use super::matrix::{instance_index, instance_name};
 use super::names::{closest, is_ident, is_job_name};
 use super::{
-    Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc, template,
+    Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc, pos_of,
+    template,
 };
-use crate::diag::Pos;
 use crate::yaml::{Kind, Node};
 
 /// Orders names so dependencies come first, ties broken by name. Returns a
@@ -469,10 +469,7 @@ impl Compiler<'_> {
                 continue;
             }
             if let Some(first) = ids.insert(&step.id, i + 1) {
-                let pos = step.location.as_option().map_or(e.key_pos, |l| Pos {
-                    line: l.line,
-                    column: l.column,
-                });
+                let pos = step.location.as_option().map_or(e.key_pos, pos_of);
                 self.diags.add(
                     pos,
                     format!(
@@ -488,10 +485,7 @@ impl Compiler<'_> {
         for (i, step) in j.steps.iter().enumerate() {
             for o in &step.outputs {
                 if let Some(first) = seen.insert(&o.name, i + 1) {
-                    let pos = step.location.as_option().map_or(e.key_pos, |l| Pos {
-                        line: l.line,
-                        column: l.column,
-                    });
+                    let pos = step.location.as_option().map_or(e.key_pos, pos_of);
                     self.diags.add(
                         pos,
                         format!(
@@ -600,10 +594,7 @@ impl Compiler<'_> {
                 .as_option()
                 .map(|l| {
                     let file = (!l.file.is_empty()).then(|| l.file.clone());
-                    let pos = Pos {
-                        line: l.line,
-                        column: l.column,
-                    };
+                    let pos = pos_of(l);
                     (file, pos)
                 })
                 .unwrap_or_default()

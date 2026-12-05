@@ -11,7 +11,7 @@ use hod_proto::hod::v1 as ir;
 
 use super::names::{closest, is_ident};
 use super::steps::output_name_problem;
-use super::{Compiler, Entry, Scope, Want};
+use super::{Compiler, Entry, Scope, Want, pos_of};
 use crate::diag::Pos;
 use crate::files::FileKind;
 use crate::yaml::{self, Kind, Node, Scalar};
@@ -1451,10 +1451,7 @@ impl Compiler<'_> {
         // (name, step index) of every export so far.
         let mut exported: Vec<(String, usize)> = Vec::new();
         for (i, step) in j.steps.iter().enumerate() {
-            let pos = step.location.as_option().map_or(job_pos, |l| Pos {
-                line: l.line,
-                column: l.column,
-            });
+            let pos = step.location.as_option().map_or(job_pos, pos_of);
             let what = format!("{what}: step {}", i + 1);
             // A step's own env can't set what an earlier step exports.
             for (name, by) in &exported {

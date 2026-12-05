@@ -4,7 +4,9 @@ use buffa::MessageField;
 use hod_proto::hod::v1 as ir;
 
 use super::names::{closest, first_line, is_ident};
-use super::{CEL_RESERVED, Compiler, OUTPUT_TYPES, STEP_FUTURE, STEP_KEYS, Scope, Want, loc};
+use super::{
+    CEL_RESERVED, Compiler, OUTPUT_TYPES, STEP_FUTURE, STEP_KEYS, Scope, Want, loc, pos_of,
+};
 use crate::diag::Pos;
 use crate::presets;
 use crate::yaml::{Kind, Node};
@@ -231,10 +233,7 @@ impl Compiler<'_> {
             all.extend(own);
             step.identities = all;
             let what = format!("{what}: step {}", i + 1);
-            let pos = step.location.as_option().map_or(job_pos, |l| Pos {
-                line: l.line,
-                column: l.column,
-            });
+            let pos = step.location.as_option().map_or(job_pos, pos_of);
             // A component's needs: are what its step must be granted.
             let manifest = step
                 .component
@@ -650,7 +649,7 @@ impl Compiler<'_> {
         }
         if let Some(m) = &manifest {
             s.with = self.with_inputs(with.map(|w| &w.value), m, &what, n.pos, scope);
-            self.redeclared_outputs(&s, m, &what, n.pos);
+            self.redeclared_outputs(&s.outputs, m, &what, n.pos);
             s.component = MessageField::some(m.ir.clone());
             if s.name.is_empty() {
                 s.name = if m.ir.name.is_empty() {
@@ -668,18 +667,15 @@ impl Compiler<'_> {
 
     /// A `uses:` step's `outputs:` re-declare component outputs, for the
     /// jobs that need this one: each must be one of them, with its type.
+    /// Reported at the step, `pos`.
     fn redeclared_outputs(
         &mut self,
-        s: &ir::Step,
+        outputs: &[ir::StepOutput],
         m: &super::component::Manifest,
         what: &str,
-        at: Pos,
+        pos: Pos,
     ) {
-        let pos = s.location.as_option().map_or(at, |l| Pos {
-            line: l.line,
-            column: l.column,
-        });
-        for o in &s.outputs {
+        for o in outputs {
             match m.ir.outputs.iter().find(|c| c.name == o.name) {
                 Some(c) if c.r#type == o.r#type => {}
                 Some(c) => self.diags.add(

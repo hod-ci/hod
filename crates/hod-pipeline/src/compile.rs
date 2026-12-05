@@ -231,6 +231,14 @@ fn loc(p: Pos) -> MessageField<ir::Location, buffa::Inline<ir::Location>> {
     })
 }
 
+/// The position a [`loc`] holds.
+fn pos_of(l: &ir::Location) -> Pos {
+    Pos {
+        line: l.line,
+        column: l.column,
+    }
+}
+
 impl Compiler<'_> {
     fn pipeline(&mut self) -> Option<ir::Pipeline> {
         let root = match yaml::parse(&self.src) {
