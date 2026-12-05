@@ -1738,7 +1738,6 @@ fn gate(
     Ok((out, inputs))
 }
 
-/// Whether `c` runs in a container of its own.
 /// Where a step's outputs are, the ones it declares, and where its
 /// exports go: a component writes them to a directory of the step's own,
 /// anything else to the job's outputs directory. The cache stores what
@@ -1761,6 +1760,7 @@ fn step_outputs(
     }
 }
 
+/// Whether `c` runs in a container of its own.
 fn runs_in_container(c: Option<&ir::Component>) -> bool {
     c.is_some_and(|c| c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER)
 }
