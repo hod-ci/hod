@@ -1600,4 +1600,105 @@ mod tests {
         docker(&["volume", "rm", &volumes[0]]);
         assert!(version.unwrap().starts_with("Docker version"));
     }
+
+    /// A `docker` that logs each command, fails the first one whose
+    /// arguments contain `fail_on`, and answers the rest as a daemon
+    /// would enough for `start`.
+    #[cfg(unix)]
+    fn fake_docker(dir: &Path, fail_on: &str) -> Docker {
+        let script = dir.join("docker");
+        let log = dir.join("log");
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+echo "$*" >> '{log}'
+case "$*" in *'{fail_on}'*) [ -n '{fail_on}' ] && exit 1 ;; esac
+case "$*" in
+  "image inspect"*) echo sha256:image ;;
+  *"{{{{.State.Running}}}}"*) echo true ;;
+  "network create"*) echo net-id ;;
+  "run --detach"*) echo container-id ;;
+esac
+exit 0
+"#,
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Docker {
+            program: script.display().to_string(),
+            ..Docker::default()
+        }
+    }
+
+    /// Whatever a failed start made, it removes: each container it ran
+    /// and each network it created (fake daemon, so the commands only).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_start_removes_what_it_made() {
+        let base = std::env::temp_dir().join(format!("hod-fake-docker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let job = |services: bool| JobSpec {
+            name: "hod-t-job".into(),
+            image: "alpine".into(),
+            workspace: base.join("ws"),
+            services: if services {
+                vec![crate::ServiceSpec {
+                    name: "db".into(),
+                    image: "postgres".into(),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        };
+        let cases = [
+            ("docker-run", false, "run --detach --name hod-t-job "),
+            ("job-network", true, "network create"),
+            ("service-run", true, "run --detach --name hod-t-job-svc-db"),
+            ("started", true, "never matches"),
+        ];
+        for (case, services, fail_on) in cases {
+            let dir = base.join(case);
+            std::fs::create_dir_all(&dir).unwrap();
+            let d = fake_docker(&dir, fail_on);
+            match d.start(&job(services), &mut |_| {}) {
+                Ok(mut env) => {
+                    assert_eq!(case, "started");
+                    env.finish();
+                }
+                Err(_) => assert_ne!(case, "started"),
+            }
+            let log = std::fs::read_to_string(dir.join("log")).unwrap();
+            if let Some(out) = std::env::var_os("HOD_FAKE_DOCKER_LOGS") {
+                let out = Path::new(&out);
+                std::fs::create_dir_all(out).unwrap();
+                std::fs::write(out.join(case), &log).unwrap();
+            }
+            let lines: Vec<&str> = log.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                let made = match l.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    ["run", "--detach", "--name", name, ..] => Some(("rm", *name)),
+                    ["network", "create", .., name] => Some(("network rm", *name)),
+                    _ => None,
+                };
+                // The command that failed made nothing.
+                if let Some((rm, name)) = made
+                    && !l.contains(fail_on)
+                {
+                    assert!(
+                        lines[i + 1..]
+                            .iter()
+                            .any(|r| r.starts_with(rm) && r.split_whitespace().any(|w| w == name)),
+                        "{case}: {name} isn't removed:\n{log}"
+                    );
+                }
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
