@@ -474,8 +474,9 @@ pub(super) async fn list_projects(
         .into_iter()
         .filter(|p| want.is_none() || hod_api::repo_key(&p.repo_url) == want)
         .collect();
-    let mut history = match q.history {
-        None | Some(0) => Default::default(),
+    let history_n = q.history.filter(|&n| n > 0);
+    let mut history = match history_n {
+        None => Default::default(),
         Some(n) => {
             let ids: Vec<Uuid> = projects.iter().map(|p| p.id).collect();
             app.store
@@ -483,38 +484,35 @@ pub(super) async fn list_projects(
                 .await?
         }
     };
-    let mut slowest = match q.history {
-        None | Some(0) => Default::default(),
+    let mut slowest = match history_n {
+        None => Default::default(),
         Some(_) => slowest_jobs(&app, access.org(), &history).await?,
     };
-    let with_history = q.history.is_some_and(|n| n > 0);
     let own = access.own_project_roles(&app).await?;
     let projects = projects
         .into_iter()
-        .map(|p| Project {
-            my_role: access
-                .project_role(p.public, own.get(&p.id).copied())
-                .map(super::members::project_role_to_api),
-            history: with_history.then(|| {
-                history
-                    .remove(&p.id)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|h| hod_api::HistoryRun {
-                        number: h.number,
-                        status: h.status,
-                        result: h.result,
-                        attempt: h.attempt,
-                        started_at: h.started_at,
-                        finished_at: h.finished_at,
-                    })
-                    .collect()
-            }),
-            slowest_job: slowest.remove(&p.id),
-            name: p.name,
-            repo_url: p.repo_url,
-            default_branch: p.default_branch,
-            public: p.public,
+        .map(|p| {
+            let id = p.id;
+            let role = access.project_role(p.public, own.get(&id).copied());
+            Project {
+                history: history_n.map(|_| {
+                    history
+                        .remove(&id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|h| hod_api::HistoryRun {
+                            number: h.number,
+                            status: h.status,
+                            result: h.result,
+                            attempt: h.attempt,
+                            started_at: h.started_at,
+                            finished_at: h.finished_at,
+                        })
+                        .collect()
+                }),
+                slowest_job: slowest.remove(&id),
+                ..super::members::project_to_api(p, role)
+            }
         })
         .collect();
     Ok(Json(ProjectList { projects }))
