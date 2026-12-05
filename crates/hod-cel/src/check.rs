@@ -330,24 +330,24 @@ fn prune(dir: &Path, keep: &str, before: SystemTime) {
 /// [`cache_dir`]. Tests that give each run its own `HOD_CACHE_DIR` set it
 /// to one shared directory, so they don't each compile the module.
 fn module_cache_dir() -> Option<PathBuf> {
-    std::env::var_os("HOD_CELCHECK_CACHE")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(cache_dir)
+    env_path("HOD_CELCHECK_CACHE").or_else(cache_dir)
 }
 
 /// Hod's cache directory: `$HOD_CACHE_DIR`, else `$XDG_CACHE_HOME/hod`,
-/// else `~/.cache/hod`.
+/// else `~/.cache/hod`, else `%LOCALAPPDATA%\hod`.
 pub fn cache_dir() -> Option<PathBuf> {
-    let var = |k| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    var("HOD_CACHE_DIR")
-        .or_else(|| var("XDG_CACHE_HOME").map(|d| d.join("hod")))
-        .or_else(|| var("HOME").map(|d| d.join(".cache/hod")))
-        .or_else(|| var("LOCALAPPDATA").map(|d| d.join("hod")))
+    env_path("HOD_CACHE_DIR")
+        .or_else(|| env_path("XDG_CACHE_HOME").map(|d| d.join("hod")))
+        .or_else(|| env_path("HOME").map(|d| d.join(".cache/hod")))
+        .or_else(|| env_path("LOCALAPPDATA").map(|d| d.join("hod")))
+}
+
+/// The path in the environment variable `name`, unless it is unset or
+/// empty.
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 #[cfg(test)]
