@@ -23,11 +23,6 @@ use crate::api::Server;
 /// The runner's binary name.
 pub(crate) const RUNNER: &str = "hod-runner";
 
-/// A runner ready to run.
-pub(crate) struct Found {
-    pub(crate) path: PathBuf,
-}
-
 /// The runner, without asking the server: `HOD_RUNNER_BIN`, `hod-runner`
 /// on `PATH`, else the newest one installed. For `--help`, which must work
 /// offline.
@@ -60,11 +55,11 @@ pub(crate) enum Consent {
 /// installed build of the server's version, else that build installed now.
 /// When the server can't be reached, the newest installed runner, with a
 /// warning: the runner keeps trying the server itself.
-pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<Found> {
+pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<PathBuf> {
     if consent == Consent::Ask
         && let Some(path) = find_given()
     {
-        return Ok(Found { path });
+        return Ok(path);
     }
     let target = target()?;
     let listing = match list(server) {
@@ -77,7 +72,7 @@ pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<Found> {
                     "warning: {e}; starting the newest installed runner, {}",
                     path.display()
                 );
-                return Ok(Found { path });
+                return Ok(path);
             }
             return Err(e);
         }
@@ -90,7 +85,7 @@ pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<Found> {
     };
     let path = install_path(&listing.version, build)?;
     if path.is_file() {
-        return Ok(Found { path });
+        return Ok(path);
     }
     if consent == Consent::Ask && !may_install(server, &listing.version)? {
         return Err(anyhow::anyhow!(
@@ -103,7 +98,7 @@ pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<Found> {
         listing.version, server.url
     );
     download(server, build, &path)?;
-    Ok(Found { path })
+    Ok(path)
 }
 
 /// Whether to install now: the answer on a terminal. Never asks when piped

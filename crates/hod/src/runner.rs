@@ -59,7 +59,7 @@ pub(crate) fn run(cmd: RunnerCmd, server: &ServerArgs) -> Result<ExitCode> {
         RunnerCmd::Start(args) => start(args, server),
         RunnerCmd::Install => {
             let found = install::ensure(&server.resolve_without_token()?, Consent::Given)?;
-            println!("{}", found.path.display());
+            println!("{}", found.display());
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -79,7 +79,7 @@ fn start(args: StartArgs, server: &ServerArgs) -> Result<ExitCode> {
     // keeps its --ca-cert and --insecure-http.
     let server = server.resolve_without_token()?;
     let found = install::ensure(&server, Consent::Ask)?;
-    exec(&found.path, runner_args(&server, rest))
+    exec(&found, runner_args(&server, rest))
 }
 
 /// `hod-runner start`'s arguments: the server and its TLS settings as this
