@@ -18,7 +18,7 @@ use time::OffsetDateTime;
 
 use crate::Result;
 use crate::api::{Api, ServerArgs};
-use crate::context::{self, Checkout, RunRef, short_ref};
+use crate::context::{self, Checkout, RunRef, short_ref, short_sha};
 use crate::output::OutputArg;
 use crate::output::{duration, job_state, job_why, print_out, run_exit, run_state, table};
 use crate::runs::RunArg;
@@ -321,7 +321,7 @@ fn header(run: &Run, now: OffsetDateTime) -> String {
         run.number,
         paint_run(run),
         short_ref(&run.git_ref),
-        &run.sha[..run.sha.len().min(12)],
+        short_sha(&run.sha),
         run.trigger,
     );
     // Why a waiting run waits: its concurrency group is held.

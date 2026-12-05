@@ -8,7 +8,7 @@ use hod_api::{RerunJobs, RerunRequest, Run, RunPage, TriggerRun};
 use time::OffsetDateTime;
 
 use crate::api::{Api, ServerArgs};
-use crate::context::{Checkout, short_ref};
+use crate::context::{Checkout, short_ref, short_sha};
 use crate::logs::{LogsArgs, logs};
 use crate::output::OutputArg;
 use crate::output::{duration, job_state, job_why, run_state, table};
@@ -270,7 +270,7 @@ pub(crate) fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
                 format!("{}#{}", r.project, r.number),
                 run_state(r),
                 git_ref.to_string(),
-                r.sha[..r.sha.len().min(12)].to_string(),
+                short_sha(&r.sha).to_string(),
                 format!("{} ago", duration(now - r.created_at)),
                 took,
             ]
@@ -281,7 +281,7 @@ pub(crate) fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
 
 /// A run and its jobs, for people.
 pub(crate) fn show_run(run: &Run) -> String {
-    let short = &run.sha[..run.sha.len().min(12)];
+    let short = short_sha(&run.sha);
     let attempt = if run.attempt > 1 {
         format!(", attempt {}", run.attempt)
     } else {

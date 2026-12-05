@@ -208,7 +208,7 @@ pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef
         .head
         .as_deref()
         .ok_or_else(|| anyhow::anyhow!("this checkout has no commits"))?;
-    let short = &head[..head.len().min(12)];
+    let short = short_sha(head);
     let deadline = Instant::now() + wait;
     let mut said = false;
     loop {
@@ -291,9 +291,28 @@ fn pick(api: &Api, org: &str) -> Result<RunRef> {
     Ok((r.project.clone(), r.number))
 }
 
+/// The first 12 characters of a commit SHA, as people read it. Server data
+/// that isn't a SHA comes back whole rather than cut inside a character.
+pub(crate) fn short_sha(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
 /// A ref without `refs/heads/` or `refs/tags/`.
 pub(crate) fn short_ref(r: &str) -> &str {
     r.strip_prefix("refs/heads/")
         .or_else(|| r.strip_prefix("refs/tags/"))
         .unwrap_or(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_sha;
+
+    #[test]
+    fn short_sha_cuts_at_12_and_never_inside_a_character() {
+        assert_eq!(short_sha("0123456789abcdef"), "0123456789ab");
+        assert_eq!(short_sha("abc"), "abc");
+        // The 12th byte is inside "é": the whole string, not a panic.
+        assert_eq!(short_sha("0123456789aé"), "0123456789aé");
+    }
 }

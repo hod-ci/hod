@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::Result;
 use crate::api::{Api, ServerArgs};
-use crate::context::short_ref;
+use crate::context::{short_ref, short_sha};
 use crate::output::OutputArg;
 use crate::output::{duration, table};
 
@@ -72,7 +72,7 @@ pub(crate) fn show_deliveries(deliveries: &[Delivery], now: OffsetDateTime) -> S
                 } else {
                     git_ref.to_string()
                 },
-                d.sha[..d.sha.len().min(12)].to_string(),
+                short_sha(&d.sha).to_string(),
                 d.status.to_string(),
                 outcome,
             ]
