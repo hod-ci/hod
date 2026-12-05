@@ -7,7 +7,7 @@ use hod_auth::{Grants, ProjectRole, Role, UserId};
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Error, OrgId, Result, Store};
+use crate::{Error, OrgId, Result, Store, parse_role};
 
 /// The `LISTEN` channel on which a change to who may see what is
 /// announced: `org <org ID>` when an org's memberships, its default
@@ -124,16 +124,6 @@ pub struct ProjectMember {
     pub role: ProjectRole,
     /// The user's identities.
     pub identities: Vec<Identity>,
-}
-
-fn role(s: &str) -> Result<Role> {
-    s.parse()
-        .map_err(|e: hod_auth::UnknownRole| Error::Corrupt(e.to_string()))
-}
-
-fn project_role(s: &str) -> Result<ProjectRole> {
-    s.parse()
-        .map_err(|e: hod_auth::UnknownRole| Error::Corrupt(e.to_string()))
 }
 
 impl Store {
@@ -297,9 +287,9 @@ impl Store {
                 Ok(OrgMember {
                     user: UserId::from_uuid(r.user_id),
                     name: r.name,
-                    role: role(&r.role)?,
+                    role: parse_role(&r.role)?,
                     source: r.source,
-                    rule_role: r.rule_role.as_deref().map(role).transpose()?,
+                    rule_role: r.rule_role.as_deref().map(parse_role).transpose()?,
                     created_at: r.created_at,
                     email: r.email,
                     last_sign_in_at: r.last_sign_in_at,
@@ -382,7 +372,7 @@ impl Store {
                 Ok(ProjectMember {
                     user: UserId::from_uuid(r.user_id),
                     name: r.name,
-                    role: project_role(&r.role)?,
+                    role: parse_role(&r.role)?,
                     identities: identities.remove(&r.user_id).unwrap_or_default(),
                 })
             })
@@ -447,7 +437,7 @@ impl Store {
         let r = sqlx::query_scalar!("SELECT default_project_role FROM orgs WHERE id = $1", org.0)
             .fetch_one(&self.pool)
             .await?;
-        project_role(&r)
+        parse_role(&r)
     }
 
     /// What `user` (or nobody, for an anonymous caller) was granted in
@@ -483,9 +473,9 @@ impl Store {
         .await?;
         Ok(Grants {
             server_admin: r.server_admin,
-            org_role: r.org_role.as_deref().map(role).transpose()?,
-            org_default: project_role(&r.default_project_role)?,
-            project_role: r.project_role.as_deref().map(project_role).transpose()?,
+            org_role: r.org_role.as_deref().map(parse_role).transpose()?,
+            org_default: parse_role(&r.default_project_role)?,
+            project_role: r.project_role.as_deref().map(parse_role).transpose()?,
             public: r.public,
         })
     }
@@ -504,7 +494,7 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|r| Ok((r.project_id, project_role(&r.role)?)))
+            .map(|r| Ok((r.project_id, parse_role(&r.role)?)))
             .collect()
     }
 

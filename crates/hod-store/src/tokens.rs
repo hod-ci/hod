@@ -7,7 +7,7 @@ use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::users::{AccessChange, announce_access};
-use crate::{Error, OrgId, Result, Store};
+use crate::{Error, OrgId, Result, Store, parse_role};
 
 /// How long a `hod login` code works.
 pub const CLI_CODE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60);
@@ -83,11 +83,6 @@ pub struct CliCode {
     pub pkce_challenge: String,
 }
 
-fn token_role(s: &str) -> Result<TokenRole> {
-    s.parse()
-        .map_err(|e: hod_auth::UnknownRole| Error::Corrupt(e.to_string()))
-}
-
 fn days(d: u32) -> i32 {
     i32::try_from(d).unwrap_or(i32::MAX)
 }
@@ -156,7 +151,7 @@ impl Store {
                 id: r.id,
                 org: OrgId(r.org_id),
                 user: UserId::from_uuid(r.user_id),
-                role: token_role(&r.role)?,
+                role: parse_role(&r.role)?,
                 expires_at: r.expires_at,
             })
         })
@@ -189,7 +184,7 @@ impl Store {
                     user: UserId::from_uuid(r.user_id),
                     user_name: r.user_name,
                     name: r.name,
-                    role: token_role(&r.role)?,
+                    role: parse_role(&r.role)?,
                     created_at: r.created_at,
                     expires_at: r.expires_at,
                     last_used_at: r.last_used_at,
@@ -223,7 +218,7 @@ impl Store {
                         user,
                         user_name: r.user_name,
                         name: r.name,
-                        role: token_role(&r.role)?,
+                        role: parse_role(&r.role)?,
                         created_at: r.created_at,
                         expires_at: r.expires_at,
                         last_used_at: r.last_used_at,
@@ -335,7 +330,7 @@ impl Store {
                     org: OrgId(r.org_id),
                     user: UserId::from_uuid(r.user_id),
                     name: r.name,
-                    role: token_role(&r.role)?,
+                    role: parse_role(&r.role)?,
                     days: u32::try_from(r.days).unwrap_or(1),
                     pkce_challenge: r.pkce_challenge,
                 })

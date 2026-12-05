@@ -7,7 +7,7 @@ use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::users::{AccessChange, announce_access};
-use crate::{Error, OrgId, Result, Store};
+use crate::{Error, OrgId, Result, Store, parse_role};
 
 /// An invite link, without its secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,11 +58,6 @@ pub struct Accepted {
     pub invite_role: Role,
     /// The user's role there now: the invite's, or a higher one they had.
     pub role: Role,
-}
-
-fn role(s: &str) -> Result<Role> {
-    s.parse()
-        .map_err(|e: hod_auth::UnknownRole| Error::Corrupt(e.to_string()))
 }
 
 fn count(n: u32) -> i32 {
@@ -122,7 +117,7 @@ impl Store {
             .map(|r| {
                 Ok(Invite {
                     id: r.id,
-                    role: role(&r.role)?,
+                    role: parse_role(&r.role)?,
                     max_uses: uncount(r.max_uses),
                     uses: uncount(r.uses),
                     expires_at: r.expires_at,
@@ -203,8 +198,8 @@ impl Store {
             invite: invite.id,
             org,
             org_name: r.name,
-            invite_role: role(&invite.role)?,
-            role: role(&r.role)?,
+            invite_role: parse_role(&invite.role)?,
+            role: parse_role(&r.role)?,
         }))
     }
 }

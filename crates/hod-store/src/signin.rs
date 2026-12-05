@@ -327,13 +327,7 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|r| {
-                let role = r
-                    .role
-                    .parse()
-                    .map_err(|e: hod_auth::UnknownRole| Error::Corrupt(e.to_string()))?;
-                Ok((r.name, role))
-            })
+            .map(|r| Ok((r.name, crate::parse_role(&r.role)?)))
             .collect()
     }
 

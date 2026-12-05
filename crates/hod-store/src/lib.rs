@@ -137,6 +137,12 @@ pub(crate) fn parse<T: std::str::FromStr<Err = String>>(s: &str) -> Result<T> {
     s.parse().map_err(Error::Corrupt)
 }
 
+/// A role from a row.
+pub(crate) fn parse_role<T: std::str::FromStr<Err = hod_auth::UnknownRole>>(s: &str) -> Result<T> {
+    s.parse()
+        .map_err(|e: hod_auth::UnknownRole| Error::Corrupt(e.to_string()))
+}
+
 /// An optional status, result or reason code from a row.
 pub(crate) fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<&str>) -> Result<Option<T>> {
     s.map(parse).transpose()
