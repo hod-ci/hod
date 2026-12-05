@@ -175,7 +175,7 @@ impl Registry {
     /// doesn't exist has none.
     pub async fn tags(&self, repository: &str) -> Result<Vec<String>, RegistryError> {
         const PAGE: usize = 1000;
-        let r = reference(repository, Some("latest"), None);
+        let r = tagged(repository, "latest");
         let client = self.open(&r, RegistryOperation::Pull).await?;
         let auth = self.auths.get(r.registry());
         let mut tags: Vec<String> = Vec::new();
@@ -211,7 +211,7 @@ impl Registry {
         repository: &str,
         tag: &str,
     ) -> Result<Option<String>, RegistryError> {
-        let r = reference(repository, Some(tag), None);
+        let r = tagged(repository, tag);
         let client = self.open(&r, RegistryOperation::Pull).await?;
         match client
             .fetch_manifest_digest(&r, &self.auths.get(r.registry()))
@@ -230,7 +230,7 @@ impl Registry {
         tag: &str,
         a: &Artifact,
     ) -> Result<String, RegistryError> {
-        let r = reference(repository, Some(tag), None);
+        let r = tagged(repository, tag);
         let client = self.open(&r, RegistryOperation::Push).await?;
         for blob in [&a.config, &a.files] {
             client
@@ -252,7 +252,7 @@ impl Registry {
         repository: &str,
         manifest_digest: &str,
     ) -> Result<Artifact, RegistryError> {
-        let r = reference(repository, None, Some(manifest_digest));
+        let r = pinned(repository, manifest_digest);
         let client = self.open(&r, RegistryOperation::Pull).await?;
         let manifest = self
             .manifest(&client, &r, MANIFEST_TYPE, manifest_digest)
@@ -296,7 +296,7 @@ impl Registry {
         size: u64,
         bundle: &[u8],
     ) -> Result<(), RegistryError> {
-        let r = reference(repository, None, Some(subject));
+        let r = pinned(repository, subject);
         let client = self.open(&r, RegistryOperation::Push).await?;
         for b in [EMPTY, bundle] {
             client
@@ -329,7 +329,7 @@ impl Registry {
         };
         let bytes = serde_json::to_vec(&m).map_err(RegistryError::Json)?;
         let d = digest(&bytes);
-        let at = reference(repository, None, Some(&d));
+        let at = pinned(repository, &d);
         client
             .push_manifest_raw(&at, bytes.clone(), http_type(MANIFEST_TYPE))
             .await
@@ -344,7 +344,7 @@ impl Registry {
         if listed.manifests.iter().any(|m| m.digest == d) {
             return Ok(());
         }
-        let tag = reference(repository, Some(&subject.replace(':', "-")), None);
+        let tag = tagged(repository, &subject.replace(':', "-"));
         let mut index = match client
             .pull_manifest_raw(&tag, &self.auths.get(tag.registry()), &[INDEX_TYPE])
             .await
@@ -380,7 +380,7 @@ impl Registry {
         repository: &str,
         subject: &str,
     ) -> Result<Vec<Vec<u8>>, RegistryError> {
-        let r = reference(repository, None, Some(subject));
+        let r = pinned(repository, subject);
         let client = self.open(&r, RegistryOperation::Pull).await?;
         let index = client
             .pull_referrers(&r, Some(BUNDLE_TYPE))
@@ -393,7 +393,7 @@ impl Registry {
             .filter(|m| m.artifact_type.as_deref() == Some(BUNDLE_TYPE))
             .take(MAX_BUNDLES)
         {
-            let at = reference(repository, None, Some(&m.digest));
+            let at = pinned(repository, &m.digest);
             let bytes = self
                 .manifest(&client, &at, MANIFEST_TYPE, &m.digest)
                 .await?;
@@ -470,13 +470,16 @@ async fn blob(client: &Client, r: &Reference, d: &Descriptor) -> Result<Vec<u8>,
     Ok(out)
 }
 
-fn reference(repository: &str, tag: Option<&str>, digest: Option<&str>) -> Reference {
+/// `repository` at `tag`.
+fn tagged(repository: &str, tag: &str) -> Reference {
     let (host, path) = split(repository);
-    match (tag, digest) {
-        (_, Some(d)) => Reference::with_digest(host.to_owned(), path.to_owned(), d.to_owned()),
-        (Some(t), None) => Reference::with_tag(host.to_owned(), path.to_owned(), t.to_owned()),
-        (None, None) => Reference::with_tag(host.to_owned(), path.to_owned(), "latest".to_owned()),
-    }
+    Reference::with_tag(host.to_owned(), path.to_owned(), tag.to_owned())
+}
+
+/// `repository` at `digest`.
+fn pinned(repository: &str, digest: &str) -> Reference {
+    let (host, path) = split(repository);
+    Reference::with_digest(host.to_owned(), path.to_owned(), digest.to_owned())
 }
 
 fn http_type(media_type: &'static str) -> http::HeaderValue {
