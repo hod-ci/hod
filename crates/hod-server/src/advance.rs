@@ -710,17 +710,7 @@ fn fail_fast_changes(jobs: &[Job], attempt: i32) -> Vec<Change> {
             ReasonCode::Cancelled,
             format!("fail_fast: {} failed", failed.name),
         );
-        for j in instances {
-            match j.status {
-                JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => {
-                    changes.push((j.id, To::Ended(why.clone())));
-                }
-                JobStatus::Assigned | JobStatus::Running => {
-                    changes.push((j.id, To::Canceling(why.clone())))
-                }
-                _ => {}
-            }
-        }
+        changes.extend(instances.iter().filter_map(|j| stop_change(j, &why)));
     }
     changes
 }
@@ -793,15 +783,19 @@ fn hold_for_groups(jobs: &[Job], run_group: Option<&str>) -> Vec<Change> {
 /// (`cancelled`, or `superseded`), those with one become `canceling` until
 /// the runner stops them.
 fn cancel_unstarted(jobs: &[Job], why: &Ending) -> Vec<Change> {
-    jobs.iter()
-        .filter_map(|j| match j.status {
-            JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => {
-                Some((j.id, To::Ended(why.clone())))
-            }
-            JobStatus::Assigned | JobStatus::Running => Some((j.id, To::Canceling(why.clone()))),
-            _ => None,
-        })
-        .collect()
+    jobs.iter().filter_map(|j| stop_change(j, why)).collect()
+}
+
+/// Stops `j` as `why` says: a job not yet with a runner ends, one with a
+/// runner becomes `canceling`, one that has ended stays as it is.
+fn stop_change(j: &Job, why: &Ending) -> Option<Change> {
+    match j.status {
+        JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => {
+            Some((j.id, To::Ended(why.clone())))
+        }
+        JobStatus::Assigned | JobStatus::Running => Some((j.id, To::Canceling(why.clone()))),
+        _ => None,
+    }
 }
 
 /// Decides pending jobs until nothing changes: a skipped job can make the
