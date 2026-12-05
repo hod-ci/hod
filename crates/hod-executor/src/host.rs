@@ -19,17 +19,21 @@ use crate::{
 static GROUPS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
 
 /// Sends `pgid`'s whole process group SIGTERM, or SIGKILL with `kill`.
+/// Groups 0 and 1 are refused: kill(2) reads them as this process's own
+/// group and as every process it may signal.
 fn signal_group(pgid: u32, kill: bool) {
     #[cfg(unix)]
     {
-        let sig = if kill { libc::SIGKILL } else { libc::SIGTERM };
-        // A group ID past i32 can't exist; wrapped, it would signal another
-        // process.
-        let Ok(pgid) = i32::try_from(pgid) else {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        // A group ID past i32 can't exist.
+        let Some(pgid) = i32::try_from(pgid).ok().and_then(Pid::from_raw) else {
             return;
         };
-        // SAFETY: kill(2) on a process group this process started.
-        unsafe { libc::kill(-pgid, sig) };
+        if pgid.is_init() {
+            return;
+        }
+        let sig = if kill { Signal::KILL } else { Signal::TERM };
+        let _ = kill_process_group(pgid, sig);
     }
     #[cfg(not(unix))]
     let _ = (pgid, kill);
@@ -487,6 +491,7 @@ mod tests {
 #[allow(clippy::unwrap_used)]
 mod stop_tests {
     use super::*;
+    use rustix::process::Signal;
     use std::time::{Duration, Instant};
 
     fn env(name: &str) -> (Box<dyn JobEnv>, PathBuf) {
@@ -524,10 +529,8 @@ mod stop_tests {
             .parse()
             .unwrap();
         std::thread::sleep(Duration::from_millis(200));
-        // SAFETY: signal 0 only checks that the process exists.
-        assert_ne!(
-            unsafe { libc::kill(child, 0) },
-            0,
+        assert!(
+            !crate::process_alive(child),
             "the step's child was stopped too"
         );
         std::fs::remove_dir_all(ws).unwrap();
@@ -547,7 +550,7 @@ mod stop_tests {
         let t = Instant::now();
         let exit = env.run(&step, &mut |_| {}).unwrap();
         stopper.join().unwrap();
-        assert_eq!(exit.code, 128 + libc::SIGTERM);
+        assert_eq!(exit.code, 128 + Signal::TERM.as_raw());
         assert!(!exit.timed_out);
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         assert!(GROUPS.lock().unwrap().iter().all(|(n, _)| n != "interrupt"));
@@ -568,7 +571,7 @@ mod stop_tests {
         let t = Instant::now();
         let exit = env.run(&step, &mut |_| {}).unwrap();
         stopper.join().unwrap();
-        assert_eq!(exit.code, 128 + libc::SIGKILL);
+        assert_eq!(exit.code, 128 + Signal::KILL.as_raw());
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         std::fs::remove_dir_all(ws).unwrap();
     }
@@ -591,7 +594,7 @@ mod stop_tests {
         let t = Instant::now();
         let exit = env.run(&step, &mut |_| {}).unwrap();
         stopper.join().unwrap();
-        assert_eq!(exit.code, 128 + libc::SIGKILL);
+        assert_eq!(exit.code, 128 + Signal::KILL.as_raw());
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         std::fs::remove_dir_all(ws).unwrap();
     }

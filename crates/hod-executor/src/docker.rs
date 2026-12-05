@@ -143,12 +143,11 @@ fn orphaned(pid: &str, ns: &str, own: &str, scoped: bool) -> bool {
 fn hostname() -> String {
     #[cfg(unix)]
     {
-        let mut buf = [0u8; 256];
-        // SAFETY: the buffer is writable for its length.
-        let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        let name = String::from_utf8_lossy(&buf[..end]).into_owned();
-        if ok && !name.is_empty() {
+        let name = rustix::system::uname()
+            .nodename()
+            .to_string_lossy()
+            .into_owned();
+        if !name.is_empty() {
             return name;
         }
     }
@@ -1372,8 +1371,8 @@ impl JobEnv for Container {
         // rootless, and when there are no outputs.
         #[cfg(unix)]
         {
-            // SAFETY: getuid and getgid can't fail and have no preconditions.
-            let (uid, gid) = unsafe { (libc_getuid(), libc_getgid()) };
+            let uid = rustix::process::getuid().as_raw();
+            let gid = rustix::process::getgid().as_raw();
             let _ = self.docker.output(&[
                 "exec",
                 "--user",
@@ -1397,14 +1396,6 @@ impl Drop for Container {
     fn drop(&mut self) {
         self.finish();
     }
-}
-
-#[cfg(unix)]
-unsafe extern "C" {
-    #[link_name = "getuid"]
-    fn libc_getuid() -> u32;
-    #[link_name = "getgid"]
-    fn libc_getgid() -> u32;
 }
 
 /// Whose fault a failed `docker pull` is, from what it printed. A tag the

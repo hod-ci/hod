@@ -3189,7 +3189,7 @@ dependencies = [
  "aho-corasick",
  "base64 0.23.1",
  "ctrlc",
- "libc",
+ "rustix",
  "secrecy",
  "thiserror 2.0.21",
 ]

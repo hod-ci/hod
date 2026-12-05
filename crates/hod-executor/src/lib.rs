@@ -36,12 +36,16 @@ pub const WORKSPACE: &str = "/workspace";
 pub fn process_alive(pid: i32) -> bool {
     #[cfg(unix)]
     {
-        if pid <= 0 {
+        use rustix::{io::Errno, process::Pid};
+        // To kill(2), a negative ID is a group and 0 this process's own.
+        let Some(pid) = Pid::from_raw(pid).filter(|_| pid > 0) else {
             return false;
-        }
-        // SAFETY: signal 0 only checks that the process exists.
-        let r = unsafe { libc::kill(pid, 0) };
-        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        };
+        // A process this one may not signal exists all the same.
+        matches!(
+            rustix::process::test_kill_process(pid),
+            Ok(()) | Err(Errno::PERM)
+        )
     }
     #[cfg(not(unix))]
     {
@@ -945,6 +949,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_step_that_runs_out_of_time_is_stopped() {
+        use rustix::process::{Pid, Signal};
         use std::sync::Mutex;
         let mut cmd = Command::new("sh");
         // Ignores SIGTERM, so only SIGKILL ends it.
@@ -952,9 +957,9 @@ mod tests {
         let sent = Mutex::new(Vec::new());
         let signal = |pid: u32, kill: bool| {
             sent.lock().unwrap().push(kill);
-            let sig = if kill { libc::SIGKILL } else { libc::SIGTERM };
-            // SAFETY: kill(2) with a pid we spawned.
-            unsafe { libc::kill(i32::try_from(pid).unwrap(), sig) };
+            let sig = if kill { Signal::KILL } else { Signal::TERM };
+            let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+            let _ = rustix::process::kill_process(pid, sig);
         };
         let stop = Stop {
             timeout: Some(Duration::from_millis(300)),
@@ -972,7 +977,7 @@ mod tests {
         )
         .unwrap();
         assert!(exit.timed_out, "{exit:?}");
-        assert_eq!(exit.code, 128 + libc::SIGKILL);
+        assert_eq!(exit.code, 128 + Signal::KILL.as_raw());
         assert_eq!(*sent.lock().unwrap(), [false, true]);
         assert_eq!(lines[0], "started");
         assert!(
