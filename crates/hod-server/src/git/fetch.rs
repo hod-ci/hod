@@ -456,20 +456,14 @@ impl Git {
             // A group file's path, one directory at a time up to a link,
             // without what else is in them.
             for g in &pending {
-                let mut prefix = String::new();
-                for seg in g.split('/') {
-                    prefix = if prefix.is_empty() {
-                        seg.to_string()
-                    } else {
-                        format!("{prefix}/{seg}")
-                    };
-                    if files.kind(&prefix).is_none() {
-                        record(tree, &prefix, &mut files, &mut found, false)?;
-                        if files.kind(&prefix) == Some(FileKind::Dir) {
-                            shallow.insert(prefix.clone());
+                for prefix in prefixes(g) {
+                    if files.kind(prefix).is_none() {
+                        record(tree, prefix, &mut files, &mut found, false)?;
+                        if files.kind(prefix) == Some(FileKind::Dir) {
+                            shallow.insert(prefix.to_string());
                         }
                     }
-                    if files.kind(&prefix) != Some(FileKind::Dir) {
+                    if files.kind(prefix) != Some(FileKind::Dir) {
                         break;
                     }
                 }
@@ -485,17 +479,11 @@ impl Git {
                 {
                     // The target and the directories on the way, which
                     // may be links themselves.
-                    let mut prefix = String::new();
-                    for seg in to.split('/') {
-                        prefix = if prefix.is_empty() {
-                            seg.to_string()
-                        } else {
-                            format!("{prefix}/{seg}")
-                        };
-                        if files.kind(&prefix).is_none()
-                            || (prefix == to && shallow.contains(&prefix))
+                    for prefix in prefixes(&to) {
+                        if files.kind(prefix).is_none()
+                            || (prefix == to && shallow.contains(prefix))
                         {
-                            todo.push(prefix.clone());
+                            todo.push(prefix.to_string());
                         }
                     }
                 }
@@ -505,19 +493,16 @@ impl Git {
                 let data = read_blob(repo, &path, id, MAX_MANIFEST_BYTES)?;
                 // A template's component.yaml names the components its
                 // steps use (templates don't nest, so one level).
-                for dir in hod_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
-                    if (files.kind(&dir).is_none() || shallow.contains(&dir))
-                        && !todo.contains(&dir)
-                    {
-                        todo.push(dir);
-                        nested += 1;
-                    }
-                }
-                if dirs_len + nested > MAX_COMPONENTS {
-                    return Err(Error::Pipeline(format!(
-                        "{PIPELINE_FILE} and its templates use more than {MAX_COMPONENTS} local components"
-                    )));
-                }
+                let from = "its templates";
+                queue_refs(
+                    &data,
+                    &files,
+                    &shallow,
+                    &mut todo,
+                    &mut nested,
+                    dirs_len,
+                    from,
+                )?;
                 files.files.insert(path, data);
             }
             // Group files whose path now leads to a file: read them, and
@@ -551,19 +536,16 @@ impl Git {
             for (real, kind, id) in blobs {
                 let max = hod_pipeline::MAX_GROUP_FILE_BYTES as u64;
                 let data = read_blob(repo, &real, id, max)?;
-                for dir in hod_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
-                    if (files.kind(&dir).is_none() || shallow.contains(&dir))
-                        && !todo.contains(&dir)
-                    {
-                        todo.push(dir);
-                        nested += 1;
-                    }
-                }
-                if dirs_len + nested > MAX_COMPONENTS {
-                    return Err(Error::Pipeline(format!(
-                        "{PIPELINE_FILE} and its templates and group files use more than {MAX_COMPONENTS} local components"
-                    )));
-                }
+                let from = "its templates and group files";
+                queue_refs(
+                    &data,
+                    &files,
+                    &shallow,
+                    &mut todo,
+                    &mut nested,
+                    dirs_len,
+                    from,
+                )?;
                 files.insert(&real, data, kind == FileKind::Executable);
             }
             if todo.is_empty() {
@@ -841,6 +823,42 @@ fn record(
     }
     for r in rec.records {
         add(files, format!("{path}/{}", r.filepath), r.mode, r.oid);
+    }
+    Ok(())
+}
+
+/// The paths on the way to `path` (normalised, relative), ending with it:
+/// `a`, `a/b`, `a/b/c` for `a/b/c`.
+fn prefixes(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(move |(i, _)| &path[..i])
+        .chain(std::iter::once(path))
+}
+
+/// Queues the local components `data` (a template's component.yaml or a
+/// group file) uses that aren't recorded in full (`shallow` ones aren't)
+/// nor queued yet, counting them in `nested`. More than [`MAX_COMPONENTS`]
+/// with the pipeline's own `dirs_len` are refused, naming `from`.
+fn queue_refs(
+    data: &[u8],
+    files: &hod_pipeline::MapFiles,
+    shallow: &std::collections::HashSet<String>,
+    todo: &mut Vec<String>,
+    nested: &mut usize,
+    dirs_len: usize,
+    from: &str,
+) -> Result<(), Error> {
+    use hod_pipeline::Files as _;
+    for dir in hod_pipeline::component_refs(&String::from_utf8_lossy(data)) {
+        if (files.kind(&dir).is_none() || shallow.contains(&dir)) && !todo.contains(&dir) {
+            todo.push(dir);
+            *nested += 1;
+        }
+    }
+    if dirs_len + *nested > MAX_COMPONENTS {
+        return Err(Error::Pipeline(format!(
+            "{PIPELINE_FILE} and {from} use more than {MAX_COMPONENTS} local components"
+        )));
     }
     Ok(())
 }
