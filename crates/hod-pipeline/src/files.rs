@@ -243,12 +243,8 @@ impl Files for FsFiles {
         if meta.is_dir() {
             return Some(FileKind::Dir);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o111 != 0 {
-                return Some(FileKind::Executable);
-            }
+        if executable(&meta) {
+            return Some(FileKind::Executable);
         }
         Some(FileKind::File)
     }
