@@ -366,29 +366,8 @@ impl Git {
             .ok_or_else(|| Error::NoPipeline(format!("no {PIPELINE_FILE} at commit {sha}")))?;
         let blob = entry.object_id();
         // Remotes that can't filter sent every blob already.
-        if !repo.has_object(blob) {
-            self.connect(url, &interrupt)?
-                .fetch(&repo, &[blob], Fetch::default(), &interrupt)
-                .map_err(|e| {
-                    Error::Fetch(format!(
-                        "fetching {PIPELINE_FILE}: {}",
-                        self.plain(&interrupt, e)
-                    ))
-                })?;
-        }
-        let size = repo
-            .find_header(blob)
-            .map_err(|e| Error::Fetch(format!("{PIPELINE_FILE}: {}", hod_git::describe(&e))))?
-            .size();
-        if size > MAX_PIPELINE_BYTES {
-            return Err(Error::Pipeline(format!(
-                "{PIPELINE_FILE} is larger than {MAX_PIPELINE_BYTES} bytes"
-            )));
-        }
-        let data = repo
-            .find_blob(blob)
-            .map_err(|e| Error::Fetch(format!("{PIPELINE_FILE}: {}", hod_git::describe(&e))))?
-            .take_data();
+        self.fetch_blobs(&repo, url, &interrupt, std::iter::once(blob), PIPELINE_FILE)?;
+        let data = read_blob(&repo, PIPELINE_FILE, blob, MAX_PIPELINE_BYTES)?;
         let pipeline = String::from_utf8(data)
             .map_err(|_| Error::Pipeline(format!("{PIPELINE_FILE} is not UTF-8")))?;
         let components = self.components(&repo, url, &interrupt, &tree, &pipeline)?;
@@ -497,7 +476,7 @@ impl Git {
             }
             let links = std::mem::take(&mut found.links);
             let blobs = links.iter().chain(&found.manifests).map(|(_, id)| *id);
-            self.fetch_blobs(repo, url, interrupt, blobs)?;
+            self.fetch_blobs(repo, url, interrupt, blobs, "components")?;
             for (path, id) in links {
                 let target = String::from_utf8_lossy(&read_blob(repo, &path, id, MAX_LINK_BYTES)?)
                     .into_owned();
@@ -567,7 +546,8 @@ impl Git {
                     blobs.push((real, kind, entry.object_id()));
                 }
             }
-            self.fetch_blobs(repo, url, interrupt, blobs.iter().map(|(_, _, id)| *id))?;
+            let ids = blobs.iter().map(|(_, _, id)| *id);
+            self.fetch_blobs(repo, url, interrupt, ids, "components")?;
             for (real, kind, id) in blobs {
                 let max = hod_pipeline::MAX_GROUP_FILE_BYTES as u64;
                 let data = read_blob(repo, &real, id, max)?;
@@ -593,7 +573,6 @@ impl Git {
         Ok(files)
     }
 
-    /// Fetches the blobs not here yet.
     /// Adds `hod.lock` at the repository root, if the commit has one.
     fn lock_file(
         &self,
@@ -613,18 +592,21 @@ impl Git {
             return Ok(());
         };
         let id = entry.object_id();
-        self.fetch_blobs(repo, url, interrupt, std::iter::once(id))?;
+        self.fetch_blobs(repo, url, interrupt, std::iter::once(id), path)?;
         let data = read_blob(repo, path, id, MAX_LOCK_BYTES)?;
         files.insert(path, data, false);
         Ok(())
     }
 
+    /// Fetches the blobs not here yet; `what` they are names them in a
+    /// failure.
     fn fetch_blobs(
         &self,
         repo: &gix::Repository,
         url: &str,
         interrupt: &Interrupt,
         ids: impl Iterator<Item = ObjectId>,
+        what: &str,
     ) -> Result<(), Error> {
         let missing: Vec<ObjectId> = ids.filter(|id| !repo.has_object(*id)).collect();
         if missing.is_empty() {
@@ -632,7 +614,7 @@ impl Git {
         }
         self.connect(url, interrupt)?
             .fetch(repo, &missing, Fetch::default(), interrupt)
-            .map_err(|e| Error::Fetch(format!("fetching components: {}", self.plain(interrupt, e))))
+            .map_err(|e| Error::Fetch(format!("fetching {what}: {}", self.plain(interrupt, e))))
     }
 
     fn check_url(&self, repo_url: &str) -> Result<(), Error> {
