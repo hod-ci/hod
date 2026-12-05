@@ -25,6 +25,8 @@ The other 15 crates have no unsafe code, and nothing stops it being added. No cr
 
 ## 2. Unsafe Rust
 
+Status: every site below except the hod-cel module cache (check.rs) is done: the system calls go through rustix's safe wrappers (hod-executor 3549098, hod-runner 7834761, hod-server 4325059, hod-egress-guard e5b7ca5, review fixes 9325d7d), and the lints are on (e8200e1). The tables and paragraphs keep the audit's view of `047a517`.
+
 ### All sites
 
 | Site | Call | Sound? | SAFETY comment? | Safe alternative | Severity |
