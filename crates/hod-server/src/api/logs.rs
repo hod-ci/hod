@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderName, HeaderValue, header};
+use axum::http::{HeaderName, header};
 use axum::response::{IntoResponse, Response};
 use hod_api::{JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, Problem};
 use hod_store::OrgId;
@@ -62,11 +62,23 @@ pub(super) async fn get_log(
 ) -> Result<Response, ApiError> {
     let (org_id, job, attempt) =
         log_attempt(&app, &caller, &org, &project, number, &job, q.attempt).await?;
-    let offset = q.offset.unwrap_or(0);
+    log_response(&app, org_id, &job, attempt, None, q.offset.unwrap_or(0)).await
+}
+
+/// A log read's response: `job`'s `attempt`'s log, or its `service`'s,
+/// from `offset`, with where to read next and whether that is the end.
+async fn log_response(
+    app: &App,
+    org: OrgId,
+    job: &hod_store::Job,
+    attempt: i32,
+    service: Option<&str>,
+    offset: u64,
+) -> Result<Response, ApiError> {
     // A job back in the queue will have a new attempt: followers keep
     // following.
     let ended = attempt < job.attempt || job.status == JobStatus::Ended;
-    let (data, complete) = read_log(&app, org_id, job.id, attempt, None, offset, ended)
+    let (data, complete) = read_log(app, org, job.id, attempt, service, offset, ended)
         .await
         .map_err(ApiError::internal)?;
     let next = offset + data.len() as u64;
@@ -157,22 +169,11 @@ pub(super) async fn stream_log(
     let ended = caller.stream_end(&app, &org).await?;
     let (org_id, job, attempt) =
         log_attempt(&app, &caller, &org, &project, number, &job, q.attempt).await?;
-    let offset = headers
-        .get("last-event-id")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse().ok())
+    let offset = crate::sse::last_event_id(&headers)
         .or(q.offset)
         .unwrap_or(0);
-    let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, None, offset, ended);
-    // nginx buffers responses unless told not to.
-    Ok((
-        [(
-            HeaderName::from_static("x-accel-buffering"),
-            HeaderValue::from_static("no"),
-        )],
-        sse,
-    )
-        .into_response())
+    let sse = crate::log_stream::stream(app, org_id, job.id, attempt, None, offset, ended);
+    Ok(crate::sse::response(sse))
 }
 
 pub(super) fn service_to_api(s: hod_store::logs::Service) -> Result<hod_api::Service, String> {
@@ -266,23 +267,7 @@ pub(super) async fn get_service_log(
     )
     .await?;
     let offset = q.offset.unwrap_or(0);
-    let ended = attempt < job.attempt || job.status == JobStatus::Ended;
-    let (data, complete) = read_log(&app, org_id, job.id, attempt, Some(&service), offset, ended)
-        .await
-        .map_err(ApiError::internal)?;
-    let next = offset + data.len() as u64;
-    Ok((
-        [
-            (
-                header::CONTENT_TYPE,
-                "text/plain; charset=utf-8".to_string(),
-            ),
-            (HeaderName::from_static(LOG_NEXT_OFFSET), next.to_string()),
-            (HeaderName::from_static(LOG_COMPLETE), complete.to_string()),
-        ],
-        data,
-    )
-        .into_response())
+    log_response(&app, org_id, &job, attempt, Some(&service), offset).await
 }
 
 /// Follow a job's service's log as Server-Sent Events.
@@ -321,29 +306,11 @@ pub(super) async fn stream_service_log(
         &app, &caller, &org, &project, number, &job, &service, q.attempt,
     )
     .await?;
-    let offset = headers
-        .get("last-event-id")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse().ok())
+    let offset = crate::sse::last_event_id(&headers)
         .or(q.offset)
         .unwrap_or(0);
-    let sse = crate::log_stream::stream(
-        app.clone(),
-        org_id,
-        job.id,
-        attempt,
-        Some(service),
-        offset,
-        ended,
-    );
-    Ok((
-        [(
-            HeaderName::from_static("x-accel-buffering"),
-            HeaderValue::from_static("no"),
-        )],
-        sse,
-    )
-        .into_response())
+    let sse = crate::log_stream::stream(app, org_id, job.id, attempt, Some(service), offset, ended);
+    Ok(crate::sse::response(sse))
 }
 
 /// Where an attempt's log is, or its service's.

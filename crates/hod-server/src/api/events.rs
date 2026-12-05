@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderName, HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderValue, header};
+use axum::response::Response;
 use hod_api::Problem;
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -91,17 +91,10 @@ pub(super) async fn stream_events(
             (access.org(), Topic::Run(run))
         }
     };
-    let sse = crate::events::stream(app.clone(), org, topic, ended);
-    Ok((
-        [
-            // nginx buffers responses unless told not to.
-            (
-                HeaderName::from_static("x-accel-buffering"),
-                HeaderValue::from_static("no"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        ],
+    let sse = crate::events::stream(app, org, topic, ended);
+    // In place of axum's `no-cache` for event streams.
+    Ok(crate::sse::response((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
         sse,
-    )
-        .into_response())
+    )))
 }

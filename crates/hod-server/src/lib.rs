@@ -42,6 +42,7 @@ pub mod runner_downloads;
 pub mod runners;
 pub mod schedules;
 pub mod secrets;
+mod sse;
 pub mod stream_gate;
 #[cfg(feature = "testing")]
 pub mod testing;

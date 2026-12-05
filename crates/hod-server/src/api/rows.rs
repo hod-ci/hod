@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderName, HeaderValue};
-use axum::response::{IntoResponse, Response};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use hod_api::{LogGroups, LogOverview, LogRows, LogSearch, Problem};
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -207,22 +207,9 @@ async fn stream(
     ended: StreamEnd,
 ) -> Result<Response, ApiError> {
     let plain = plain(q.fields.as_deref())?;
-    let after = headers
-        .get("last-event-id")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse().ok())
-        .or(q.after)
-        .unwrap_or(0);
+    let after = crate::sse::last_event_id(headers).or(q.after).unwrap_or(0);
     let sse = crate::rows_stream::stream(app, log, after, plain, ended);
-    // nginx buffers responses unless told not to.
-    Ok((
-        [(
-            HeaderName::from_static("x-accel-buffering"),
-            HeaderValue::from_static("no"),
-        )],
-        sse,
-    )
-        .into_response())
+    Ok(crate::sse::response(sse))
 }
 
 async fn groups(app: &App, log: &LogRef) -> Result<LogGroups, ApiError> {
