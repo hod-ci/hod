@@ -8,8 +8,8 @@ use hod_proto::hod::v1 as ir;
 use super::matrix::{instance_index, instance_name};
 use super::names::{did_you_mean, is_ident, is_job_name};
 use super::{
-    Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc, pos_of,
-    template,
+    Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, MatrixKeys, Scope, Site, StepDecl, Want, loc,
+    pos_of, template,
 };
 use crate::yaml::{Kind, Node};
 
@@ -349,83 +349,7 @@ impl Compiler<'_> {
                 }
                 "steps" => {
                     have_steps = true;
-                    match &f.value.kind {
-                        Kind::Seq(items) if !items.is_empty() => {
-                            // Each step reads the steps before it that have an id.
-                            let mut prior: Vec<StepDecl> = Vec::new();
-                            let mut index = 0;
-                            for s in items {
-                                let Some(p) = template::placeholder(s) else {
-                                    index += 1;
-                                    let scope = Scope::Job(&needs, keys, Some(&prior));
-                                    let step = self.own_step(s, &what, index, scope, t);
-                                    declare_step(&mut prior, &step, self.unread_step);
-                                    j.steps.push(step);
-                                    continue;
-                                };
-                                // A template's `- steps: ${{ inputs.<name> }}`:
-                                // the caller's steps, in the pipeline's file.
-                                let Some(tmpl) = self.tmpl.clone().filter(|_| t.is_some()) else {
-                                    self.diags.add(
-                                        s.pos,
-                                        format!("{what}: step {}: steps: places a template's steps input, so only a template's jobs can have it", index + 1),
-                                    );
-                                    continue;
-                                };
-                                let (input, pos) = match p {
-                                    Ok(x) => x,
-                                    Err(pos) => {
-                                        self.diags.add(
-                                            pos,
-                                            format!("{what}: steps: write ${{{{ inputs.<name> }}}}, naming one of the template's steps inputs"),
-                                        );
-                                        continue;
-                                    }
-                                };
-                                let Some((nodes, from_caller)) = tmpl.steps.get(&input).cloned()
-                                else {
-                                    let names: Vec<&String> = tmpl.steps.keys().collect();
-                                    let hint = did_you_mean(&input, &names);
-                                    self.diags.add(
-                                        pos,
-                                        format!("{what}: steps: {input:?} isn't one of the template's steps inputs{hint}"),
-                                    );
-                                    continue;
-                                };
-                                for node in &nodes {
-                                    index += 1;
-                                    let scope = Scope::Job(&needs, keys, Some(&prior));
-                                    // The input's default: the template's own
-                                    // steps, in its file.
-                                    if !from_caller {
-                                        let step = self.own_step(node, &what, index, scope, t);
-                                        declare_step(&mut prior, &step, self.unread_step);
-                                        j.steps.push(step);
-                                        continue;
-                                    }
-                                    tmpl.in_caller_steps.set(true);
-                                    let step = self.with_src(
-                                        tmpl.caller_path.clone(),
-                                        tmpl.caller_src.clone(),
-                                        |c| c.step(node, &what, index, scope),
-                                    );
-                                    tmpl.in_caller_steps.set(false);
-                                    declare_step(&mut prior, &step, self.unread_step);
-                                    j.steps.push(step);
-                                }
-                            }
-                            if j.steps.is_empty() {
-                                self.diags.add(
-                                    f.value.pos,
-                                    format!("{what}: has no steps once the template's steps inputs are placed"),
-                                );
-                            }
-                        }
-                        _ => self.diags.add(
-                            f.value.pos,
-                            format!("{what}: steps must be a non-empty list"),
-                        ),
-                    }
+                    j.steps = self.job_steps(&f.value, &what, &needs, keys, t);
                 }
                 _ => {}
             }
@@ -638,6 +562,92 @@ impl Compiler<'_> {
     /// A step written in the job's own file: for a template's job, its
     /// grants renamed to the caller's secrets; for a template's or a group's
     /// job, its location in that file.
+    /// A job's `steps:`, with a template's steps inputs placed. Each step
+    /// reads the steps before it that have an id.
+    fn job_steps(
+        &mut self,
+        n: &Node,
+        what: &str,
+        needs: &[String],
+        keys: Option<&MatrixKeys>,
+        t: Option<&template::Caller<'_>>,
+    ) -> Vec<ir::Step> {
+        let items = match &n.kind {
+            Kind::Seq(items) if !items.is_empty() => items,
+            _ => {
+                self.diags
+                    .add(n.pos, format!("{what}: steps must be a non-empty list"));
+                return Vec::new();
+            }
+        };
+        let mut steps = Vec::new();
+        let mut prior: Vec<StepDecl> = Vec::new();
+        let mut index = 0;
+        for s in items {
+            let Some(p) = template::placeholder(s) else {
+                index += 1;
+                let scope = Scope::Job(needs, keys, Some(&prior));
+                let step = self.own_step(s, what, index, scope, t);
+                add_step(&mut prior, &mut steps, step, self.unread_step);
+                continue;
+            };
+            // A template's `- steps: ${{ inputs.<name> }}`:
+            // the caller's steps, in the pipeline's file.
+            let Some(tmpl) = self.tmpl.clone().filter(|_| t.is_some()) else {
+                self.diags.add(
+                    s.pos,
+                    format!("{what}: step {}: steps: places a template's steps input, so only a template's jobs can have it", index + 1),
+                );
+                continue;
+            };
+            let (input, pos) = match p {
+                Ok(x) => x,
+                Err(pos) => {
+                    self.diags.add(
+                        pos,
+                        format!("{what}: steps: write ${{{{ inputs.<name> }}}}, naming one of the template's steps inputs"),
+                    );
+                    continue;
+                }
+            };
+            let Some((nodes, from_caller)) = tmpl.steps.get(&input).cloned() else {
+                let names: Vec<&String> = tmpl.steps.keys().collect();
+                let hint = did_you_mean(&input, &names);
+                self.diags.add(
+                    pos,
+                    format!(
+                        "{what}: steps: {input:?} isn't one of the template's steps inputs{hint}"
+                    ),
+                );
+                continue;
+            };
+            for node in &nodes {
+                index += 1;
+                let scope = Scope::Job(needs, keys, Some(&prior));
+                // The input's default: the template's own
+                // steps, in its file.
+                if !from_caller {
+                    let step = self.own_step(node, what, index, scope, t);
+                    add_step(&mut prior, &mut steps, step, self.unread_step);
+                    continue;
+                }
+                tmpl.in_caller_steps.set(true);
+                let step = self.with_src(tmpl.caller_path.clone(), tmpl.caller_src.clone(), |c| {
+                    c.step(node, what, index, scope)
+                });
+                tmpl.in_caller_steps.set(false);
+                add_step(&mut prior, &mut steps, step, self.unread_step);
+            }
+        }
+        if steps.is_empty() {
+            self.diags.add(
+                n.pos,
+                format!("{what}: has no steps once the template's steps inputs are placed"),
+            );
+        }
+        steps
+    }
+
     fn own_step(
         &mut self,
         s: &Node,
@@ -661,6 +671,12 @@ impl Compiler<'_> {
 }
 
 /// Records `step` for the steps after it, if it has an id.
+/// Adds `step` to the job's steps, and to those later steps can read.
+fn add_step(prior: &mut Vec<StepDecl>, steps: &mut Vec<ir::Step>, step: ir::Step, unread: bool) {
+    declare_step(prior, &step, unread);
+    steps.push(step);
+}
+
 fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step, unread: bool) {
     if step.id.is_empty() || prior.iter().any(|p| p.id == step.id) {
         return;
