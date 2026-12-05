@@ -145,7 +145,7 @@ impl<W: Write + Send> Pipe<W> {
     /// Sends a storage request and waits for its reply.
     pub(crate) fn request(
         &self,
-        request: pipe::__buffa::oneof::storage_request::Request,
+        request: impl Into<pipe::__buffa::oneof::storage_request::Request>,
     ) -> Answer {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
@@ -162,7 +162,7 @@ impl<W: Write + Send> Pipe<W> {
         }
         let req = pipe::StorageRequest {
             id,
-            request: Some(request),
+            request: Some(request.into()),
             ..Default::default()
         };
         self.send(req.into())
@@ -265,13 +265,10 @@ mod tests {
     fn closing_the_pipe_fails_waiting_requests() {
         let pipe = Pipe::new(Vec::new());
         pipe.serve_replies(&[][..]);
-        let r = pipe.request(
-            pipe::CacheGet {
-                key: "k".into(),
-                ..Default::default()
-            }
-            .into(),
-        );
+        let r = pipe.request(pipe::CacheGet {
+            key: "k".into(),
+            ..Default::default()
+        });
         assert_eq!(r, Err(StorageError::failed("the runner closed the pipe")));
     }
 }

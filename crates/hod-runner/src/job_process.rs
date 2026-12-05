@@ -23,7 +23,7 @@ use hod_engine::{
 use hod_executor::Docker;
 use hod_pipeline::{Pipeline, ir};
 use hod_runner_proto::hod::runner::internal::v1 as pipe;
-use pipe::__buffa::oneof::{storage_request, supervisor_message};
+use pipe::__buffa::oneof::supervisor_message;
 use rp::__buffa::oneof::log_chunk;
 
 use super::pipe::{Pipe, Reply, read_frame};
@@ -311,11 +311,11 @@ impl hod_engine::Identities for PipeIdentities {
     ) -> std::result::Result<hod_engine::Token, String> {
         let reply = self
             .0
-            .request(storage_request::Request::from(pipe::IdentityRequest {
+            .request(pipe::IdentityRequest {
                 step: u32::try_from(step).map_err(|_| "too many steps")?,
                 name: grant.name.clone(),
                 ..Default::default()
-            }))
+            })
             .map_err(|e| e.to_string())?;
         match reply {
             Reply::Identity(token, expires_in_ms) => Ok(hod_engine::Token {
@@ -333,30 +333,30 @@ struct PipeStorage(Arc<Out>);
 impl Storage for PipeStorage {
     fn files(&self, job: &str) -> std::result::Result<Option<PathBuf>, StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::GetFiles {
+            .request(pipe::GetFiles {
                 job: job.into(),
                 ..Default::default()
-            }))
+            })
             .and_then(Reply::found)
             .map(|r| r.map(|(dir, _)| dir))
     }
 
     fn put_files(&self, job: &str, staged: &Path) -> std::result::Result<(), StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::PutFiles {
+            .request(pipe::PutFiles {
                 job: job.into(),
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
-            }))
+            })
             .and_then(Reply::stored)
     }
 
     fn cache_get(&self, key: &str) -> std::result::Result<Option<PathBuf>, StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::CacheGet {
+            .request(pipe::CacheGet {
                 key: key.into(),
                 ..Default::default()
-            }))
+            })
             .and_then(Reply::found)
             .map(|r| r.map(|(dir, _)| dir))
     }
@@ -367,11 +367,11 @@ impl Storage for PipeStorage {
         key: &str,
     ) -> std::result::Result<Option<(PathBuf, bool)>, StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::DepsGet {
+            .request(pipe::DepsGet {
                 family: family.into(),
                 key: key.into(),
                 ..Default::default()
-            }))
+            })
             .and_then(Reply::found)
     }
 
@@ -382,22 +382,22 @@ impl Storage for PipeStorage {
         staged: &Path,
     ) -> std::result::Result<(), StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::DepsPut {
+            .request(pipe::DepsPut {
                 family: family.into(),
                 key: key.into(),
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
-            }))
+            })
             .and_then(Reply::stored)
     }
 
     fn cache_put(&self, key: &str, staged: &Path) -> std::result::Result<(), StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::CachePut {
+            .request(pipe::CachePut {
                 key: key.into(),
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
-            }))
+            })
             .and_then(Reply::stored)
     }
 }
