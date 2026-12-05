@@ -242,12 +242,14 @@ impl Building {
     }
 
     /// The bytes added since the last flush, as a chunk at the stored
-    /// log's end, or `None` if there are none. `len` stays: the rows are
-    /// built from where the chunk starts.
+    /// log's end, or `None` if there are none. They count as stored after:
+    /// `len` moves to [`Building::end`], which stays where it was.
     fn take_chunk(&mut self) -> Option<Chunk> {
-        (!self.data.is_empty()).then(|| Chunk {
-            offset: self.len,
-            data: std::mem::take(&mut self.data),
+        let data = std::mem::take(&mut self.data);
+        (!data.is_empty()).then(|| {
+            let offset = self.len;
+            self.len += data.len() as u64;
+            Chunk { offset, data }
         })
     }
 
@@ -510,7 +512,6 @@ impl Store {
         let mut services_appended = Vec::new();
         let mut rows = Vec::new();
         for (name, mut b, p) in services {
-            let len = b.end();
             let chunk = b.take_chunk();
             if let Some(c) = &chunk {
                 sqlx::query!(
@@ -534,7 +535,7 @@ impl Store {
                 attempt,
                 name,
                 to_db(b.received),
-                to_db(len)
+                to_db(b.len)
             )
             .execute(&mut *tx)
             .await?;
@@ -547,7 +548,7 @@ impl Store {
                     Some(&name),
                     &c.data,
                     &p,
-                    b.len,
+                    c.offset,
                     models,
                 )
                 .await?;
@@ -555,7 +556,6 @@ impl Store {
                 services_appended.push((name, c));
             }
         }
-        let len = log.end();
         let appended = log.take_chunk();
         if let Some(c) = &appended {
             sqlx::query!(
@@ -572,7 +572,7 @@ impl Store {
         }
         if let Some(c) = &appended {
             let built = rows::build(
-                &mut tx, org, job, attempt, None, &c.data, &pieces, log.len, models,
+                &mut tx, org, job, attempt, None, &c.data, &pieces, c.offset, models,
             )
             .await?;
             rows.extend(built);
@@ -585,7 +585,7 @@ impl Store {
             attempt,
             to_db(seq),
             to_db(log.received),
-            to_db(len)
+            to_db(log.len)
         )
         .execute(&mut *tx)
         .await?;
@@ -854,8 +854,9 @@ mod tests {
         assert_eq!(b.end(), 13);
         let c = b.take_chunk().unwrap();
         assert_eq!((c.offset, c.data.as_slice()), (10, &b"new"[..]));
-        // The rows are built from where the chunk started.
-        assert_eq!((b.len, b.data.len()), (10, 0));
+        // The end stays; the bytes now count as stored.
+        assert_eq!((b.len, b.end(), b.data.len()), (13, 13, 0));
+        assert!(b.take_chunk().is_none());
     }
 
     fn building() -> Building {
