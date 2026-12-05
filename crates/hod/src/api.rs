@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use clap::Args;
 use hod_api::{PREFIX, Problem, ServerInfo};
+use reqwest::Method;
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use secrecy::{ExposeSecret, SecretString};
 use time::OffsetDateTime;
@@ -284,10 +285,15 @@ impl Api {
         self.send(self.get("/server"))
     }
 
-    pub(crate) fn get(&self, path: &str) -> RequestBuilder {
+    /// A request to the API at `path`, with the token.
+    fn req(&self, method: Method, path: &str) -> RequestBuilder {
         self.http
-            .get(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .bearer_auth(self.token.expose_secret())
+    }
+
+    pub(crate) fn get(&self, path: &str) -> RequestBuilder {
+        self.req(Method::GET, path)
     }
 
     /// A Server-Sent Events request.
@@ -299,27 +305,19 @@ impl Api {
     }
 
     pub(crate) fn post(&self, path: &str) -> RequestBuilder {
-        self.http
-            .post(format!("{}{path}", self.base))
-            .bearer_auth(self.token.expose_secret())
+        self.req(Method::POST, path)
     }
 
     pub(crate) fn delete(&self, path: &str) -> RequestBuilder {
-        self.http
-            .delete(format!("{}{path}", self.base))
-            .bearer_auth(self.token.expose_secret())
+        self.req(Method::DELETE, path)
     }
 
     pub(crate) fn put(&self, path: &str) -> RequestBuilder {
-        self.http
-            .put(format!("{}{path}", self.base))
-            .bearer_auth(self.token.expose_secret())
+        self.req(Method::PUT, path)
     }
 
     pub(crate) fn patch(&self, path: &str) -> RequestBuilder {
-        self.http
-            .patch(format!("{}{path}", self.base))
-            .bearer_auth(self.token.expose_secret())
+        self.req(Method::PATCH, path)
     }
 
     /// Sends a request and reads a JSON response, or the server's problem
@@ -339,7 +337,7 @@ impl Api {
         })?;
         // A read refused for a moment (429, or 503 when the server is
         // busy) is sent once more after a short Retry-After.
-        let again = (req.method() == reqwest::Method::GET)
+        let again = (req.method() == Method::GET)
             .then(|| req.try_clone())
             .flatten();
         let mut resp = self.execute(&client, req)?;
