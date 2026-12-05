@@ -354,7 +354,7 @@ pub(crate) fn event(args: &EventArgs) -> Result<ir::Event> {
 pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let path = match &f.file {
         Some(p) => p.clone(),
-        None => find_default().ok_or_else(|| {
+        None => find_pipeline().ok_or_else(|| {
             anyhow::anyhow!(
                 "no {DEFAULT_FILE} in the current directory or the repository root; pass --file"
             )
@@ -381,10 +381,6 @@ pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
 
 /// The pipeline file here, or at the repository root.
 pub(crate) fn find_pipeline() -> Option<PathBuf> {
-    find_default()
-}
-
-fn find_default() -> Option<PathBuf> {
     let here = Path::new(DEFAULT_FILE);
     if here.is_file() {
         return Some(here.to_path_buf());
