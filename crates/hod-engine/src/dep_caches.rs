@@ -96,7 +96,7 @@ impl DepCaches {
             for p in &places {
                 fam.update(format!("{p:?}\n"));
             }
-            let family = hex(&fam.finalize());
+            let family = hex::encode(fam.finalize());
             let mut key = Sha256::new();
             key.update(format!("{family}\n"));
             if let Err(e) = Inputs::new(&c.key_files)
@@ -108,7 +108,7 @@ impl DepCaches {
             out.entries.push(Entry {
                 name,
                 family,
-                key: hex(&key.finalize()),
+                key: hex::encode(key.finalize()),
                 places,
                 exact: false,
             });
@@ -306,10 +306,6 @@ fn cache_name(c: &ir::DependencyCache) -> String {
         Some((_, name)) => name.split('@').next().unwrap_or(name).to_string(),
         None => c.paths.first().cloned().unwrap_or_default(),
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 #[cfg(test)]

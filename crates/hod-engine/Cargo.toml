@@ -10,6 +10,7 @@ license = "Apache-2.0"
 buffa.workspace = true
 cap-fs-ext.workspace = true
 cap-std.workspace = true
+hex.workspace = true
 hod-api.workspace = true
 # Evaluation only: the engine runs compiled pipelines (no CEL checker).
 hod-cel = { workspace = true, default-features = false }

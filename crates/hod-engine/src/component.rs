@@ -82,7 +82,7 @@ pub(crate) fn prepare(
         let mut h = sha2::Sha256::new();
         crate::files::hash_tree(&copy, &mut h)
             .map_err(|e| format!("hashing component {}: {e}", c.origin))?;
-        let hash = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let hash = hex::encode(h.finalize());
         let step = steps_dir.join(&name);
         fs::create_dir_all(&step).map_err(|e| format!("step directory: {e}"))?;
         let (dir_in, step_in) = if in_docker {

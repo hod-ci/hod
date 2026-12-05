@@ -3171,6 +3171,7 @@ dependencies = [
  "buffa",
  "cap-fs-ext",
  "cap-std",
+ "hex",
  "hod-api",
  "hod-cel",
  "hod-executor",

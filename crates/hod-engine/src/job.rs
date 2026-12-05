@@ -1951,7 +1951,7 @@ fn cache_key(
         .hash(workspace, &mut h)
         .map_err(|e| e.to_string())?;
     h.update(upstream);
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex::encode(h.finalize()))
 }
 
 /// Stores a successful step's files and outputs under its key, as an
