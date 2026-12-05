@@ -566,3 +566,32 @@ async fn hsts_over_https_and_on_refusals() {
         );
     }
 }
+
+/// Every blob operation refuses a key that leaves its segments, such as one
+/// with `..`, before it reaches the storage.
+#[tokio::test]
+async fn blob_keys_outside_their_segments_are_refused() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let blobs = &s.app.blobs;
+    let ttl = Duration::from_secs(60);
+    let sha = "ab".repeat(32);
+    fn err<T>(r: Result<T, hod_server::Error>) -> String {
+        r.map(|_| ()).unwrap_err().to_string()
+    }
+    for key in ["a/../b", "../escape"] {
+        let refused = |what: &str, e: String| {
+            assert!(e.contains("invalid blob"), "{what} {key:?}: {e}");
+        };
+        refused("put", err(blobs.put(key, b"x".to_vec()).await));
+        refused("read", err(blobs.read(key).await));
+        refused("read_range", err(blobs.read_range(key, 0..1).await));
+        refused("size", err(blobs.size(key).await));
+        refused("delete", err(blobs.delete(key).await));
+        refused("get_url", err(blobs.get_url(key, ttl).await));
+        refused("put_url", err(blobs.put_url(key, ttl, 1, &sha).await));
+        refused("list", err(blobs.list(key).await));
+        refused("total_size", err(blobs.total_size(key).await));
+    }
+}
