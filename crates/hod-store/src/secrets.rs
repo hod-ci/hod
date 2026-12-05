@@ -214,8 +214,8 @@ impl Store {
                 p.sealed.wrapped_key,
                 p.sealed.ciphertext,
                 p.by,
-                &p.components.clone().unwrap_or_default(),
-                pins_to_db(&p.pins.clone().unwrap_or_default())
+                p.components.as_deref().unwrap_or_default(),
+                pins_to_db(&p.pins.unwrap_or_default())
             )
             .fetch_optional(&self.pool)
             .await?;

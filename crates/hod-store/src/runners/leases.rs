@@ -836,6 +836,10 @@ impl RunTx {
         // How the attempt ends, and how the job does (`None`: it goes back
         // to the queue).
         let lost = Ending::new(ReasonCode::RunnerLost, why);
+        // A job that may still be running somewhere is never queued again,
+        // nor one that runners keep taking without starting: the limit
+        // stops a broken runner looping, and a rule would only extend it.
+        let looping = !started && row.unstarted >= MAX_UNSTARTED;
         let (attempt_end, job_end) = if parse::<JobStatus>(&row.status)? == JobStatus::Canceling {
             let code = parse_opt(row.cancel_code.as_deref())?.unwrap_or(ReasonCode::Cancelled);
             let reason = match row.cancel_reason.as_str() {
@@ -844,7 +848,7 @@ impl RunTx {
             };
             let cancelled = Ending::new(code, format!("{reason}; {why}"));
             (cancelled.clone(), Some(cancelled))
-        } else if !started && row.unstarted >= MAX_UNSTARTED {
+        } else if looping {
             let reason = format!("assigned {} times without starting; {why}", row.unstarted);
             (lost, Some(Ending::new(ReasonCode::RunnerError, reason)))
         } else if !started {
@@ -857,10 +861,6 @@ impl RunTx {
         } else {
             (lost, None)
         };
-        // A job that may still be running somewhere is never queued again,
-        // nor one that runners keep taking without starting: the limit
-        // stops a broken runner looping, and a rule would only extend it.
-        let looping = !started && row.unstarted >= MAX_UNSTARTED;
         let may_retry = (!started || row.retry_running) && !looping;
         let after = job_end.as_ref().map(|end| decide(end, may_retry));
         let rule = match after {

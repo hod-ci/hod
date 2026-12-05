@@ -155,10 +155,6 @@ pub struct StoredStatus {
     pub claimed_until: OffsetDateTime,
 }
 
-fn secs(d: Duration) -> f64 {
-    d.as_secs_f64()
-}
-
 impl Store {
     /// Stores a delivery, unless one with the same forge and delivery ID is
     /// already stored. Returns the stored one and whether it is new, or a
@@ -446,7 +442,7 @@ impl Store {
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             org.0,
             id,
-            secs(after),
+            after.as_secs_f64(),
             reason
         )
         .execute(&self.pool)
@@ -462,7 +458,7 @@ impl Store {
         let n = sqlx::query!(
             r#"DELETE FROM webhook_deliveries
                WHERE status <> 'pending' AND received_at < hod_now() - make_interval(secs => $1)"#,
-            secs(age)
+            age.as_secs_f64()
         )
         .execute(&mut *tx)
         .await?
@@ -538,7 +534,7 @@ impl Store {
                          c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,
                          c.external_id, c.external_attempt, c.claimed_until"#,
             limit,
-            secs(lease),
+            lease.as_secs_f64(),
             forges
         )
         .fetch_all(&self.pool)
@@ -631,7 +627,7 @@ impl Store {
             org.0,
             id,
             claimed,
-            secs(after),
+            after.as_secs_f64(),
             error
         )
         .execute(&self.pool)

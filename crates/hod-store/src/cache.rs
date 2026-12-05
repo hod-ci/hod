@@ -95,10 +95,6 @@ pub struct NewCacheEntry {
 /// lookups shouldn't all be writes.
 const TOUCH_EVERY: Duration = Duration::from_secs(3600);
 
-fn secs(d: Duration) -> f64 {
-    d.as_secs_f64()
-}
-
 impl Store {
     /// The run context of `job`, if the job exists.
     pub async fn cache_context(&self, org: OrgId, job: Uuid) -> Result<Option<CacheContext>> {
@@ -185,7 +181,7 @@ impl Store {
                 project,
                 e.scope,
                 e.key,
-                secs(TOUCH_EVERY)
+                TOUCH_EVERY.as_secs_f64()
             )
             .execute(&self.pool)
             .await?;
@@ -256,7 +252,7 @@ impl Store {
         let mut tx = self.maintenance().await?;
         let expired = sqlx::query!(
             "DELETE FROM cache_entries WHERE last_used_at < hod_now() - make_interval(secs => $1)",
-            secs(age)
+            age.as_secs_f64()
         )
         .execute(&mut *tx)
         .await?

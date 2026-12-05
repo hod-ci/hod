@@ -674,13 +674,7 @@ impl Store {
         before: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<Run>> {
-        let (status_in, result_in) = match filter.states {
-            Some(s) => {
-                let (a, b) = state_sets(s);
-                (Some(a), Some(b))
-            }
-            None => (None, None),
-        };
+        let (status_in, result_in) = filter.states.map(state_sets).unzip();
         let text = filter.text;
         let branch_not = filter.branch_not.map(branch_glob);
         let rows = sqlx::query!(
