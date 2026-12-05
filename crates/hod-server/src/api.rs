@@ -328,6 +328,11 @@ impl From<hod_store::Error> for ApiError {
 
 // ---- Extractors ---------------------------------------------------------
 
+/// A new random token of `kind` (tokens.rs).
+pub(crate) fn new_secret(kind: crate::tokens::Kind) -> Result<String, ApiError> {
+    crate::tokens::new(kind).map_err(|e| ApiError::internal(format!("random: {e}")))
+}
+
 /// 404 as problem details, for paths nothing serves.
 pub(crate) fn not_found_problem() -> Response {
     ApiError::not_found("nothing here").into_response()

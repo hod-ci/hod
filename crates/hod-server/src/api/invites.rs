@@ -123,8 +123,7 @@ pub(super) async fn create_invite(
         )));
     }
     let role = super::members::org_role(req.role);
-    let secret =
-        tokens::new(Kind::Invite).map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let secret = super::new_secret(Kind::Invite)?;
     let invite = app
         .store
         .create_invite(

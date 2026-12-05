@@ -35,8 +35,7 @@ pub(super) async fn create_login_code(
     caller: Caller,
 ) -> Result<(StatusCode, Json<LoginCode>), ApiError> {
     caller.server(&app, hod_auth::Action::LoginCodes).await?;
-    let code =
-        tokens::new(Kind::LoginCode).map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let code = super::new_secret(Kind::LoginCode)?;
     app.store
         .create_login_code(
             &tokens::hash(&code),
@@ -92,8 +91,7 @@ pub(super) async fn sign_in(
             "that code or token isn't valid: a code works once, for a minute",
         ));
     };
-    let session =
-        tokens::new(Kind::Session).map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let session = super::new_secret(Kind::Session)?;
     let owner = match user {
         Some(u) => hod_store::SessionOwner::User(u),
         None => hod_store::SessionOwner::Admin(&admin),

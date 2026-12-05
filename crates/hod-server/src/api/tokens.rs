@@ -66,6 +66,11 @@ fn token_to_api(org: &str, t: hod_store::tokens::PersonalToken) -> PersonalToken
     }
 }
 
+/// The refusal of a personal token in an org the user isn't a member of.
+fn not_member() -> ApiError {
+    ApiError::bad_request("only members of the org get personal tokens there")
+}
+
 /// What a token asked for, checked: its name, its cap (by default the most
 /// the user's org role allows, and never more) and how many days it lasts
 /// (by default 30, at most the org's maximum).
@@ -91,9 +96,7 @@ async fn check_asked(
     }
     let grants = app.store.grants(org, None, Some(user)).await?;
     let Some(have) = hod_auth::org_role(Principal::User(user), &grants) else {
-        return Err(ApiError::bad_request(
-            "only members of the org get personal tokens there",
-        ));
+        return Err(not_member());
     };
     let highest = hod_auth::TokenRole::highest_for(have);
     let role = asked_role.map_or(highest, role);
@@ -138,8 +141,7 @@ async fn mint(
     how: &str,
     ip: Option<IpAddr>,
 ) -> Result<CreatedToken, ApiError> {
-    let secret =
-        tokens::new(Kind::Personal).map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let secret = super::new_secret(Kind::Personal)?;
     let t: TokenAuth = app
         .store
         .create_token(
@@ -154,9 +156,7 @@ async fn mint(
         )
         .await
         .map_err(|e| match e {
-            hod_store::Error::NotMember => {
-                ApiError::bad_request("only members of the org get personal tokens there")
-            }
+            hod_store::Error::NotMember => not_member(),
             e => e.into(),
         })?;
     app.store
@@ -405,8 +405,7 @@ pub(super) async fn create_cli_code(
         ));
     }
     let asked = check_asked(&app, org_id, user, &req.name, req.role, req.days).await?;
-    let code =
-        tokens::new(Kind::CliCode).map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let code = super::new_secret(Kind::CliCode)?;
     app.store
         .create_cli_code(
             &tokens::hash(&code),
@@ -421,9 +420,7 @@ pub(super) async fn create_cli_code(
         )
         .await
         .map_err(|e| match e {
-            hod_store::Error::NotMember => {
-                ApiError::bad_request("only members of the org get personal tokens there")
-            }
+            hod_store::Error::NotMember => not_member(),
             e => e.into(),
         })?;
     // Always the loopback address: the code never goes anywhere else.
