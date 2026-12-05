@@ -2,7 +2,6 @@
 //! `is_default_branch` and `semver` (design/research/builtins.md).
 
 use crate::ir;
-use buffa::MessageField;
 
 /// Fills in the derived fields of `ev` from `sha`, `branch`, `tag` and
 /// `repository.default_branch`. The server and the CLI call it once the
@@ -14,10 +13,7 @@ pub fn derive(ev: &mut ir::Event) {
         .as_option()
         .map_or("", |r| r.default_branch.as_str());
     ev.is_default_branch = !ev.branch.is_empty() && ev.branch == default_branch;
-    ev.semver = match semver(&ev.tag) {
-        Some(v) => MessageField::some(v),
-        None => MessageField::none(),
-    };
+    ev.semver = semver(&ev.tag).into();
 }
 
 /// Whether a run for `ev` is protected: on the default branch or a tag,

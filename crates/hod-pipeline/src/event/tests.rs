@@ -1,3 +1,5 @@
+use buffa::MessageField;
+
 use super::*;
 
 fn parts(tag: &str) -> Option<(String, i64, i64, i64, String, String, String)> {
