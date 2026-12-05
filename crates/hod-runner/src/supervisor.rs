@@ -666,17 +666,17 @@ impl Supervisor {
                 self.state_dir.as_deref(),
                 !self.took_one,
             );
-            tokio::pin!(renewing);
-            loop {
-                tokio::select! {
-                    r = &mut renewing => break r?,
-                    _ = self.watchdog.tick() => fence(&mut self.jobs),
-                    _ = self.sigint.recv() => stop(&mut self.stops, &self.jobs),
-                    _ = self.sigterm.recv() => stop(&mut self.stops, &self.jobs),
-                }
-                if self.stops > 1 {
-                    return Ok(());
-                }
+            let watching = during(
+                renewing,
+                &mut self.watchdog,
+                &mut self.jobs,
+                &mut self.sigint,
+                &mut self.sigterm,
+                &mut self.stops,
+            );
+            match watching.await {
+                Some(r) => r?,
+                None => return Ok(()),
             }
         };
         match renewed {
@@ -715,18 +715,16 @@ impl Supervisor {
             req,
             CallOptions::default().with_timeout(Duration::from_secs(75)),
         );
-        tokio::pin!(call);
-        loop {
-            tokio::select! {
-                r = &mut call => return Some(r.map(|r| r.into_owned())),
-                _ = self.watchdog.tick() => fence(&mut self.jobs),
-                _ = self.sigint.recv() => stop(&mut self.stops, &self.jobs),
-                _ = self.sigterm.recv() => stop(&mut self.stops, &self.jobs),
-            }
-            if self.stops > 1 {
-                return None;
-            }
-        }
+        let r = during(
+            call,
+            &mut self.watchdog,
+            &mut self.jobs,
+            &mut self.sigint,
+            &mut self.sigterm,
+            &mut self.stops,
+        )
+        .await?;
+        Some(r.map(|r| r.into_owned()))
     }
 
     /// Carries out a Sync's answer to a request sent at `sent`, listing the
@@ -805,20 +803,25 @@ impl Supervisor {
     /// runner is stopped twice, watching leases and signals.
     async fn wait(&mut self, wait: Duration) {
         let until = Instant::now() + wait;
-        loop {
+        let done_rx = &mut self.done_rx;
+        // A closed channel disables its branch: then only the sleep ends it.
+        let waiting = async move {
             tokio::select! {
-                () = tokio::time::sleep_until(until) => return,
-                Some((job, lease)) = self.done_rx.recv() => {
-                    ended(&mut self.jobs, &job, lease);
-                    return;
-                }
-                _ = self.watchdog.tick() => fence(&mut self.jobs),
-                _ = self.sigint.recv() => stop(&mut self.stops, &self.jobs),
-                _ = self.sigterm.recv() => stop(&mut self.stops, &self.jobs),
+                () = tokio::time::sleep_until(until) => None,
+                Some(done) = done_rx.recv() => Some(done),
             }
-            if self.stops > 1 {
-                return;
-            }
+        };
+        let ended_job = during(
+            waiting,
+            &mut self.watchdog,
+            &mut self.jobs,
+            &mut self.sigint,
+            &mut self.sigterm,
+            &mut self.stops,
+        )
+        .await;
+        if let Some(Some((job, lease))) = ended_job {
+            ended(&mut self.jobs, &job, lease);
         }
     }
 
@@ -884,6 +887,32 @@ async fn renew(
     Ok(Renewed::Ok(session.identity, session.refresh_at))
 }
 
+/// Waits for `fut` while watching leases and signals, as every wait of
+/// the supervisor must: a job whose lease runs out is stopped
+/// ([`fence`]) however long a call takes (bug sweep 2026-11-29, #25).
+/// `None` if the runner was stopped twice meanwhile, `fut` then dropped.
+async fn during<T>(
+    fut: impl Future<Output = T>,
+    watchdog: &mut tokio::time::Interval,
+    jobs: &mut HashMap<String, Running>,
+    sigint: &mut Signal,
+    sigterm: &mut Signal,
+    stops: &mut u32,
+) -> Option<T> {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            r = &mut fut => return Some(r),
+            _ = watchdog.tick() => fence(jobs),
+            _ = sigint.recv() => stop(stops, jobs),
+            _ = sigterm.recv() => stop(stops, jobs),
+        }
+        if *stops > 1 {
+            return None;
+        }
+    }
+}
+
 /// Stops jobs whose leases ran out without a successful `Sync`.
 fn fence(jobs: &mut HashMap<String, Running>) {
     let now = Instant::now();
@@ -923,6 +952,91 @@ fn capabilities(allow_docker: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn running(deadline: Instant) -> (Running, watch::Receiver<Control>) {
+        let (control, rx) = watch::channel(Control::Run);
+        let job = Running {
+            name: "j".into(),
+            lease: 1,
+            grace: Duration::from_secs(1),
+            deadline,
+            control,
+        };
+        (job, rx)
+    }
+
+    /// While a call is out, a job whose lease ran out is stopped, one
+    /// whose lease holds is left alone, and the call's answer comes back.
+    #[tokio::test]
+    async fn waiting_still_fences_jobs_whose_lease_ran_out() {
+        let mut watchdog = tokio::time::interval(Duration::from_millis(10));
+        let (late, _late_rx) = running(Instant::now() - Duration::from_secs(1));
+        let (fine, _fine_rx) = running(Instant::now() + Duration::from_secs(3600));
+        let mut jobs = HashMap::from([("late".to_string(), late), ("fine".to_string(), fine)]);
+        let mut sigint = signal(SignalKind::user_defined1()).unwrap();
+        let mut sigterm = signal(SignalKind::user_defined2()).unwrap();
+        let mut stops = 0;
+        let call = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            7
+        };
+        let r = during(
+            call,
+            &mut watchdog,
+            &mut jobs,
+            &mut sigint,
+            &mut sigterm,
+            &mut stops,
+        )
+        .await;
+        assert_eq!(r, Some(7));
+        assert_eq!(*jobs["late"].control.borrow(), Control::Abandon);
+        assert_eq!(*jobs["fine"].control.borrow(), Control::Run);
+    }
+
+    /// Stopped twice while a call is out, it gives up on the call.
+    #[tokio::test]
+    async fn waiting_gives_up_when_stopped_twice() {
+        struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let mut watchdog = tokio::time::interval(Duration::from_secs(3600));
+        let mut jobs = HashMap::new();
+        let mut sigint = signal(SignalKind::user_defined1()).unwrap();
+        let mut sigterm = signal(SignalKind::user_defined2()).unwrap();
+        let mut stops = 0;
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let guard = Dropped(dropped.clone());
+        let call = async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        };
+        tokio::spawn(async {
+            for _ in 0..2 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                rustix::process::kill_process(
+                    rustix::process::getpid(),
+                    rustix::process::Signal::USR1,
+                )
+                .unwrap();
+            }
+        });
+        let r = during(
+            call,
+            &mut watchdog,
+            &mut jobs,
+            &mut sigint,
+            &mut sigterm,
+            &mut stops,
+        )
+        .await;
+        assert_eq!(r, None);
+        assert_eq!(stops, 2);
+        assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+    }
 
     #[test]
     fn jobs_stop_before_their_lease_runs_out_on_the_server() {
