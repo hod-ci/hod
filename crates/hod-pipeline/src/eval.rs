@@ -42,6 +42,16 @@ pub struct EvalError {
     pub message: String,
 }
 
+impl EvalError {
+    /// `message` about the expression `x`.
+    fn at(x: &ir::Expr, message: impl Into<String>) -> EvalError {
+        EvalError {
+            source: x.source.clone(),
+            message: message.into(),
+        }
+    }
+}
+
 impl std::fmt::Display for EvalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}: {}", self.source, self.message)
@@ -168,26 +178,23 @@ impl StepEval {
             && let Some(Part::Expr(x)) = &part.part
         {
             let Outcome::Value(v) = eval_in(&self.evaluator, x, &ctx)? else {
-                return Err(EvalError {
-                    source: x.source.clone(),
-                    message: "depends on values not known yet".into(),
-                });
+                return Err(EvalError::at(x, "depends on values not known yet"));
             };
             let Value::List(items) = &v else {
-                return Err(EvalError {
-                    source: x.source.clone(),
-                    message: format!("evaluated to {}, not a list", hod_cel::display(&v)),
-                });
+                return Err(EvalError::at(
+                    x,
+                    format!("evaluated to {}, not a list", hod_cel::display(&v)),
+                ));
             };
             let mut out = Vec::with_capacity(items.len());
             for item in items.iter() {
                 match item {
                     Value::String(s) => out.push(serde_json::Value::String(s.to_string())),
                     other => {
-                        return Err(EvalError {
-                            source: x.source.clone(),
-                            message: format!("holds {}, not only strings", hod_cel::display(other)),
-                        });
+                        return Err(EvalError::at(
+                            x,
+                            format!("holds {}, not only strings", hod_cel::display(other)),
+                        ));
                     }
                 }
             }
@@ -401,10 +408,7 @@ impl Pipeline {
             match self.eval(x, &act)? {
                 Outcome::Value(v) => values.0.push((var.name.clone(), v)),
                 Outcome::Unknown => {
-                    return Err(EvalError {
-                        source: x.source.clone(),
-                        message: "depends on unknown values".into(),
-                    });
+                    return Err(EvalError::at(x, "depends on unknown values"));
                 }
             }
         }
@@ -566,10 +570,9 @@ impl Pipeline {
     }
 
     fn eval(&self, x: &ir::Expr, act: &Activation) -> Result<Outcome, EvalError> {
-        self.evaluator.eval(&x.source, act).map_err(|e| EvalError {
-            source: x.source.clone(),
-            message: e.0,
-        })
+        self.evaluator
+            .eval(&x.source, act)
+            .map_err(|e| EvalError::at(x, e.0))
     }
 }
 
@@ -580,10 +583,10 @@ fn condition(ev: &Evaluator, x: Option<&ir::Expr>, ctx: &Context) -> Result<Tri,
         Outcome::Unknown => Ok(Tri::Unknown),
         Outcome::Value(Value::Bool(true)) => Ok(Tri::True),
         Outcome::Value(Value::Bool(false)) => Ok(Tri::False),
-        Outcome::Value(v) => Err(EvalError {
-            source: x.source.clone(),
-            message: format!("evaluated to {}, not bool", hod_cel::display(&v)),
-        }),
+        Outcome::Value(v) => Err(EvalError::at(
+            x,
+            format!("evaluated to {}, not bool", hod_cel::display(&v)),
+        )),
     }
 }
 
@@ -609,10 +612,10 @@ fn template(
                 Outcome::Value(v) => match hod_cel::to_text(&v) {
                     Some(s) => out.push_str(&s),
                     None => {
-                        return Err(EvalError {
-                            source: x.source.clone(),
-                            message: format!("{} can't be put into text", hod_cel::display(&v)),
-                        });
+                        return Err(EvalError::at(
+                            x,
+                            format!("{} can't be put into text", hod_cel::display(&v)),
+                        ));
                     }
                 },
             },
@@ -633,38 +636,32 @@ fn eval_in(ev: &Evaluator, x: &ir::Expr, ctx: &Context) -> Result<Outcome, EvalE
             .map(|r| r.inputs)
             .unwrap_or_default();
         if let Some((name, e)) = ctx.failed_inputs.iter().find(|(n, _)| read.contains(n)) {
-            return Err(EvalError {
-                source: x.source.clone(),
-                message: format!("inputs.{name}: {e}"),
-            });
+            return Err(EvalError::at(x, format!("inputs.{name}: {e}")));
         }
         if ctx.unknown_inputs.iter().any(|n| read.contains(n)) {
             return Ok(Outcome::Unknown);
         }
     }
-    ev.eval(&x.source, &ctx.activation).map_err(|e| EvalError {
-            source: x.source.clone(),
-            message: e.0,
-        }).map_err(|mut e| {
-            let missing = hod_cel::references(&x.source)
-                .map(|r| r.outputs)
-                .unwrap_or_default()
-                .into_iter()
-                .find_map(|(job, name)| {
-                    let (result, has) = ctx.results.get(&job)?;
-                    (!has.contains(&name)).then(|| (job, name, result.clone()))
-                });
-            if let Some((job, name, result)) = missing {
-                e.message = if result == "success" {
-                    format!(
-                        "jobs.{job}.outputs.{name}: {job} has no value for it (the step that writes it was skipped by its `if:`, or failed and allow_failure let it through)"
-                    )
-                } else {
-                    format!(
-                        "jobs.{job}.outputs.{name}: {job} ended with {result}, so it has no outputs; read it only after checking jobs.{job}.result == \"success\""
-                    )
-                };
-            }
-            e
-        })
+    ev.eval(&x.source, &ctx.activation).map_err(|e| {
+        let missing = hod_cel::references(&x.source)
+            .map(|r| r.outputs)
+            .unwrap_or_default()
+            .into_iter()
+            .find_map(|(job, name)| {
+                let (result, has) = ctx.results.get(&job)?;
+                (!has.contains(&name)).then(|| (job, name, result.clone()))
+            });
+        let message = match missing {
+            None => e.0,
+            Some((job, name, result)) if result == "success" => format!(
+                "jobs.{job}.outputs.{name}: {job} has no value for it (the step that writes it \
+                 was skipped by its `if:`, or failed and allow_failure let it through)"
+            ),
+            Some((job, name, result)) => format!(
+                "jobs.{job}.outputs.{name}: {job} ended with {result}, so it has no outputs; \
+                 read it only after checking jobs.{job}.result == \"success\""
+            ),
+        };
+        EvalError::at(x, message)
+    })
 }
