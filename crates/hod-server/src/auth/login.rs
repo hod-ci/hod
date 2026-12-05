@@ -161,10 +161,7 @@ fn signed_in_again(claims: &Map<String, Value>, started_at: time::OffsetDateTime
 /// 32 random bytes, base64url.
 fn random() -> Result<String, Fail> {
     let mut b = [0u8; 32];
-    getrandom::fill(&mut b).map_err(|e| {
-        tracing::error!(error = %e, "no randomness for a sign-in");
-        Fail("server_error")
-    })?;
+    getrandom::fill(&mut b).map_err(server_error("no randomness for a sign-in"))?;
     Ok(URL_SAFE_NO_PAD.encode(b))
 }
 
@@ -212,6 +209,15 @@ fn private(h: &mut axum::http::HeaderMap) {
 
 /// Why a sign-in failed, as the login page's `error` code.
 struct Fail(&'static str);
+
+/// What maps an error the user can't do anything about: logged as
+/// `what` failing, and the sign-in fails with `server_error`.
+fn server_error<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> Fail {
+    move |e| {
+        tracing::error!(error = %e, "{what}");
+        Fail("server_error")
+    }
+}
 
 /// Back to the login page, saying why (`/login?error=<code>`), with the
 /// sign-in cookie cleared.
@@ -269,10 +275,7 @@ async fn start_inner(
     app.store
         .create_login_attempt(&tokens::hash(&state), &tokens::hash(&browser), &attempt)
         .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "storing a sign-in");
-            Fail("server_error")
-        })?;
+        .map_err(server_error("storing a sign-in"))?;
     let mut r = see_other(&url);
     let max_age = hod_store::signin::LOGIN_ATTEMPT_LIFETIME.as_secs();
     r.headers_mut().append(
@@ -331,18 +334,16 @@ async fn callback_inner(
         .store
         .take_login_attempt(&tokens::hash(&state), &tokens::hash(browser))
         .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "reading a sign-in");
-            Fail("server_error")
-        })?
+        .map_err(server_error("reading a sign-in"))?
         .filter(|(a, _)| a.provider == provider)
         .ok_or(Fail("expired"))?;
     let (attempt, started_at) = attempt;
     let redirect = redirect_uri(app, provider);
-    let rules = app.store.orgs_with_rules().await.map_err(|e| {
-        tracing::error!(error = %e, "reading role rules");
-        Fail("server_error")
-    })?;
+    let rules = app
+        .store
+        .orgs_with_rules()
+        .await
+        .map_err(server_error("reading role rules"))?;
     // When the provider says the user last signed in to it: OIDC only.
     let mut auth_time = None;
     let who = if provider == GITHUB_PROVIDER
@@ -415,10 +416,7 @@ async fn callback_inner(
                 .contains(&(who.issuer.clone(), who.subject.clone())),
         })
         .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "finding the user at sign-in");
-            Fail("server_error")
-        })?;
+        .map_err(server_error("finding the user at sign-in"))?;
     if user.disabled {
         tracing::info!(user = %user.id, "a disabled user tried to sign in");
         return Err(Fail("disabled"));
@@ -428,10 +426,7 @@ async fn callback_inner(
         let (source, claims) = (r.rule.clone(), who.claims.clone());
         let evaluated = tokio::task::spawn_blocking(move || rule::eval(&source, &claims))
             .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "evaluating a role rule");
-                Fail("server_error")
-            })?;
+            .map_err(server_error("evaluating a role rule"))?;
         let role = match evaluated {
             Ok(role) => role,
             Err(e) => {
@@ -459,10 +454,8 @@ async fn callback_inner(
     if let Some(old) = cookie(headers, &session_name) {
         let _ = app.store.delete_session(&tokens::hash(old)).await;
     }
-    let session = tokens::new(Kind::Session).map_err(|e| {
-        tracing::error!(error = %e, "no randomness for a session");
-        Fail("server_error")
-    })?;
+    let session =
+        tokens::new(Kind::Session).map_err(server_error("no randomness for a session"))?;
     app.store
         .create_session(
             &tokens::hash(&session),
@@ -472,10 +465,7 @@ async fn callback_inner(
             app.sessions,
         )
         .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "starting a session");
-            Fail("server_error")
-        })?;
+        .map_err(server_error("starting a session"))?;
     // Kept so the user can try a role rule on them (phase A4); they go with
     // the session.
     if let Err(e) = app
