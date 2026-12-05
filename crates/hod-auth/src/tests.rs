@@ -133,6 +133,22 @@ fn the_permission_table_on_a_public_project() {
     insta::assert_snapshot!(table(true));
 }
 
+/// Each `ALL` holds every variant, lowest first: `FromStr` finds names
+/// through it, so a role it missed couldn't be parsed.
+#[test]
+fn every_role_is_in_all_in_order() {
+    use strum::VariantArray as _;
+    fn check<T: Copy + Ord + std::fmt::Debug>(all: &[T], variants: &[T]) {
+        assert!(all.is_sorted(), "{all:?} isn't lowest first");
+        let mut sorted = variants.to_vec();
+        sorted.sort();
+        assert_eq!(all, sorted, "ALL doesn't list every variant once");
+    }
+    check(&Role::ALL, Role::VARIANTS);
+    check(&ProjectRole::ALL, ProjectRole::VARIANTS);
+    check(&TokenRole::ALL, TokenRole::VARIANTS);
+}
+
 #[test]
 fn roles_parse_from_their_names() {
     for r in Role::ALL {

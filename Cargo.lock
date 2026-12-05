@@ -3110,6 +3110,7 @@ dependencies = [
  "insta",
  "proptest",
  "regex",
+ "strum 0.28.0",
  "uuid",
 ]
 

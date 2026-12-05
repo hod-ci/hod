@@ -78,6 +78,7 @@ impl Principal {
 
 /// A role in an org, lowest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(test, derive(strum::VariantArray))]
 pub enum Role {
     /// Reads every project in the org.
     Viewer,
@@ -89,6 +90,7 @@ pub enum Role {
 
 /// A role on a project, lowest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(test, derive(strum::VariantArray))]
 pub enum ProjectRole {
     /// Sees runs, jobs, logs and files.
     Read,
@@ -111,7 +113,7 @@ impl fmt::Display for UnknownRole {
 impl std::error::Error for UnknownRole {}
 
 impl Role {
-    /// Every org role, lowest first.
+    /// Every org role, lowest first; tests.rs checks it holds every variant.
     pub const ALL: [Role; 3] = [Role::Viewer, Role::Member, Role::Owner];
 
     /// The role's name, as stored and in the API.
@@ -142,7 +144,7 @@ impl fmt::Display for Role {
 }
 
 impl ProjectRole {
-    /// Every project role, lowest first.
+    /// Every project role, lowest first; tests.rs checks it holds every variant.
     pub const ALL: [ProjectRole; 3] = [ProjectRole::Read, ProjectRole::Run, ProjectRole::Manage];
 
     /// The role's name, as stored and in the API.
@@ -175,6 +177,7 @@ impl fmt::Display for ProjectRole {
 /// The most a personal token may do, lowest first. A token gets the
 /// lower of its user's role and this cap (design/auth.md, section 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(test, derive(strum::VariantArray))]
 pub enum TokenRole {
     /// Reads, as a viewer.
     Read,
@@ -187,7 +190,7 @@ pub enum TokenRole {
 }
 
 impl TokenRole {
-    /// Every cap, lowest first.
+    /// Every cap, lowest first; tests.rs checks it holds every variant.
     pub const ALL: [TokenRole; 4] = [
         TokenRole::Read,
         TokenRole::Run,

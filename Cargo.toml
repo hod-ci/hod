@@ -90,6 +90,9 @@ insta = "1.49.0"
 # Property tests (design/testing.md, section 3): PROPTEST_CASES raises
 # the case count in the nightly run.
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+# Tests only: an enum's every variant (VariantArray), to check a
+# hand-written `ALL` against (hod-auth's roles).
+strum = { version = "0.28.0", features = ["derive"] }
 # Validates pipelines against crates/hod-pipeline/schema/pipeline.json in
 # tests; no HTTP resolving.
 jsonschema = { version = "0.63", default-features = false }
