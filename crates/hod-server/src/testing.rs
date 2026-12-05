@@ -334,13 +334,7 @@ impl TestServer {
         let old = &self.app;
         let mut config = self.config.clone();
         config.listen = addr;
-        let mut app = crate::App::new(old.store.clone(), &config).await.unwrap();
-        app.runner = old.runner.clone();
-        app.forge_settings = old.forge_settings.clone();
-        app.cache = old.cache.clone();
-        app.forges = old.forges.clone();
-        app.shutdown_timeout = old.shutdown_timeout;
-        let app = std::sync::Arc::new(app);
+        let app = std::sync::Arc::new(app_like(old, &config).await);
         let (task, stop) = spawn_serve(app.clone(), listener, Vec::new());
         TestServer {
             url: format!("http://{addr}"),
@@ -372,15 +366,7 @@ impl TestServer {
                 Err(e) => panic!("binding {} again: {e}", self.config.listen),
             }
         };
-        let mut app = crate::App::new(old.store.clone(), &self.config)
-            .await
-            .unwrap();
-        app.runner = old.runner.clone();
-        app.forge_settings = old.forge_settings.clone();
-        app.cache = old.cache.clone();
-        app.forges = old.forges.clone();
-        app.shutdown_timeout = old.shutdown_timeout;
-        self.app = std::sync::Arc::new(app);
+        self.app = std::sync::Arc::new(app_like(&old, &self.config).await);
         let (task, stop) = spawn_serve(self.app.clone(), listener, Vec::new());
         self.task = task;
         self.stop = Some(stop);
@@ -588,6 +574,19 @@ impl Default for TestOptions {
             outbound_allow: "127.0.0.0/8, ::1".into(),
         }
     }
+}
+
+/// A new app on `old`'s database with `config`, and the settings a test
+/// server sets after [`crate::App::new`]: runner, forge and cache settings,
+/// forges and the shutdown timeout.
+async fn app_like(old: &crate::App, config: &crate::Config) -> crate::App {
+    let mut app = crate::App::new(old.store.clone(), config).await.unwrap();
+    app.runner = old.runner.clone();
+    app.forge_settings = old.forge_settings.clone();
+    app.cache = old.cache.clone();
+    app.forges = old.forges.clone();
+    app.shutdown_timeout = old.shutdown_timeout;
+    app
 }
 
 /// A throwaway CA and a certificate it signed for `localhost` and
