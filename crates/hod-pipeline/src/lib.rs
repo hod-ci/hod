@@ -281,7 +281,7 @@ pub fn compile_with_files(
     files: &dyn Files,
     checker: &mut hod_cel::Checker,
 ) -> Result<Pipeline, Diagnostics> {
-    compile::compile(path, src, files, None, checker).map(Pipeline::new)
+    compile::compile(path, src, files, None, checker).map(Pipeline::from_ir)
 }
 
 #[cfg(feature = "compile")]
@@ -295,7 +295,7 @@ pub fn compile_with_published(
     published: &Published,
     checker: &mut hod_cel::Checker,
 ) -> Result<Pipeline, Diagnostics> {
-    compile::compile(path, src, files, Some(published), checker).map(Pipeline::new)
+    compile::compile(path, src, files, Some(published), checker).map(Pipeline::from_ir)
 }
 
 #[cfg(test)]

@@ -200,13 +200,10 @@ impl StepEval {
 }
 
 impl Pipeline {
-    /// A pipeline from IR compiled earlier, such as the snapshot a runner
-    /// receives with a job. Expressions are trusted to be type-checked.
+    /// A pipeline from its IR: just compiled, or compiled earlier, such
+    /// as the snapshot a runner receives with a job. Expressions are
+    /// trusted to be type-checked.
     pub fn from_ir(ir: ir::Pipeline) -> Self {
-        Pipeline::new(ir)
-    }
-
-    pub(crate) fn new(ir: ir::Pipeline) -> Self {
         let reflector =
             Reflector::new(hod_proto::DESCRIPTOR_SET).expect("hod-proto's descriptors are valid");
         let mut instances: HashMap<String, Vec<usize>> = HashMap::new();
