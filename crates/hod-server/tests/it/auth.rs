@@ -647,7 +647,13 @@ async fn the_audit_log_filters_by_actor_action_target_and_time() {
         audit("before=2999-01-01T00:00:00Z".to_string()).await.len(),
         3
     );
-    for bad in ["actor=nobody", "action=Nope", "after=yesterday"] {
+    for bad in [
+        "actor=nobody",
+        "action=Nope",
+        "after=yesterday",
+        "cursor=nope",
+        "limit=0",
+    ] {
         let r = t
             .send(
                 Method::GET,

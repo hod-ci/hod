@@ -18,7 +18,10 @@ use serde_json::json;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT};
+use super::{
+    ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT, page_limit,
+    parse_cursor,
+};
 use crate::App;
 
 /// The most an org may set `token_max_days` to: ten years.
@@ -749,15 +752,8 @@ pub(super) async fn list_audit(
     ApiQuery(q): ApiQuery<AuditQuery>,
 ) -> Result<Json<AuditPage>, ApiError> {
     let org_id = caller.org(&app, &org, Action::Audit).await?.org();
-    let limit = match q.limit {
-        None => DEFAULT_LIMIT,
-        Some(0) => return Err(ApiError::bad_request("limit must be at least 1")),
-        Some(n) => n.min(MAX_LIMIT),
-    };
-    let before = match q.cursor.as_deref().filter(|c| !c.is_empty()) {
-        None => None,
-        Some(c) => Some(Uuid::parse_str(c).map_err(|_| ApiError::bad_request("bad cursor"))?),
-    };
+    let limit = page_limit(q.limit, DEFAULT_LIMIT, MAX_LIMIT)?;
+    let before = parse_cursor(q.cursor.as_deref())?;
     let actor = match q.actor.as_deref().filter(|a| !a.is_empty()) {
         None => None,
         Some("admin") => Some(AuditActor::AdminToken),

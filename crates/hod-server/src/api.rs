@@ -431,3 +431,21 @@ async fn find_run(
         .await?
         .ok_or_else(|| ApiError::not_found(format!("no run {project}#{number}")))
 }
+
+/// A page's size: `limit`, else `default`, and at most `max`. A limit of 0
+/// is refused.
+fn page_limit(limit: Option<u32>, default: u32, max: u32) -> Result<u32, ApiError> {
+    match limit {
+        None => Ok(default),
+        Some(0) => Err(ApiError::bad_request("limit must be at least 1")),
+        Some(n) => Ok(n.min(max)),
+    }
+}
+
+/// Where a page starts: the `next_cursor` of the page before, if any.
+fn parse_cursor(cursor: Option<&str>) -> Result<Option<uuid::Uuid>, ApiError> {
+    cursor
+        .filter(|c| !c.is_empty())
+        .map(|c| uuid::Uuid::parse_str(c).map_err(|_| ApiError::bad_request("invalid cursor")))
+        .transpose()
+}

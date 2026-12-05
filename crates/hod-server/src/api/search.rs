@@ -14,7 +14,7 @@ use utoipa::IntoParams;
 use uuid::Uuid;
 
 use super::runs::to_api;
-use super::{ApiError, ApiPath, ApiQuery, Caller};
+use super::{ApiError, ApiPath, ApiQuery, Caller, page_limit};
 use crate::App;
 
 /// What to search for.
@@ -61,11 +61,7 @@ pub(super) async fn search(
     ApiQuery(q): ApiQuery<SearchQuery>,
 ) -> Result<Json<SearchResults>, ApiError> {
     let access = caller.org(&app, &org, Action::OrgBrowse).await?;
-    let limit = match q.limit {
-        None => DEFAULT_LIMIT,
-        Some(0) => return Err(ApiError::bad_request("limit must be at least 1")),
-        Some(n) => n.min(MAX_LIMIT),
-    };
+    let limit = page_limit(q.limit, DEFAULT_LIMIT, MAX_LIMIT)?;
     let Some(text) = TextQuery::parse(&q.q) else {
         return Ok(Json(SearchResults::default()));
     };

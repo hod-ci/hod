@@ -16,7 +16,10 @@ use utoipa::IntoParams;
 use uuid::Uuid;
 
 use super::logs::service_to_api;
-use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT, find_run};
+use super::{
+    ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT, find_run, page_limit,
+    parse_cursor,
+};
 use crate::auth::ProjectAccess;
 use crate::{App, advance, trigger};
 use hod_auth::Action;
@@ -767,15 +770,8 @@ pub(super) async fn page(
     limit: Option<u32>,
     cursor: Option<&str>,
 ) -> Result<Json<RunPage>, ApiError> {
-    let limit = match limit {
-        None => DEFAULT_LIMIT,
-        Some(0) => return Err(ApiError::bad_request("limit must be at least 1")),
-        Some(n) => n.min(MAX_LIMIT),
-    };
-    let before = match cursor.filter(|c| !c.is_empty()) {
-        None => None,
-        Some(c) => Some(Uuid::parse_str(c).map_err(|_| ApiError::bad_request("invalid cursor"))?),
-    };
+    let limit = page_limit(limit, DEFAULT_LIMIT, MAX_LIMIT)?;
+    let before = parse_cursor(cursor)?;
     let mut runs = app
         .store
         .list_runs(org_id, filter, before, i64::from(limit) + 1)
