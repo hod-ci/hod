@@ -110,13 +110,10 @@ impl Store {
             Some(AuditActor::User(u)) => (Some("user"), Some(u.as_uuid())),
         };
         // `LIKE` with the prefix's own wildcards escaped.
-        let target = filter.target_prefix.as_deref().map(|p| {
-            let escaped = p
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            format!("{escaped}%")
-        });
+        let target = filter
+            .target_prefix
+            .as_deref()
+            .map(|p| format!("{}%", crate::runs::like_escape(p)));
         let rows = sqlx::query!(
             r#"SELECT e.id, e.at, e.actor_kind, e.actor_user_id, u.name AS "actor_name?",
                       e.action, e.target, e.details::text AS "details!", host(e.ip) AS ip
