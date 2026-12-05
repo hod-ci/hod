@@ -59,22 +59,18 @@ impl Prefixes {
         Ok(())
     }
 
-    /// The longest prefix `name` starts with, and its repository.
-    fn find(&self, name: &str) -> Option<(&str, &str)> {
-        self.map
+    /// The repository a component name without a version names
+    /// (`hod/deploy`, `acme/x`, `ghcr.io/acme/x`): through the longest
+    /// prefix it starts with, else as written if it has a host; or `None`.
+    pub fn repository(&self, name: &str) -> Option<String> {
+        let longest = self
+            .map
             .iter()
             .filter(|(p, _)| name.starts_with(p.as_str()))
-            .max_by_key(|(p, _)| p.len())
-            .map(|(p, r)| (p.as_str(), r.as_str()))
-    }
-
-    /// The repository a component name without a version names
-    /// (`hod/deploy`, `acme/x`, `ghcr.io/acme/x`), or `None`.
-    pub fn repository(&self, name: &str) -> Option<String> {
-        match self.find(name) {
+            .max_by_key(|(p, _)| p.len());
+        match longest {
             Some((prefix, to)) => Some(format!("{to}{}", &name[prefix.len()..])),
-            None if has_host(name) => Some(name.to_owned()),
-            None => None,
+            None => has_host(name).then(|| name.to_owned()),
         }
     }
 
@@ -120,13 +116,13 @@ impl Ref {
             written: written.to_owned(),
             reason,
         };
-        let (name, version) = written.rsplit_once('@').ok_or(bad(Reason::NoVersion))?;
-        let range = Range::parse(version).ok_or(bad(Reason::Version))?;
-        let repository = match prefixes.find(name) {
-            Some((prefix, to)) => format!("{to}{}", &name[prefix.len()..]),
-            None if has_host(name) => name.to_owned(),
-            None => return Err(bad(Reason::NoHost)),
-        };
+        let (name, version) = written
+            .rsplit_once('@')
+            .ok_or_else(|| bad(Reason::NoVersion))?;
+        let range = Range::parse(version).ok_or_else(|| bad(Reason::Version))?;
+        let repository = prefixes
+            .repository(name)
+            .ok_or_else(|| bad(Reason::NoHost))?;
         if !valid_repository(&repository) {
             return Err(bad(Reason::Name));
         }
