@@ -11,6 +11,18 @@ use crate::diag::Pos;
 use crate::presets;
 use crate::yaml::{Kind, Node};
 
+/// A step's grants (`own`) after the job's: the job's first, but those
+/// the step grants itself under the same name, then the step's own.
+fn with_job_grants<T: Clone>(job: &[T], own: &mut Vec<T>, name: impl Fn(&T) -> &str) {
+    let mine = std::mem::take(own);
+    own.extend(
+        job.iter()
+            .filter(|g| !mine.iter().any(|o| name(o) == name(g)))
+            .cloned(),
+    );
+    own.extend(mine);
+}
+
 /// The outputs a job's steps declare, read without reporting anything:
 /// the ones with a valid name and type, for the jobs that need it. The
 /// job's own compilation reports the rest.
@@ -214,22 +226,8 @@ impl Compiler<'_> {
         job_pos: Pos,
     ) {
         for (i, step) in j.steps.iter_mut().enumerate() {
-            let own = std::mem::take(&mut step.secrets);
-            let mut all: Vec<ir::StepSecret> = job_secrets
-                .iter()
-                .filter(|g| !own.iter().any(|o| o.name == g.name))
-                .cloned()
-                .collect();
-            all.extend(own);
-            step.secrets = all;
-            let own = std::mem::take(&mut step.identities);
-            let mut all: Vec<ir::StepIdentity> = job_identities
-                .iter()
-                .filter(|g| !own.iter().any(|o| o.name == g.name))
-                .cloned()
-                .collect();
-            all.extend(own);
-            step.identities = all;
+            with_job_grants(job_secrets, &mut step.secrets, |g| &g.name);
+            with_job_grants(job_identities, &mut step.identities, |g| &g.name);
             let what = format!("{what}: step {}", i + 1);
             let pos = step.location.as_option().map_or(job_pos, pos_of);
             // A component's needs: are what its step must be granted.
