@@ -75,6 +75,44 @@ pub struct Delivery {
     pub finished_at: Option<OffsetDateTime>,
 }
 
+/// The columns a [`Delivery`] is read from.
+struct DeliveryRow {
+    id: Uuid,
+    forge: String,
+    delivery_id: String,
+    event: String,
+    r#ref: String,
+    sha: String,
+    status: String,
+    reason: String,
+    attempts: i32,
+    received_at: OffsetDateTime,
+    finished_at: Option<OffsetDateTime>,
+    project: Option<String>,
+    number: Option<i64>,
+}
+
+impl TryFrom<DeliveryRow> for Delivery {
+    type Error = Error;
+
+    fn try_from(r: DeliveryRow) -> Result<Delivery> {
+        Ok(Delivery {
+            id: r.id,
+            forge: r.forge,
+            delivery_id: r.delivery_id,
+            event: r.event,
+            git_ref: r.r#ref,
+            sha: r.sha,
+            status: parse(&r.status)?,
+            reason: r.reason,
+            run: r.project.zip(r.number),
+            attempts: r.attempts,
+            received_at: r.received_at,
+            finished_at: r.finished_at,
+        })
+    }
+}
+
 /// A delivery taken for processing.
 #[derive(Debug, Clone)]
 pub struct ClaimedDelivery {
@@ -153,6 +191,67 @@ pub struct StoredStatus {
     /// claim that ran out changes nothing. The epoch for a row
     /// [`Store::run_statuses`] lists unclaimed.
     pub claimed_until: OffsetDateTime,
+}
+
+/// The columns a [`StoredStatus`] is read from.
+struct StatusRow {
+    org_id: Uuid,
+    org_name: String,
+    id: Uuid,
+    context: String,
+    forge: String,
+    forge_repo: String,
+    sha: String,
+    state: String,
+    description: String,
+    target_url: String,
+    run_id: Option<Uuid>,
+    job: String,
+    attempt: i32,
+    started_at: Option<OffsetDateTime>,
+    completed_at: Option<OffsetDateTime>,
+    version: i64,
+    sent_version: i64,
+    attempts: i32,
+    last_error: String,
+    updated_at: OffsetDateTime,
+    external_id: String,
+    external_attempt: i32,
+    claimed_until: OffsetDateTime,
+}
+
+impl TryFrom<StatusRow> for StoredStatus {
+    type Error = Error;
+
+    fn try_from(r: StatusRow) -> Result<StoredStatus> {
+        Ok(StoredStatus {
+            org: OrgId(r.org_id),
+            org_name: r.org_name,
+            id: r.id,
+            run: r.run_id,
+            status: NewStatus {
+                context: r.context,
+                forge: r.forge,
+                forge_repo: r.forge_repo,
+                sha: r.sha,
+                state: parse(&r.state)?,
+                description: r.description,
+                target_url: r.target_url,
+                job: r.job,
+                attempt: r.attempt,
+                started_at: r.started_at,
+                completed_at: r.completed_at,
+            },
+            version: r.version,
+            sent_version: r.sent_version,
+            attempts: r.attempts,
+            last_error: r.last_error,
+            updated_at: r.updated_at,
+            external_id: r.external_id,
+            external_attempt: r.external_attempt,
+            claimed_until: r.claimed_until,
+        })
+    }
 }
 
 impl Store {
@@ -238,7 +337,8 @@ impl Store {
 
     /// One delivery.
     pub async fn get_delivery(&self, org: OrgId, id: Uuid) -> Result<Option<Delivery>> {
-        let r = sqlx::query!(
+        let r = sqlx::query_as!(
+            DeliveryRow,
             r#"SELECT d.id, d.forge, d.delivery_id, d.event, d.ref, d.sha, d.status, d.reason,
                       d.attempts, d.received_at, d.finished_at,
                       p.name AS "project?", r.number AS "number?"
@@ -251,23 +351,7 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        r.map(|r| {
-            Ok(Delivery {
-                id: r.id,
-                forge: r.forge,
-                delivery_id: r.delivery_id,
-                event: r.event,
-                git_ref: r.r#ref,
-                sha: r.sha,
-                status: crate::parse(&r.status)?,
-                reason: r.reason,
-                run: r.project.zip(r.number),
-                attempts: r.attempts,
-                received_at: r.received_at,
-                finished_at: r.finished_at,
-            })
-        })
-        .transpose()
+        r.map(Delivery::try_from).transpose()
     }
 
     /// A delivery's event name and raw body, as received. For tests.
@@ -284,7 +368,8 @@ impl Store {
 
     /// The newest deliveries first, at most `limit`.
     pub async fn list_deliveries(&self, org: OrgId, limit: i64) -> Result<Vec<Delivery>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            DeliveryRow,
             r#"SELECT d.id, d.forge, d.delivery_id, d.event, d.ref, d.sha, d.status, d.reason,
                       d.attempts, d.received_at, d.finished_at,
                       p.name AS "project?", r.number AS "number?"
@@ -299,24 +384,7 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(Delivery {
-                    id: r.id,
-                    forge: r.forge,
-                    delivery_id: r.delivery_id,
-                    event: r.event,
-                    git_ref: r.r#ref,
-                    sha: r.sha,
-                    status: crate::parse(&r.status)?,
-                    reason: r.reason,
-                    run: r.project.zip(r.number),
-                    attempts: r.attempts,
-                    received_at: r.received_at,
-                    finished_at: r.finished_at,
-                })
-            })
-            .collect()
+        rows.into_iter().map(Delivery::try_from).collect()
     }
 
     /// Orgs whose oldest pending delivery is due, the longest waiting
@@ -514,7 +582,8 @@ impl Store {
         lease: Duration,
         forges: &[String],
     ) -> Result<Vec<StoredStatus>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            StatusRow,
             r#"UPDATE commit_statuses c
                SET claimed_until = hod_now() + make_interval(secs => $2)
                FROM (SELECT org_id, id FROM commit_statuses
@@ -533,37 +602,7 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(StoredStatus {
-                    org: OrgId(r.org_id),
-                    org_name: r.org_name,
-                    id: r.id,
-                    run: r.run_id,
-                    status: NewStatus {
-                        context: r.context,
-                        forge: r.forge,
-                        forge_repo: r.forge_repo,
-                        sha: r.sha,
-                        state: parse(&r.state)?,
-                        description: r.description,
-                        target_url: r.target_url,
-                        job: r.job,
-                        attempt: r.attempt,
-                        started_at: r.started_at,
-                        completed_at: r.completed_at,
-                    },
-                    version: r.version,
-                    sent_version: r.sent_version,
-                    attempts: r.attempts,
-                    last_error: r.last_error,
-                    updated_at: r.updated_at,
-                    external_id: r.external_id,
-                    external_attempt: r.external_attempt,
-                    claimed_until: r.claimed_until,
-                })
-            })
-            .collect()
+        rows.into_iter().map(StoredStatus::try_from).collect()
     }
 
     /// Records that `version` of a status was posted, or given up on with
@@ -631,7 +670,8 @@ impl Store {
 
     /// A run's statuses, by context. For tests.
     pub async fn run_statuses(&self, org: OrgId, run: Uuid) -> Result<Vec<StoredStatus>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            StatusRow,
             r#"SELECT c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha,
                       c.state, c.description, c.target_url, c.run_id, c.job, c.attempt,
                       c.started_at, c.completed_at, c.version, c.sent_version, c.attempts,
@@ -645,37 +685,7 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(StoredStatus {
-                    org: OrgId(r.org_id),
-                    org_name: r.org_name,
-                    id: r.id,
-                    run: r.run_id,
-                    status: NewStatus {
-                        context: r.context,
-                        forge: r.forge,
-                        forge_repo: r.forge_repo,
-                        sha: r.sha,
-                        state: parse(&r.state)?,
-                        description: r.description,
-                        target_url: r.target_url,
-                        job: r.job,
-                        attempt: r.attempt,
-                        started_at: r.started_at,
-                        completed_at: r.completed_at,
-                    },
-                    version: r.version,
-                    sent_version: r.sent_version,
-                    attempts: r.attempts,
-                    last_error: r.last_error,
-                    updated_at: r.updated_at,
-                    external_id: r.external_id,
-                    external_attempt: r.external_attempt,
-                    claimed_until: r.claimed_until,
-                })
-            })
-            .collect()
+        rows.into_iter().map(StoredStatus::try_from).collect()
     }
 }
 
