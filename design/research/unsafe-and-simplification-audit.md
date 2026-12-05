@@ -409,22 +409,29 @@ Status: done (659e448): one `Upstream`, with the anonymous read still exempt fro
 
 **V12. `trigger::fetch` for start and check_schedule** — medium, small. `crates/hod-server/src/trigger.rs:190-221, 343-368`.
 Takes `Option<(&Arc<dyn Forge>, &RepoRef)>` (what `for_url` returns), called with `on_forge.as_ref().map(|(f, r)| (*f, r))`. The egress-guard decision then lives in one place.
+Status: done (21fd29f): `fetcher` holds the credential lookup and the egress decision; each caller keeps its own error handling. A new test checks that a schedule check of a private address is refused, as a trigger is.
 
 **V13. `Blobs::checked` and `found`** — medium (verifier: low), small. `crates/hod-server/src/blobs.rs:200-301`.
 Seven methods repeat the key check, three the NotFound → None match. Leave `delete`, `list` and `total_size` NotFound handling alone.
+Status: done (0701687): 9 key checks (not 7) and 3 NotFound matches; `checked` returns `()`.
 
 **V14. `stop_change`** — medium (verifier: low), trivial. `crates/hod-server/src/advance.rs:713-723, 795-805`.
+Status: done (a2a811a).
 
 **V15. `find_job`** — medium (verifier: low), small. `crates/hod-server/src/api/runs.rs:701-718`, `api/logs.rs:107-111`.
 Also replace the `[job_to_api(job)]` array trick with `std::slice::from_mut`.
+Status: done (d908f0d): `find_job` returns the run too; about 6 lines more, for one 404 text.
 
 **V16. `list_projects`: one history check, reuse `project_to_api`** — medium, small. `crates/hod-server/src/api/runs.rs:477-519`.
+Status: done (22b76e8).
 
 **V17. `page_limit`** — medium, trivial. `crates/hod-server/src/api/runs.rs:774-782`, `members.rs:752-760`, `search.rs:64-68`.
 Cursor via `.filter(..).map(Uuid::parse_str).transpose()`; members.rs starts from `q.cursor.as_deref()`. Leave schedules/webhooks (they clamp 0 to 1).
+Status: done (b5e1f81): `page_limit` and `parse_cursor` in `api.rs`; search keeps its own limits. The audit list's bad cursor now says "invalid cursor", as runs does, with a test.
 
 **V18. Rerun audit value from `RerunJobs`, not Debug** — medium, trivial. `crates/hod-server/src/api/runs.rs:653-663`.
 `json!({"attempt": attempt, "jobs": req.jobs})` serializes to the same "failed"/"all"; keep the log field name `which`.
+Status: done (d84ac28), with a test of the rerun's audit value.
 
 **V19. `server_error` closure for login** — low (verifier lowered), small. `crates/hod-server/src/auth/login.rs:164-477`.
 Only the eight one-to-one sites (164, 270, 333, 341, 417, 430, 461, 474).
@@ -458,6 +465,7 @@ Status: done (c06763c).
 
 **V28. `slowest_jobs` argmax with `max_by_key`; `transpose`** — low, trivial. `crates/hod-server/src/api/runs.rs:183-189, 225-238, 463-469`.
 `max_by_key(|&(name, mean)| (mean, Reverse(name)))` picks the same entry (BTreeMap order, earlier name on ties).
+Status: done in part (29d0918): `max_by_key` only. The two `transpose` sites came out longer after rustfmt, so they stay.
 
 **V29. `oidc_who`: dead `email_verified` filter** — low, trivial. `crates/hod-server/src/auth/login.rs:509`.
 Lines 498-500 already remove unverified emails. Reading `auth_time` once (154-159, 394-398) is optional; keep a test that a non-integer value fails reauth.
@@ -489,6 +497,7 @@ Status: done (78d0092).
 Status: done (ab817e1).
 
 **V37. `plan_slots` with `slots.last()`** — low, trivial. `crates/hod-server/src/schedules.rs:239-254`.
+Status: done (29e7167).
 
 **V38. `logs.rs`: one key builder; list services once** — low, trivial. `crates/hod-server/src/logs.rs:54-78, 154, 163`.
 Status: done (90841c6).
@@ -500,8 +509,10 @@ Status: done (0eb7b26).
 Status: done (60812df): 3 helpers and 13 inline sites (not 14) go through `crate::lock`.
 
 **V41. `complete_job` alias and `plan_changes` double search** — low, trivial. `crates/hod-server/src/advance.rs:410-424, 645-646`.
+Status: skipped (2 lines, no trap).
 
 **V42. `lock_mismatch` parses once; `any_of`; `artifact_key`** — low, trivial. `crates/hod-server/src/components.rs:494-496, 559-563, 593-622, 653-657, 799-803`.
+Status: done (fe89ed1).
 
 **V43. Tests: `put_new` for secrets** — low, small. `crates/hod-server/tests/it/secret_release.rs:48-73`, `secrets.rs:70-95, 256-279`.
 
