@@ -461,7 +461,7 @@ fn update_one(
     args: &UpdateArgs,
     rt: &tokio::runtime::Runtime,
     registry: &Registry,
-    prefixes: &hod_oci::reference::Prefixes,
+    prefixes: &Prefixes,
     signers: &[Signer],
     unsigned: bool,
     hod: &Signer,
@@ -469,59 +469,51 @@ fn update_one(
     now: jiff::Timestamp,
     old: &Lock,
     seen: &mut Seen,
-    written: &String,
+    written: &str,
     new: &mut Lock,
 ) -> bool {
-    {
-        let r = match Ref::parse(written, prefixes) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("{written}: {e:#}");
-                return false;
-            }
-        };
-        let first_party = prefixes.is_hod(&r.repository);
-        let trusted = if first_party {
-            Trusted::Signers(vec![hod.clone()])
-        } else if !signers.is_empty() {
-            Trusted::Signers(signers.to_vec())
-        } else if unsigned {
-            Trusted::Unsigned
-        } else {
-            eprintln!(
-                "{written}: name who signs it with --signer key:<PEM file> or --signer keyless:<issuer>=<identity glob> (or --signer unsigned); a Hod server's policy does this for you when you're logged in"
-            );
+    let r = match Ref::parse(written, prefixes) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{written}: {e:#}");
             return false;
-        };
-        let ctx = Resolve {
-            rt,
-            registry,
-            trust,
-            trusted: &trusted,
-            cooldown: !first_party && !args.now,
-            now,
-        };
-        match resolve(&ctx, &r, old.components.get(written), seen) {
-            Ok(out) => {
-                let mut entry = out.entry;
-                if args.now && !first_party {
-                    entry.reason.clone_from(&args.reason);
-                }
-                report(
-                    rt,
-                    registry,
-                    written,
-                    old.components.get(written),
-                    &entry,
-                    &out.held,
-                );
-                new.components.insert(written.clone(), entry);
-                true
+        }
+    };
+    let first_party = prefixes.is_hod(&r.repository);
+    let trusted = if first_party {
+        Trusted::Signers(vec![hod.clone()])
+    } else if !signers.is_empty() {
+        Trusted::Signers(signers.to_vec())
+    } else if unsigned {
+        Trusted::Unsigned
+    } else {
+        eprintln!(
+            "{written}: name who signs it with --signer key:<PEM file> or --signer keyless:<issuer>=<identity glob> (or --signer unsigned); a Hod server's policy does this for you when you're logged in"
+        );
+        return false;
+    };
+    let ctx = Resolve {
+        rt,
+        registry,
+        trust,
+        trusted: &trusted,
+        cooldown: !first_party && !args.now,
+        now,
+    };
+    let locked = old.components.get(written);
+    match resolve(&ctx, &r, locked, seen) {
+        Ok(out) => {
+            let mut entry = out.entry;
+            if args.now && !first_party {
+                entry.reason.clone_from(&args.reason);
             }
-            Err(e) => {
-                eprintln!("{written}: {e:#}");
-                false
-            }
+            report(rt, registry, written, locked, &entry, &out.held);
+            new.components.insert(written.to_owned(), entry);
+            true
+        }
+        Err(e) => {
+            eprintln!("{written}: {e:#}");
+            false
         }
     }
 }
