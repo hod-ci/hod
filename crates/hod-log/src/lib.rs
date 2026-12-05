@@ -105,23 +105,50 @@ impl std::fmt::Display for RestoreError {
 
 impl std::error::Error for RestoreError {}
 
-/// One column of a live row: a character with its style and width. A wide
-/// character takes two cells, the second with `c == '\0'` and width 0.
-/// Combining marks ride on their base character's cell.
+/// One column of a live row: a character with its style. A wide character
+/// takes two cells, the second a continuation. Combining marks ride on
+/// their base character's cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Cell(char, u16, u8, Option<Box<str>>);
+struct Cell {
+    ch: char,
+    /// An index into the styles.
+    style: u16,
+    /// The second cell of a wide character: its `ch` means nothing.
+    continuation: bool,
+    marks: Option<Box<str>>,
+}
 
 impl Cell {
-    fn blank() -> Cell {
-        Cell(' ', 0, 1, None)
+    fn new(ch: char, style: u16) -> Cell {
+        Cell {
+            ch,
+            style,
+            continuation: false,
+            marks: None,
+        }
     }
 
+    fn continuation(style: u16) -> Cell {
+        Cell {
+            ch: ' ',
+            style,
+            continuation: true,
+            marks: None,
+        }
+    }
+
+    fn blank() -> Cell {
+        Cell::new(' ', 0)
+    }
+
+    /// A space in the default style: a continuation is never blank, as
+    /// the character it belongs to isn't.
     fn is_blank(&self) -> bool {
-        self.0 == ' ' && self.1 == 0 && self.3.is_none()
+        !self.continuation && self.ch == ' ' && self.style == 0 && self.marks.is_none()
     }
 
     fn is_continuation(&self) -> bool {
-        self.0 == '\0' && self.2 == 0
+        self.continuation
     }
 }
 
@@ -491,13 +518,13 @@ impl Core {
                 continue;
             }
             match spans.last_mut() {
-                Some(s) if s.style == cell.1 => s.text.push(cell.0),
+                Some(s) if s.style == cell.style => s.text.push(cell.ch),
                 _ => spans.push(LogSpan {
-                    text: cell.0.to_string(),
-                    style: cell.1,
+                    text: cell.ch.to_string(),
+                    style: cell.style,
                 }),
             }
-            if let Some(comb) = &cell.3 {
+            if let Some(comb) = &cell.marks {
                 spans.last_mut().expect("just pushed").text.push_str(comb);
             }
         }
@@ -637,10 +664,10 @@ mod cells {
         let mut runs: Vec<(u16, String)> = Vec::new();
         for c in cells.iter().filter(|c| !c.is_continuation()) {
             match runs.last_mut() {
-                Some((style, text)) if *style == c.1 => text.push(c.0),
-                _ => runs.push((c.1, c.0.to_string())),
+                Some((style, text)) if *style == c.style => text.push(c.ch),
+                _ => runs.push((c.style, c.ch.to_string())),
             }
-            if let Some(comb) = &c.3 {
+            if let Some(comb) = &c.marks {
                 runs.last_mut().expect("just pushed").1.push_str(comb);
             }
         }
@@ -655,16 +682,16 @@ mod cells {
                 match ch.width().unwrap_or(0) {
                     0 => {
                         if let Some(base) = cells.iter_mut().rev().find(|c| !c.is_continuation()) {
-                            let mut comb = base.3.take().map(String::from).unwrap_or_default();
+                            let mut comb = base.marks.take().map(String::from).unwrap_or_default();
                             comb.push(ch);
-                            base.3 = Some(comb.into_boxed_str());
+                            base.marks = Some(comb.into_boxed_str());
                         }
                     }
                     2 => {
-                        cells.push(Cell(ch, style, 2, None));
-                        cells.push(Cell('\0', style, 0, None));
+                        cells.push(Cell::new(ch, style));
+                        cells.push(Cell::continuation(style));
                     }
-                    _ => cells.push(Cell(ch, style, 1, None)),
+                    _ => cells.push(Cell::new(ch, style)),
                 }
             }
         }

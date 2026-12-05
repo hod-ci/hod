@@ -70,7 +70,7 @@ impl Core {
             else {
                 return;
             };
-            let comb = base.3.get_or_insert_with(Default::default);
+            let comb = base.marks.get_or_insert_with(Default::default);
             if comb.len() + c.len_utf8() <= MAX_COMBINING {
                 let mut s = comb.to_string();
                 s.push(c);
@@ -111,14 +111,14 @@ impl Core {
             r.cells[col + w] = Cell::blank();
         }
         let wide = w == 2;
-        let cell = Cell(c, pen, if wide { 2 } else { 1 }, None);
+        let cell = Cell::new(c, pen);
         if col < r.cells.len() {
             r.cells[col] = cell;
         } else {
             r.cells.push(cell);
         }
         if wide {
-            let cont = Cell('\0', pen, 0, None);
+            let cont = Cell::continuation(pen);
             if col + 1 < r.cells.len() {
                 r.cells[col + 1] = cont;
             } else {
