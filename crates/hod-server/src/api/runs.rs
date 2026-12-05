@@ -659,8 +659,7 @@ pub(super) async fn rerun_run(
         .map_err(ApiError::from_advance)?;
     tracing::info!(run = %run.id, attempt, ?which, "run rerun");
     let target = format!("{project}/runs/{number}");
-    let details =
-        serde_json::json!({"attempt": attempt, "jobs": format!("{which:?}").to_lowercase()});
+    let details = serde_json::json!({"attempt": attempt, "jobs": req.jobs});
     caller
         .audit(&app, org_id, Action::RunRerun, target, details)
         .await?;

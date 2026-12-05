@@ -3,7 +3,8 @@
 //! Skipped when no Postgres is available.
 
 use hod_api::{
-    JobStatus, Problem, ProjectList, ReasonCode, Run, RunPage, RunResult, RunStatus, ServerInfo,
+    AuditPage, JobStatus, Problem, ProjectList, ReasonCode, Run, RunPage, RunResult, RunStatus,
+    ServerInfo,
 };
 use hod_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 use reqwest::{Method, RequestBuilder, StatusCode};
@@ -253,6 +254,12 @@ async fn trigger_get_cancel_and_logs() {
             ("docs", "skipped"),
             ("test", "pending")
         ])
+    );
+    // The audit log names the attempt and which jobs ran again.
+    let audit: AuditPage = api.get("/api/v1/orgs/acme/audit?action=RunRerun").await;
+    assert_eq!(
+        audit.events[0].details,
+        json!({"attempt": 2, "jobs": "failed"})
     );
     // Still going: a second rerun conflicts.
     problem(rerun("{}").await.unwrap(), StatusCode::CONFLICT).await;
