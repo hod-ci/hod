@@ -607,46 +607,64 @@ Status: done (6f55302), checking through `Mac::verify_slice`.
 
 **K1. One request helper for the HTTP verbs** — low (verifier lowered), small. `crates/hod/src/api.rs:287-323`.
 `req(&self, client, Method, path)`; add `use reqwest::Method`.
+Status: done (5b51efd): `req(Method, path)`; the named verbs stay as one-line wrappers, so callers didn't change.
 
 **K2. `server_url()` instead of three copies** — low, trivial. `crates/hod/src/api.rs:337, 358, 370`.
+Status: done (ae04ecb).
 
 **K3. Use `context::short_ref`** — medium, trivial. `crates/hod/src/deliveries.rs:60-64`, `runs.rs:263-267`, `main.rs:457-461` (two findings merged).
+Status: done (624494e).
 
 **K4. `short_sha` with `str::get`** — medium, small. `crates/hod/src/runs.rs:277, 288`, `view.rs:330`, `deliveries.rs:78`, `context.rs:211`.
 Byte slicing panics on non-ASCII server data. Leave the other crates' copies.
+Status: done (1e95906): `context::short_sha` (`str::get`), with a test of a string cut inside a character.
 
 **K5. `get_job` and fetch failed jobs once** — medium (verifier: low), small. `crates/hod/src/view.rs:229-299`.
 The helper is safe as a pure extraction. A cache in `view()` must cover failed jobs plus the first `MAX_GUARD_JOBS` with a result, and `watch()` keeps calling `failures()` without it.
+Status: done (6bb49fd): the `get_job` extraction only, with no cache.
 
 **K6. `job_mark`** — low, trivial. `crates/hod/src/console.rs:161-166, 332-337`.
+Status: done (def0139).
 
 **K7. `check` uses `scalar()`** — low, trivial. `crates/hod/src/component.rs:322-334`.
+Status: done (665afff).
 
 **K8. `review()` string-list table** — medium, small. `crates/hod/src/components.rs:825-878`.
 Use `Yaml::as_str` and a type alias for the fn pointer.
+Status: done (0b43c2f): a table of (message, section, key, name reader) with `Yaml::as_str`.
 
 **K9. `update_one` cleanup** — low, trivial. `crates/hod/src/components.rs:458-527`.
 Drop the bare block, take `&str`, look up `old.components` once, use the imported `Prefixes`.
+Status: done (a7e9d89).
 
 **K10. One `needs_docker` block** — low, trivial. `crates/hod/src/local.rs:135-149`.
+Status: done (4461970).
 
 **K11. `save_personal`** — low, small. `crates/hod/src/login.rs:127-176`.
 Takes `&PersonalToken`; write `std::path::PathBuf`.
+Status: done (93ac765).
 
 **K12. `run_exit`** — low, trivial. `crates/hod/src/view.rs:165-169`, `logs.rs:166-170`. Remove `RunResult` from the logs.rs import.
+Status: done (a176949): `run_exit` in `output.rs`, next to `run_state`.
 
 **K13. `job_why`** — low, trivial. `crates/hod/src/runs.rs:306-309`, `view.rs:357-360`.
+Status: done (86df98f): `job_why` in `output.rs`, next to `job_state`.
 
 **K14. Dead `else if !live { continue; }`** — low, trivial. `crates/hod/src/view.rs:144-150`.
+Status: done (76e8c57).
 
 **K15. `ensure` returns `PathBuf`** — low, trivial. `crates/hod/src/runner/install.rs:26-29`.
+Status: done (e4e1404): `Found` is gone.
 
 **K16. Hoist `Api::new` + `org()` in `runner_tokens`** — low, trivial. `crates/hod/src/runner_tokens.rs:84-127`.
+Status: done (0b581b3).
 
 **K17. `anyhow!` instead of `format!` + `Error::msg`** — low, trivial. `crates/hod/src/main.rs:355-364`, `runs.rs:96-98`, `logs.rs:106-109`, `local/secrets.rs:139-179`, `api.rs:223-239, 369-380`.
 In `execute`, keep the message-building closure and end it with `anyhow::Error::msg(msg)`.
+Status: done (62fdf83).
 
 **K18. Fold `find_pipeline` and `find_default`** — low, trivial. `crates/hod/src/main.rs:384-397`.
+Status: done (92913d4): `find_default` folded into `find_pipeline`.
 
 ### hod-auth
 
