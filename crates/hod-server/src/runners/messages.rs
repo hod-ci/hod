@@ -131,6 +131,26 @@ pub(super) fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
     }
 }
 
+/// A run's pipeline, from its stored bytes.
+pub(super) fn stored_pipeline(data: &[u8]) -> Result<ir::Pipeline, String> {
+    use buffa::Message as _;
+    ir::Pipeline::decode_from_slice(data)
+        .map_err(|e| format!("the run's pipeline is unreadable: {e}"))
+}
+
+/// A run's event, from its stored bytes.
+pub(super) fn stored_event(data: &[u8]) -> Result<ir::Event, String> {
+    use buffa::Message as _;
+    ir::Event::decode_from_slice(data).map_err(|e| format!("the run's event is unreadable: {e}"))
+}
+
+/// Job `name` of a run's pipeline.
+pub(super) fn job_def<'a>(jobs: &'a [ir::Job], name: &str) -> Result<&'a ir::Job, String> {
+    jobs.iter()
+        .find(|j| j.name == name)
+        .ok_or_else(|| format!("the run's pipeline has no job {name:?}"))
+}
+
 /// The display names of job `name`'s steps, by index.
 pub(super) fn step_names(pipeline: &ir::Pipeline, name: &str) -> Vec<String> {
     pipeline

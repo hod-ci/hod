@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use connectrpc::ConnectError;
 
+use super::messages::{job_def, stored_event, stored_pipeline};
 use super::secrets::Job;
 use super::{Refusal, internal};
 use crate::App;
@@ -115,18 +116,10 @@ pub(super) async fn mint(
         .await
         .map_err(internal)?
         .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
-    use buffa::Message as _;
-    let pipeline = hod_pipeline::ir::Pipeline::decode_from_slice(&data.pipeline_ir)
-        .map_err(|e| internal(format!("the run's pipeline is unreadable: {e}")))?;
+    let pipeline = stored_pipeline(&data.pipeline_ir).map_err(internal)?;
     let pipeline = hod_pipeline::Pipeline::from_ir(pipeline);
-    let event = hod_pipeline::ir::Event::decode_from_slice(&data.event)
-        .map_err(|e| internal(format!("the run's event is unreadable: {e}")))?;
-    let def = pipeline
-        .ir
-        .jobs
-        .iter()
-        .find(|j| j.name == data.job_name)
-        .ok_or_else(|| internal(format!("the run's pipeline has no job {:?}", data.job_name)))?;
+    let event = stored_event(&data.event).map_err(internal)?;
+    let def = job_def(&pipeline.ir.jobs, &data.job_name).map_err(internal)?;
     let shown = usize::try_from(req.step).unwrap_or(usize::MAX);
     let number = u64::from(req.step) + 1;
     // A component's post is numbered after the job's steps and runs with

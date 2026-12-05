@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use buffa::{EnumValue, Message, MessageField};
+use buffa::{EnumValue, MessageField};
 use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
 use hod_api::{JobResult, JobStatus, ReasonCode};
 use hod_pipeline::ir;
@@ -29,8 +29,9 @@ use crate::advance::{self, Completed, Dispatched};
 use crate::{App, blobs::Blobs, cache, logs};
 
 use messages::{
-    at_ms, checked_outputs, credential, log_service, log_step, parse_lease, parse_uuid,
-    reported_ending, runner_info, step_names, step_outcome, stored_outputs, token_job,
+    at_ms, checked_outputs, credential, job_def, log_service, log_step, parse_lease, parse_uuid,
+    reported_ending, runner_info, step_names, step_outcome, stored_event, stored_outputs,
+    stored_pipeline, token_job,
 };
 use rp::__buffa::oneof::{job_event, runner_action};
 
@@ -236,8 +237,7 @@ impl Runners {
             .assignment_data(org, job)
             .await?
             .ok_or_else(|| format!("no job {job}"))?;
-        let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir)
-            .map_err(|e| format!("the run's pipeline is unreadable: {e}"))?;
+        let pipeline = stored_pipeline(&data.pipeline_ir)?;
         Ok(step_names(&pipeline, &data.job_name))
     }
 
@@ -255,21 +255,14 @@ impl Runners {
             .assignment_data(org, job)
             .await?
             .ok_or_else(|| format!("job {job} vanished after dispatch"))?;
-        let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir)
-            .map_err(|e| format!("the run's pipeline is unreadable: {e}"))?;
-        let event = ir::Event::decode_from_slice(&data.event)
-            .map_err(|e| format!("the run's event is unreadable: {e}"))?;
+        let pipeline = stored_pipeline(&data.pipeline_ir)?;
+        let event = stored_event(&data.event)?;
         app.logs
             .set_steps(job, lease.attempt, step_names(&pipeline, &data.job_name));
         let (_, access) = cache::job_access(app, org, job).await?;
 
         let pipeline = hod_pipeline::Pipeline::from_ir(pipeline);
-        let def = pipeline
-            .ir
-            .jobs
-            .iter()
-            .find(|j| j.name == data.job_name)
-            .ok_or_else(|| format!("the run's pipeline has no job {:?}", data.job_name))?;
+        let def = job_def(&pipeline.ir.jobs, &data.job_name)?;
 
         // The outputs the job's expressions read, by instance name: only
         // those travel, so a job that needs a large matrix gets what it
@@ -1033,15 +1026,8 @@ impl RunnerService for Runners {
                 .await
                 .map_err(internal)?
                 .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
-            let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir)
-                .map_err(|e| internal(format!("the run's pipeline is unreadable: {e}")))?;
-            let def = pipeline
-                .jobs
-                .iter()
-                .find(|j| j.name == data.job_name)
-                .ok_or_else(|| {
-                    internal(format!("the run's pipeline has no job {:?}", data.job_name))
-                })?;
+            let pipeline = stored_pipeline(&data.pipeline_ir).map_err(internal)?;
+            let def = job_def(&pipeline.jobs, &data.job_name).map_err(internal)?;
             match checked_outputs(def, &req.outputs) {
                 Ok(checked) => checked,
                 Err(why) => {
