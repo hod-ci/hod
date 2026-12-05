@@ -374,9 +374,11 @@ Status: done (3adee2d): `sse::last_event_id`, `sse::response` and `log_response`
 
 **V3. `forge_url` for Forgejo, GitLab and GitHub URLs** — medium, small. `crates/hod-server/src/config.rs:427-440`, `853-864`, `966-976`.
 Same trim/parse/scheme/git-protocol checks; messages identical with the variable name as a parameter.
+Status: done (32e7d92): `forge_url`; each forge still checks it where it did (GitHub after its secrets), with the same messages. New tests: the three messages, and GitHub's trailing slash.
 
 **V4. `env_list` for comma lists** — medium (verifier: low-medium), small. `crates/hod-server/src/config.rs:650-659, 756-764, 792-800`, `config/auth.rs:107-115`.
 `fn env_list<T: for<'a> From<&'a str>>(env, file) -> Vec<T>`; private is enough (config/auth.rs is a child module). Leave `HOD_GIT_PROTOCOLS` (keeps empty parts).
+Status: done (0599b5e): `comma_list`; `HOD_GIT_PROTOCOLS` left out (it keeps empty parts so they are refused).
 
 **V5. `stream_end` reuses `ended()` and a new `revoked()`** — medium, trivial. `crates/hod-server/src/auth/caller.rs:331-350`.
 `match (self.session, self.token)`; rename the local `ended` at line 326 (it shadows `fn ended()`, so the draft didn't compile).
@@ -384,20 +386,26 @@ Status: done (dfcb19f), with a `revoked()` for the two copies of the token messa
 
 **V6. `session_cookie` / `login_cookie`** — medium, small. `crates/hod-server/src/auth/admin.rs:103-122`.
 The cookie name always comes with the same SameSite (Strict / Lax) at five call sites; make `set_cookie` private. `onward()` still needs `session_name` for the fixation lookup (login.rs:457-458).
+Status: done (9a2ea7d): `session_cookie` (Strict) and `login_cookie` (Lax); `set_cookie` is private, and `onward` no longer takes the name. The sign-in tests now assert both SameSites (only Strict was asserted before).
 
 **V7. `components()` prefix walk and nested-component queueing** — medium, small. `crates/hod-server/src/git/fetch.rs:479-588`.
 `prefixes(path)` iterator and `queue_refs(..)`; the inputs are normalised paths (`group_path`, `link_target`). Needs `use hod_pipeline::Files as _;` in the helper.
+Status: done (0bb3884): `prefixes` for both walks (their bodies differ and stay) and `queue_refs` for both queueing copies, which enforce one component cap. It costs 18 lines, mostly the helper's signature and doc.
 
 **V8. `fetch_blocking` uses `read_blob`** — medium, trivial. `crates/hod-server/src/git/fetch.rs:379-393`.
 Move the stray doc at 596 to `fetch_blobs`. Optional `what` parameter for `fetch_blobs`, which also fixes `hod.lock` fetch failures being reported as "fetching components".
+Status: done (7a41694): the pipeline file goes through `fetch_blobs` and `read_blob`; `fetch_blobs` names what it fetches, so a failed `hod.lock` fetch says `hod.lock`, not "components".
 
 **V9. Decoding a job's pipeline** — medium, small. `crates/hod-server/src/runners.rs:232-272, 1030-1044`, `runners/identity.rs:102-162`.
 `stored_pipeline(data)` and `job_def(pipeline, name) -> Result<&ir::Job, String>` as separate helpers, so `assignment` and `mint` keep their current check order (a combined helper would move the job lookup ahead of `set_steps`/`job_access`). Optional `need_results`.
+Status: done (e9fbb0a): `stored_pipeline`, `stored_event` and `job_def` in runners/messages.rs, called in place, so `assignment` keeps its order and its "vanished after dispatch". Found, not changed: `assignment` evaluates step `if:`s with the outputs filtered to `outputs_read(def)`, `mint` with all stored outputs.
 
 **V10. `may_run` and one `from_fork`** — medium, trivial. `crates/hod-server/src/runners/secrets.rs:155-171, 56-61`, `identity.rs:47-53, 86-91` (finding cited secrets.rs:265/374; corrected).
 Secret and identity grants use the same "step may run" test; make `identity::from_fork` `pub(super)` instead of the inline copy.
+Status: done (3a30ca7): `identity::may_run` and `identity::from_fork`, used by the secret grants too.
 
 **V11. `check_upstream` builds `Upstream` once; `internal` = `Refused::internal`** — medium, trivial. `crates/hod-server/src/git/proxy.rs:222-257, 320-327`.
+Status: done (659e448): one `Upstream`, with the anonymous read still exempt from the prefix check; two callers (not one) use `Refused::internal`.
 
 **V12. `trigger::fetch` for start and check_schedule** — medium, small. `crates/hod-server/src/trigger.rs:190-221, 343-368`.
 Takes `Option<(&Arc<dyn Forge>, &RepoRef)>` (what `for_url` returns), called with `on_forge.as_ref().map(|(f, r)| (*f, r))`. The egress-guard decision then lives in one place.
@@ -420,6 +428,7 @@ Cursor via `.filter(..).map(Uuid::parse_str).transpose()`; members.rs starts fro
 
 **V19. `server_error` closure for login** — low (verifier lowered), small. `crates/hod-server/src/auth/login.rs:164-477`.
 Only the eight one-to-one sites (164, 270, 333, 341, 417, 430, 461, 474).
+Status: done (c133825): `server_error(what)`, generic over `Display`, for the 8 sites; the two that differ stay.
 
 **V20. Testing: `shared_container`** — medium, small. `crates/hod-server/src/testing.rs:1187-1220`, `testing/garage.rs:69-160`, `testing/vault.rs:136-191`.
 Returns Running/Stopped/Missing; callers keep their own start/create. `docker` takes `&[String]` today.
@@ -438,9 +447,11 @@ Status: skipped (no lines saved, no trap).
 
 **V25. `tokens::new` error mapping and `NOT_MEMBER`** — low, trivial. `crates/hod-server/src/api/tokens.rs:141-161`, plus sessions.rs, invites.rs, runners.rs.
 `new_secret(kind)` in api.rs (6 copies), `not_member` for the two store calls and `check_asked` (line 95).
+Status: done (3f28352): `new_secret` for the 6 API copies and `not_member` for the 3 copies of the message. It saves 2 lines; kept because the copies of one message could drift apart.
 
 **V26. `identities_of`** — low, trivial. `crates/hod-server/src/api/members.rs:208-213`, `sessions.rs:205-210`.
 Leave the `find_user(&user.id.to_string())` re-read: inlining it is longer and copies the 404 text.
+Status: skipped (the helper added 3 lines; a low with no trap).
 
 **V27. Misplaced doc and flatter let-else in `read_log`** — low, trivial. `crates/hod-server/src/api/logs.rs:87-90, 380-389`.
 Status: done (c06763c).
@@ -450,24 +461,32 @@ Status: done (c06763c).
 
 **V29. `oidc_who`: dead `email_verified` filter** — low, trivial. `crates/hod-server/src/auth/login.rs:509`.
 Lines 498-500 already remove unverified emails. Reading `auth_time` once (154-159, 394-398) is optional; keep a test that a non-integer value fails reauth.
+Status: done (2b2a690). Reading `auth_time` once skipped (optional, no lines saved).
 
 **V30. `kek_counts` and old-key check** — low, trivial. `crates/hod-server/src/secrets/rotate.rs:105-179`.
 Sum the chained counts; in `check_keys` compare IDs instead of searching warning text.
+Status: done (d07066a): the two count lists are summed, and `check_keys` finds an unused old key by ID; the warning-text search could match one ID inside another.
 
 **V31. JWKS lookup without the two-pass loop** — low, small. `crates/hod-server/src/auth/oidc.rs:337-360`.
 Try the cache, else fetch once with `Option::insert`. Removes an `expect` and a redundant second GET on a cold cache with an unknown kid. Use a `pick` fn rather than a closure returning a borrow.
+Status: done (45674e6): the cache, else one fetch through `Option::insert`, and a `pick` fn; the `expect` is gone. New test `an_unknown_key_fetches_the_jwks_once`, which fails on the old code (2 fetches).
 
 **V32. `private()` headers and `headers::CSP`** — low, trivial. `crates/hod-server/src/auth/login.rs:193-206, 525-557`.
 Call `private(&mut r)` before taking `r.headers_mut()`.
+Status: done (eee9d88): `private()` for `see_other` and `onward`; `onward` keeps its explicit CSP, now `headers::CSP`.
 
 **V33. `CryptoError` derives `thiserror::Error`** — low, trivial. `crates/hod-server/src/secrets.rs:48-78`.
+Status: done (2c1de26).
 
 **V34. Config size, rate and stream blocks** — low, small. `crates/hod-server/src/config.rs:460-617`.
 A `size` closure and a `set_number<T: FromStr>`; rename its `env` parameter. Leave `log_limit`.
+Status: skipped: written, it added 11 lines (the `size` calls and `set_number` cost more than the copies). `log_limit`'s `n > 0` filter is redundant (`parse_size` refuses 0) but harmless.
 
 **V35. `forges.rs`: merge two arms, inline `wait`** — low, trivial. `crates/hod-server/src/forges.rs:75-77, 204-213`.
+Status: done (78d0092).
 
 **V36. `lease_watcher` ms round trip** — low, trivial. `crates/hod-server/src/runners/lease_watcher.rs:105-111` (finding cited 307; corrected). Drop the `Duration` import.
+Status: done (ab817e1).
 
 **V37. `plan_slots` with `slots.last()`** — low, trivial. `crates/hod-server/src/schedules.rs:239-254`.
 
