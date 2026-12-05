@@ -656,22 +656,17 @@ pub(crate) fn stream(
     let guard = spawned(pid);
     let started = Instant::now();
     let (tx, rx) = mpsc::channel::<Out>();
-    let readers = [
-        child
-            .stdout
-            .take()
-            .map(|r| Box::new(r) as Box<dyn Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|r| Box::new(r) as Box<dyn Read + Send>),
-    ];
-    for r in readers.into_iter().flatten() {
-        let tx = tx.clone();
-        let mask = masker.stream();
+    // Each pipe on a thread of its own, masked on its own.
+    fn read_into(r: impl Read + Send + 'static, mask: MaskStream, tx: mpsc::Sender<Out>) {
         thread::spawn(move || {
             read_lines(r, mask, &mut |line| tx.send(Out::Line(line)).is_ok());
         });
+    }
+    if let Some(r) = child.stdout.take() {
+        read_into(r, masker.stream(), tx.clone());
+    }
+    if let Some(r) = child.stderr.take() {
+        read_into(r, masker.stream(), tx.clone());
     }
     thread::spawn(move || {
         let _ = tx.send(Out::Exited(child.wait()));
