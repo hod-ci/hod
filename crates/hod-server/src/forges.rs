@@ -71,11 +71,6 @@ pub struct ForgeWake {
     pub probed: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
-/// Waits until woken or `poll` has passed on the server's clock.
-async fn wait(app: &App, notify: &Notify, poll: Duration) {
-    app.clock.wait(poll, notify).await;
-}
-
 // ---- Deliveries ---------------------------------------------------------
 
 /// Processes pending deliveries until the server stops. Only runs with a
@@ -98,7 +93,10 @@ pub async fn process_deliveries(app: Arc<App>) {
                 Err(e) => tracing::warn!(error = %Chain(&e), "pruning webhook deliveries failed"),
             }
         }
-        wait(&app, &app.forge_wake.deliveries, app.forge_settings.poll).await;
+        // Until woken, or `poll` has passed on the server's clock.
+        app.clock
+            .wait(app.forge_settings.poll, &app.forge_wake.deliveries)
+            .await;
     }
 }
 
@@ -201,12 +199,8 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
         Ok(Started::Run(run)) => {
             tracing::info!(run = %run, delivery = %d.id, "webhook started a run");
         }
-        Ok(Started::NotTriggered(why) | Started::Unchanged(why)) => {
-            store
-                .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
-                .await?;
-        }
-        Err(trigger::Error::NoPipeline(why)) => {
+        Ok(Started::NotTriggered(why) | Started::Unchanged(why))
+        | Err(trigger::Error::NoPipeline(why)) => {
             store
                 .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
                 .await?;
@@ -615,7 +609,9 @@ pub async fn send_statuses(app: Arc<App>) {
             Ok(false) => {}
             Err(e) => tracing::warn!(error = %Chain(&e), "sending commit statuses failed"),
         }
-        wait(&app, &app.forge_wake.statuses, app.forge_settings.poll).await;
+        app.clock
+            .wait(app.forge_settings.poll, &app.forge_wake.statuses)
+            .await;
     }
 }
 
