@@ -8,7 +8,7 @@
 //! stream, since a batch's rows commit with its bytes. With no wake-up for
 //! a second (the runner talks to another server), it looks anyway.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -131,6 +131,22 @@ impl Follower {
         }
     }
 
+    /// The styles `rows` use that weren't sent yet, now counted as sent;
+    /// none for a plain stream, whose rows lose their spans.
+    async fn styles_for(
+        &mut self,
+        rows: &mut [hod_api::LogRow],
+    ) -> Result<BTreeMap<u16, hod_api::LogStyle>, Stop> {
+        let styles = if self.plain {
+            crate::rows::plain(rows);
+            BTreeMap::new()
+        } else {
+            self.log.styles(&self.app, &[&*rows], &self.styles).await?
+        };
+        self.styles.extend(styles.keys());
+        Ok(styles)
+    }
+
     /// Sends final rows past the last one sent, then the live area if it
     /// changed. True once the log is complete and all of it was sent.
     async fn catch_up(&mut self) -> Result<bool, Stop> {
@@ -141,13 +157,7 @@ impl Follower {
             let Some(last) = rows.last().map(|r| r.n) else {
                 break;
             };
-            let styles = if self.plain {
-                crate::rows::plain(&mut rows);
-                Default::default()
-            } else {
-                self.log.styles(&self.app, &[&rows], &self.styles).await?
-            };
-            self.styles.extend(styles.keys());
+            let styles = self.styles_for(&mut rows).await?;
             self.emit(
                 Event::default()
                     .event(ROWS_EVENT)
@@ -159,13 +169,7 @@ impl Follower {
         }
         if state.live != self.live {
             let mut rows = state.live.clone();
-            let styles = if self.plain {
-                crate::rows::plain(&mut rows);
-                Default::default()
-            } else {
-                self.log.styles(&self.app, &[&rows], &self.styles).await?
-            };
-            self.styles.extend(styles.keys());
+            let styles = self.styles_for(&mut rows).await?;
             self.emit(
                 Event::default()
                     .event(LIVE_EVENT)
