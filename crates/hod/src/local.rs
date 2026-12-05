@@ -132,14 +132,13 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
         .jobs
         .iter()
         .any(|j| j.image.is_set() || !j.runs_on.iter().any(|l| l == "macos" || l == "windows"));
-    if needs_docker && !Docker::new().available() {
-        return Err(anyhow::anyhow!(
-            "Docker isn't available. hod local run needs it for jobs with an image, and for jobs \
-                    without runs-on macos or windows (they use --default-image). Start Docker and retry."
-        ));
-    }
-
     if needs_docker {
+        if !Docker::new().available() {
+            return Err(anyhow::anyhow!(
+                "Docker isn't available. hod local run needs it for jobs with an image, and for jobs \
+                    without runs-on macos or windows (they use --default-image). Start Docker and retry."
+            ));
+        }
         // What earlier runs left when they were killed (a second Ctrl-C).
         let n = Docker::new().remove_orphans();
         if n > 0 {
