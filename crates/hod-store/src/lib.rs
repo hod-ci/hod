@@ -148,6 +148,20 @@ pub(crate) fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<&str>) -> 
     s.map(parse).transpose()
 }
 
+/// Wakes `channel`'s listeners for `org` (the payload is the org ID),
+/// once `e`'s transaction (if any) ends well: Postgres delivers `NOTIFY`
+/// at commit and drops it on rollback.
+pub(crate) async fn notify_org<'e>(
+    e: impl sqlx::PgExecutor<'e>,
+    channel: &str,
+    org: OrgId,
+) -> Result<()> {
+    sqlx::query!("SELECT pg_notify($1, $2)", channel, org.0.to_string())
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
 /// The oldest Postgres the schema works with (`server_version_num`): it
 /// uses `uuidv7()` and `RETURNING old.*`, which came in Postgres 18.
 pub const MIN_POSTGRES: i32 = 18_00_00;

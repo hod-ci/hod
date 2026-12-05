@@ -940,13 +940,6 @@ impl RunTx {
     /// commits (Postgres delivers `NOTIFY` at commit, and drops it on
     /// rollback). The channel is [`JOBS_CHANNEL`]; the payload is the org ID.
     pub async fn notify_queued(&mut self) -> Result<()> {
-        sqlx::query!(
-            "SELECT pg_notify($1, $2)",
-            JOBS_CHANNEL,
-            self.org.0.to_string()
-        )
-        .execute(&mut *self.tx)
-        .await?;
-        Ok(())
+        crate::notify_org(&mut *self.tx, JOBS_CHANNEL, self.org).await
     }
 }

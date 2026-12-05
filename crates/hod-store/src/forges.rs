@@ -206,13 +206,7 @@ impl Store {
                 == 1;
         let inserted = inserted || requeued;
         if inserted && d.status == DeliveryStatus::Pending {
-            sqlx::query!(
-                "SELECT pg_notify($1, $2)",
-                WEBHOOKS_CHANNEL,
-                org.0.to_string()
-            )
-            .execute(&mut *tx)
-            .await?;
+            crate::notify_org(&mut *tx, WEBHOOKS_CHANNEL, org).await?;
         }
         tx.commit().await?;
         let stored = self
@@ -502,7 +496,7 @@ impl Store {
         )
         .execute(&mut *tx)
         .await?;
-        notify(&mut tx, org, STATUSES_CHANNEL).await?;
+        crate::notify_org(&mut *tx, STATUSES_CHANNEL, org).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -685,17 +679,6 @@ impl Store {
     }
 }
 
-async fn notify(
-    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
-    org: OrgId,
-    channel: &str,
-) -> Result<()> {
-    sqlx::query!("SELECT pg_notify($1, $2)", channel, org.0.to_string())
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
 impl RunTx {
     /// Marks a pending delivery done: it started `run`. Returns false if it
     /// wasn't pending any more (another server got there first); the caller
@@ -776,6 +759,6 @@ impl RunTx {
 
     /// Wakes the status sender once the transaction commits.
     pub async fn notify_statuses(&mut self) -> Result<()> {
-        notify(&mut self.tx, self.org, STATUSES_CHANNEL).await
+        crate::notify_org(&mut *self.tx, STATUSES_CHANNEL, self.org).await
     }
 }

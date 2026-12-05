@@ -205,7 +205,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if id.is_some() {
-            notify(&mut tx, org).await?;
+            crate::notify_org(&mut *tx, SCHEDULES_CHANNEL, org).await?;
         }
         tx.commit().await?;
         Ok(id)
@@ -328,7 +328,7 @@ impl Store {
         .rows_affected()
             == 1;
         if found {
-            notify(&mut tx, org).await?;
+            crate::notify_org(&mut *tx, SCHEDULES_CHANNEL, org).await?;
         }
         tx.commit().await?;
         Ok(found)
@@ -360,7 +360,7 @@ impl Store {
         .rows_affected()
             == 1;
         if found {
-            notify(&mut tx, org).await?;
+            crate::notify_org(&mut *tx, SCHEDULES_CHANNEL, org).await?;
         }
         tx.commit().await?;
         Ok(found)
@@ -421,7 +421,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if id.is_some() {
-            notify(&mut tx, org).await?;
+            crate::notify_org(&mut *tx, SCHEDULES_CHANNEL, org).await?;
         }
         tx.commit().await?;
         Ok(id)
@@ -676,22 +676,11 @@ impl TickTx {
     /// Commits, announcing the orgs that got pending fires.
     pub async fn commit(mut self) -> Result<()> {
         for org in std::mem::take(&mut self.announce) {
-            notify(&mut self.tx, org).await?;
+            crate::notify_org(&mut *self.tx, SCHEDULES_CHANNEL, org).await?;
         }
         self.tx.commit().await?;
         Ok(())
     }
-}
-
-async fn notify(tx: &mut sqlx::Transaction<'static, sqlx::Postgres>, org: OrgId) -> Result<()> {
-    sqlx::query!(
-        "SELECT pg_notify($1, $2)",
-        SCHEDULES_CHANNEL,
-        org.0.to_string()
-    )
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
 }
 
 impl RunTx {

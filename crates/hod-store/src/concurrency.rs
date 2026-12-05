@@ -243,13 +243,6 @@ impl RunTx {
     /// group, or one that held a group ended. The channel is
     /// [`GROUPS_CHANNEL`]; the payload is the org ID.
     pub async fn notify_groups(&mut self) -> Result<()> {
-        sqlx::query!(
-            "SELECT pg_notify($1, $2)",
-            GROUPS_CHANNEL,
-            self.org.0.to_string()
-        )
-        .execute(&mut *self.tx)
-        .await?;
-        Ok(())
+        crate::notify_org(&mut *self.tx, GROUPS_CHANNEL, self.org).await
     }
 }
