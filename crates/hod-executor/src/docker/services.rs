@@ -157,6 +157,9 @@ impl Docker {
                 cmd.args(rest);
             }
             cmd.args(&s.command);
+            // Recorded first: a `docker run` that fails after creating the
+            // container leaves it behind.
+            services.containers.push((s.name.clone(), name.clone()));
             let out = cmd
                 .stdin(Stdio::null())
                 .output()
@@ -168,7 +171,6 @@ impl Docker {
                     String::from_utf8_lossy(&out.stderr).trim()
                 )));
             }
-            services.containers.push((s.name.clone(), name.clone()));
             services.followers.push(self.follow(&s.name, &name, job));
         }
         Ok(())

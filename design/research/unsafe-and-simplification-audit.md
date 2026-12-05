@@ -172,7 +172,7 @@ Status: done (b07fb82).
 Now: five hand-written cleanup sequences, and `Container::finish` repeats the last one.
 Change: `fn remove_job(&self, name, res: &mut Resources)` (services, then `rm --force --volumes name`, then `res.remove`); move the fallible body into `start_in(...) -> Result<Container, Error>` that ends with `resources: std::mem::take(res)`. Don't build the result with `..parts` struct update: `Container` implements `Drop` (E0509).
 Safe because: `Services::remove` and `Resources::remove` are idempotent; on the early paths the only new effect is one ignored `docker rm` of a name `remove_leftovers` already removed.
-Status: done (4215b16). A fake docker (da59f6c) logged the commands of each failure path before and after: the same, but for one more `docker rm` of the job container when its network fails, a no-op on a missing name.
+Status: done (4215b16). A fake docker (da59f6c) logged the commands of each failure path before and after: the same, but for one more `docker rm` of the job container when anything before it fails (its network here; also its guard or Docker daemon, which the fake doesn't cover), a no-op on a missing name. A daemon or service container whose `docker run` fails after creating it is now recorded first, so it is removed too.
 
 **E3. `rm_containers_matching(filter)`** — medium (verifier: low), small. `crates/hod-executor/src/docker.rs:592-600`, `146-154`, `docker/services.rs:422-430`.
 One helper for `ps --all --quiet --filter` then `rm --force --volumes <ids>` (skipped when empty). Use it in `stop_step`, `remove_services_of`, `remove_own_containers`. Leave the single-name `rm` calls alone; keep `own_containers()` (used at 220).

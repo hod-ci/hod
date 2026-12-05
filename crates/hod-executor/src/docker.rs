@@ -590,9 +590,11 @@ impl Docker {
         if let Some(gw) = &res.gateway {
             args.push(format!("--dns={}", gw.ip));
         }
+        // Recorded first: a `docker run` that fails after creating the
+        // container leaves it behind.
+        res.sidecar = Some(sidecar.clone());
         self.output(&args)
             .map_err(|e| e.context("starting the job's Docker daemon"))?;
-        res.sidecar = Some(sidecar.clone());
 
         let deadline = Instant::now() + DAEMON_START;
         while self
@@ -1585,7 +1587,7 @@ mod tests {
         assert!(version.unwrap().starts_with("Docker version"));
     }
 
-    /// A `docker` that logs each command, fails the first one whose
+    /// A `docker` that logs each command, fails every one whose
     /// arguments contain `fail_on`, and answers the rest as a daemon
     /// would enough for `start`.
     #[cfg(unix)]
