@@ -82,6 +82,8 @@ pub(crate) fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
 
 /// Creates, lists or deletes registration tokens.
 pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org()?;
     match args.cmd {
         RunnerTokensCmd::Create {
             pool,
@@ -89,8 +91,6 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
             one_time,
             expires_in,
         } => {
-            let api = Api::new(server)?;
-            let org = api.org()?;
             let t: RunnerToken = api.send(api.post(&format!("/orgs/{org}/runner-tokens")).json(
                 &CreateRunnerToken {
                     pool,
@@ -109,16 +109,12 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
             println!("{}", t.token.unwrap_or_default());
         }
         RunnerTokensCmd::List { output } => {
-            let api = Api::new(server)?;
-            let org = api.org()?;
             let list: RunnerTokenList = api.send(api.get(&format!("/orgs/{org}/runner-tokens")))?;
             output.print(&list, || {
                 show_tokens(&list.tokens, OffsetDateTime::now_utc())
             })?;
         }
         RunnerTokensCmd::Revoke { id } => {
-            let api = Api::new(server)?;
-            let org = api.org()?;
             api.request(api.delete(&format!("/orgs/{org}/runner-tokens/{id}")))?;
             eprintln!("deleted registration token {id}");
         }
