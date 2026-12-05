@@ -184,6 +184,14 @@ fn ended() -> ApiError {
     )
 }
 
+/// The 401 for a personal token that is unknown, expired or revoked.
+fn revoked() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "the token has expired or was revoked: run hod login",
+    )
+}
+
 impl Caller {
     /// Who sent a request: the admin token as a bearer token (a wrong one
     /// is refused with 403), else a live session's cookie, else nobody. A
@@ -266,12 +274,7 @@ impl Caller {
         hod_auth::token::check(Kind::Personal, token)
             .map_err(|e| ApiError::new(StatusCode::UNAUTHORIZED, e.to_string()))?;
         let hash = crate::tokens::hash(token);
-        let t = app.store.token_auth(&hash).await?.ok_or_else(|| {
-            ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "the token has expired or was revoked: run hod login",
-            )
-        })?;
+        let t = app.store.token_auth(&hash).await?.ok_or_else(revoked)?;
         Ok(Caller {
             principal: Principal::Token {
                 user: t.user,
@@ -323,32 +326,27 @@ impl Caller {
             .take(crate::limits::streams::key(self.principal, self.ip))?;
         let org = self.find_org(app, org).await?;
         let now = app.store.clock().now();
-        let ended = app
+        let end = app
             .streams
             .open(&app.stopping, org, self.session, now, place);
         // The session was checked before the stream could hear of its end:
         // a sign-out in between would be missed, so check it again.
-        if let Some(session) = self.session
-            && self.token.is_none()
-        {
-            app.store
-                .live_session(&session.hash, &app.admin.fingerprint(), app.sessions)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::new(
-                        StatusCode::UNAUTHORIZED,
-                        "the session has ended: sign in again",
-                    )
-                })?;
-        } else if let Some(session) = self.session {
-            app.store.token_auth(&session.hash).await?.ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "the token has expired or was revoked: run hod login",
-                )
-            })?;
+        match (self.session, self.token) {
+            (Some(session), None) => {
+                app.store
+                    .live_session(&session.hash, &app.admin.fingerprint(), app.sessions)
+                    .await?
+                    .ok_or_else(ended)?;
+            }
+            (Some(session), Some(_)) => {
+                app.store
+                    .token_auth(&session.hash)
+                    .await?
+                    .ok_or_else(revoked)?;
+            }
+            (None, _) => {}
         }
-        Ok(ended)
+        Ok(end)
     }
 
     /// The signed-in user, if the caller is one, through a session or a
