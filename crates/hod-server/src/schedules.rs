@@ -237,20 +237,20 @@ pub fn plan_slots(
     catch_up: Duration,
 ) -> SlotPlan {
     let slots = spec.slots(first, now);
-    if slots.is_empty() {
+    let Some(&newest) = slots.last() else {
         return SlotPlan {
             fire: None,
             missed: None,
         };
-    }
+    };
     let capped = slots.len() >= MAX_SLOTS;
     // Past MAX_SLOTS the list stops short of now: ask for the latest.
     let latest = if capped {
         spec.latest_at_or_before(now)
             .filter(|t| *t >= first)
-            .unwrap_or(slots[slots.len() - 1])
+            .unwrap_or(newest)
     } else {
-        slots[slots.len() - 1]
+        newest
     };
     let fires = now - latest <= catch_up;
     let missed: Vec<OffsetDateTime> = slots
