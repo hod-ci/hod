@@ -584,6 +584,20 @@ struct StorageCtx {
     dir: PathBuf,
 }
 
+/// What a lookup found, as its reply: the directory it is in, and
+/// whether it was an exact match; or nothing.
+fn found(r: Option<(PathBuf, bool)>) -> storage_reply::Result {
+    match r {
+        Some((dir, exact)) => pipe::Found {
+            dir: dir.to_string_lossy().into_owned(),
+            exact,
+            ..Default::default()
+        }
+        .into(),
+        None => pipe::NotFound::default().into(),
+    }
+}
+
 impl StorageCtx {
     /// Carries out one storage request from the job process. Returns the
     /// reply, and a file archive uploaded for `CompleteJob`.
@@ -592,34 +606,15 @@ impl StorageCtx {
         r: pipe::StorageRequest,
     ) -> (pipe::SupervisorMessage, Option<rp::Blob>) {
         let id = r.id;
-        if let Some(storage_request::Request::Identity(i)) = &r.request {
-            let result = match self.identity(i.step, &i.name).await {
-                Ok(t) => storage_reply::Result::IdentityToken(Box::new(t)),
-                Err(e) => storage_reply::Result::Error(Box::new(pipe_to_wire(e))),
-            };
-            let reply = pipe::SupervisorMessage {
-                message: Some(supervisor_message::Message::Reply(Box::new(
-                    pipe::StorageReply {
-                        id,
-                        result: Some(result),
-                        ..Default::default()
-                    },
-                ))),
-                ..Default::default()
-            };
-            return (reply, None);
-        }
-        let put = matches!(
-            r.request,
-            Some(
-                storage_request::Request::PutFiles(_)
-                    | storage_request::Request::CachePut(_)
-                    | storage_request::Request::DepsPut(_)
-            )
-        );
         let mut archive = None;
-        let result: Reply = match r.request {
-            Some(storage_request::Request::GetFiles(g)) => self.get_files(&g.job, id).await,
+        let result: Result<storage_reply::Result, StorageError> = match r.request {
+            Some(storage_request::Request::Identity(i)) => self
+                .identity(i.step, &i.name)
+                .await
+                .map(|t| storage_reply::Result::IdentityToken(Box::new(t))),
+            Some(storage_request::Request::GetFiles(g)) => {
+                self.get_files(&g.job, id).await.map(found)
+            }
             Some(storage_request::Request::PutFiles(p)) => {
                 let staged = Path::new(&p.dir);
                 let up = self
@@ -628,37 +623,31 @@ impl StorageCtx {
                 let _ = tokio::fs::remove_dir_all(staged).await;
                 up.map(|blob| {
                     archive = Some(blob);
-                    None
+                    pipe::Stored::default().into()
                 })
             }
-            Some(storage_request::Request::CacheGet(g)) => self.lookup(&g.key, "", id).await,
+            Some(storage_request::Request::CacheGet(g)) => {
+                self.lookup(&g.key, "", id).await.map(found)
+            }
             Some(storage_request::Request::CachePut(p)) => {
                 let staged = Path::new(&p.dir);
                 let done = self.cache_put(&p.key, "", staged, id).await;
                 let _ = tokio::fs::remove_dir_all(staged).await;
-                done.map(|()| None)
+                done.map(|()| pipe::Stored::default().into())
             }
-            Some(storage_request::Request::DepsGet(g)) => self.lookup(&g.key, &g.family, id).await,
+            Some(storage_request::Request::DepsGet(g)) => {
+                self.lookup(&g.key, &g.family, id).await.map(found)
+            }
             Some(storage_request::Request::DepsPut(p)) => {
                 let staged = Path::new(&p.dir);
                 let done = self.cache_put(&p.key, &p.family, staged, id).await;
                 let _ = tokio::fs::remove_dir_all(staged).await;
-                done.map(|()| None)
+                done.map(|()| pipe::Stored::default().into())
             }
-            Some(storage_request::Request::Identity(_)) => unreachable!("answered above"),
             None => Err(StorageError::failed("empty storage request")),
         };
-        let result = match result {
-            Ok(_) if put => pipe::Stored::default().into(),
-            Ok(Some((dir, exact))) => pipe::Found {
-                dir: dir.to_string_lossy().into_owned(),
-                exact,
-                ..Default::default()
-            }
-            .into(),
-            Ok(None) => pipe::NotFound::default().into(),
-            Err(e) => storage_reply::Result::Error(Box::new(pipe_to_wire(e))),
-        };
+        let result =
+            result.unwrap_or_else(|e| storage_reply::Result::Error(Box::new(pipe_to_wire(e))));
         let reply = pipe::SupervisorMessage {
             message: Some(supervisor_message::Message::Reply(Box::new(
                 pipe::StorageReply {
