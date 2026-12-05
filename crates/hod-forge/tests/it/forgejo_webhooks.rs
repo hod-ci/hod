@@ -82,6 +82,13 @@ fn signatures() {
         f.verify(&h, body),
         Err(WebhookError::Signature(_))
     ));
+    // The right signature, cut short.
+    let short = &forgejo_signature(SECRET, body)[..32];
+    h.insert("x-forgejo-signature", short.parse().unwrap());
+    assert!(matches!(
+        f.verify(&h, body),
+        Err(WebhookError::Signature(_))
+    ));
     h.remove("x-forgejo-signature");
     assert!(matches!(
         f.verify(&h, body),

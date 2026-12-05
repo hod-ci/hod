@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use buffa::MessageField;
-use hmac::{KeyInit, Mac};
+use hmac::Mac as _;
 use hod_proto::hod::v1 as ir;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::Deserialize;
@@ -18,11 +18,9 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, checked_delivery_id, header, is_zero_sha, retryable,
-    short_sha, truncate,
+    StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256, is_zero_sha,
+    retryable, short_sha, truncate,
 };
-
-type HmacSha256 = hmac::Hmac<sha2::Sha256>;
 
 /// GitLab's limit on a commit status's description.
 const MAX_DESCRIPTION: usize = 255;
@@ -117,17 +115,15 @@ impl GitLab {
 /// `key` (the signing token's decoded bytes): `v1,` and the base64
 /// HMAC-SHA256 of `{id}.{timestamp}.{body}` (Standard Webhooks).
 pub fn signature(key: &[u8], id: &str, timestamp: &str, body: &[u8]) -> String {
-    format!("v1,{}", BASE64.encode(mac(key, id, timestamp, body)))
+    let mac = mac(key, id, timestamp, body);
+    format!("v1,{}", BASE64.encode(mac.finalize().into_bytes()))
 }
 
-fn mac(key: &[u8], id: &str, timestamp: &str, body: &[u8]) -> Vec<u8> {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC takes any key");
-    mac.update(id.as_bytes());
-    mac.update(b".");
-    mac.update(timestamp.as_bytes());
-    mac.update(b".");
-    mac.update(body);
-    mac.finalize().into_bytes().to_vec()
+fn mac(key: &[u8], id: &str, timestamp: &str, body: &[u8]) -> hmac::Hmac<sha2::Sha256> {
+    hmac_sha256(
+        key,
+        &[id.as_bytes(), b".", timestamp.as_bytes(), b".", body],
+    )
 }
 
 impl GitLab {
@@ -169,7 +165,7 @@ impl GitLab {
             entry
                 .strip_prefix("v1,")
                 .and_then(|b64| BASE64.decode(b64).ok())
-                .is_some_and(|g| bool::from(want.as_slice().ct_eq(&g)))
+                .is_some_and(|g| want.clone().verify_slice(&g).is_ok())
         });
         if matches {
             Ok(())
@@ -652,6 +648,15 @@ mod tests {
             .verify(&signed("msg_1", old, body, "token"), body)
             .unwrap_err();
         assert!(err.to_string().contains("5 minutes"), "{err}");
+        // The right signature, cut short.
+        let ts = now().to_string();
+        let full = signature(&[7u8; 32], "msg_1", &ts, body);
+        let bytes = BASE64.decode(full.strip_prefix("v1,").unwrap()).unwrap();
+        let mut h = signed("msg_1", now(), body, "token");
+        h.insert("webhook-timestamp", ts.parse().unwrap());
+        let short = format!("v1,{}", BASE64.encode(&bytes[..16]));
+        h.insert("webhook-signature", short.parse().unwrap());
+        assert!(g.verify(&h, body).is_err());
         // Unsigned.
         let mut h = HeaderMap::new();
         h.insert("x-gitlab-token", "token".parse().unwrap());

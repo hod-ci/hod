@@ -6,19 +6,16 @@ use hod_api::Chain;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use buffa::MessageField;
-use hmac::{KeyInit, Mac};
+use hmac::Mac as _;
 use hod_proto::hod::v1 as ir;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
-use subtle::ConstantTimeEq;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, checked_delivery_id, header, is_zero_sha, retryable,
-    short_sha, truncate,
+    StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256, is_zero_sha,
+    retryable, short_sha, truncate,
 };
-
-type HmacSha256 = hmac::Hmac<sha2::Sha256>;
 
 /// The longest commit status description Hod sends.
 const MAX_DESCRIPTION: usize = 140;
@@ -56,8 +53,7 @@ impl Forgejo {
 /// The signature of `body`, as Forgejo sends it in `X-Forgejo-Signature`:
 /// the lowercase hex HMAC-SHA256 of the raw body, keyed by the secret.
 pub fn signature(secret: &str, body: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC takes any key");
-    mac.update(body);
+    let mac = hmac_sha256(secret.as_bytes(), &[body]);
     hex::encode(mac.finalize().into_bytes())
 }
 
@@ -78,11 +74,8 @@ impl Forge for Forgejo {
         let Ok(got) = hex::decode(got) else {
             return Err(WebhookError::Signature("malformed signature".into()));
         };
-        let mut mac = HmacSha256::new_from_slice(self.secret.expose_secret().as_bytes())
-            .expect("HMAC takes any key");
-        mac.update(body);
-        let want = mac.finalize().into_bytes();
-        if bool::from(want.as_slice().ct_eq(&got)) {
+        let mac = hmac_sha256(self.secret.expose_secret().as_bytes(), &[body]);
+        if mac.verify_slice(&got).is_ok() {
             Ok(())
         } else {
             Err(WebhookError::Signature(

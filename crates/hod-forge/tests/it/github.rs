@@ -491,6 +491,12 @@ fn signatures() {
         "another body"
     );
     let mut h = headers("ping", body, "secret");
+    let short = github_signature("secret", body)[..39].to_string();
+    h.insert("x-hub-signature-256", short.parse().unwrap());
+    assert!(
+        f.verify(&h, body).is_err(),
+        "the right signature, cut short"
+    );
     h.remove("x-hub-signature-256");
     assert!(f.verify(&h, body).is_err(), "unsigned");
     // The legacy SHA-1 header alone isn't enough.

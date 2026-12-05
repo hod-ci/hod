@@ -416,6 +416,18 @@ pub(crate) fn http_client() -> reqwest::Client {
     http_builder().build().expect("building the HTTP client")
 }
 
+/// HMAC-SHA256 keyed by `key` over `parts` in order: how every forge signs
+/// its webhooks. Check a signature with `verify_slice`, which compares in
+/// constant time, never by comparing bytes.
+pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> hmac::Hmac<sha2::Sha256> {
+    use hmac::{KeyInit as _, Mac as _};
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).expect("HMAC takes any key");
+    for part in parts {
+        mac.update(part);
+    }
+    mac
+}
+
 /// Whether a forge's refusal may go away if Hod posts again later: 5xx and
 /// 429 (overloaded or rate limited; GitHub rate-limits with 403 too), 408,
 /// and 401/403, a token or App an admin can fix. 404 (repository or commit

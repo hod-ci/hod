@@ -12,23 +12,20 @@ use aws_lc_rs::signature::RsaKeyPair;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use buffa::MessageField;
-use hmac::{KeyInit, Mac};
+use hmac::Mac as _;
 use hod_proto::hod::v1 as ir;
 use rustls_pki_types::PrivateKeyDer;
 use rustls_pki_types::pem::PemObject;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
-use subtle::ConstantTimeEq;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::{
     BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, GitAuth, HeaderMap, Hook, HookRun,
     RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError, checked_delivery_id,
-    header, is_zero_sha, retryable, truncate,
+    header, hmac_sha256, is_zero_sha, retryable, truncate,
 };
-
-type HmacSha256 = hmac::Hmac<sha2::Sha256>;
 
 /// The REST API version Hod is written against.
 pub(crate) const API_VERSION: &str = "2022-11-28";
@@ -366,8 +363,7 @@ async fn ok(r: reqwest::Response, doing: &str) -> Result<reqwest::Response, Stat
 /// `sha256=` and the lowercase hex HMAC-SHA256 of the raw body, keyed by the
 /// secret.
 pub fn signature(secret: &str, body: &[u8]) -> String {
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC takes any key");
-    mac.update(body);
+    let mac = hmac_sha256(secret.as_bytes(), &[body]);
     format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
 }
 
@@ -463,11 +459,8 @@ impl Forge for GitHub {
         let Some(Ok(got)) = got.strip_prefix("sha256=").map(hex::decode) else {
             return Err(WebhookError::Signature("malformed signature".into()));
         };
-        let mut mac = HmacSha256::new_from_slice(self.secret.expose_secret().as_bytes())
-            .expect("HMAC takes any key");
-        mac.update(body);
-        let want = mac.finalize().into_bytes();
-        if bool::from(want.as_slice().ct_eq(&got)) {
+        let mac = hmac_sha256(self.secret.expose_secret().as_bytes(), &[body]);
+        if mac.verify_slice(&got).is_ok() {
             Ok(())
         } else {
             Err(WebhookError::Signature(
