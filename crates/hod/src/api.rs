@@ -218,26 +218,23 @@ impl Api {
     /// name, with its token.
     pub(crate) fn new(args: &ServerArgs) -> Result<Api> {
         let server = args.resolve()?;
-        let token = server
-            .token
-            .clone()
-            .ok_or_else(|| {
-                let org = server
-                    .org
-                    .as_ref()
-                    .map(|o| format!(" --org {o}"))
-                    .unwrap_or_default();
-                let which = server
-                    .org
-                    .as_ref()
-                    .map(|o| format!(" (org {o})"))
-                    .unwrap_or_default();
-                format!(
-                    "not logged in to {}{which}: run `hod login {}{org}`, or set HOD_TOKEN",
-                    server.url, server.url
-                )
-            })
-            .map_err(anyhow::Error::msg)?;
+        let token = server.token.clone().ok_or_else(|| {
+            let org = server
+                .org
+                .as_ref()
+                .map(|o| format!(" --org {o}"))
+                .unwrap_or_default();
+            let which = server
+                .org
+                .as_ref()
+                .map(|o| format!(" (org {o})"))
+                .unwrap_or_default();
+            anyhow::anyhow!(
+                "not logged in to {}{which}: run `hod login {}{org}`, or set HOD_TOKEN",
+                server.url,
+                server.url
+            )
+        })?;
         Api::with_token(&server, token)
     }
 
@@ -364,19 +361,16 @@ impl Api {
     /// Sends `req`; a failed connection becomes an error that says where
     /// the server came from.
     fn execute(&self, client: &Client, req: reqwest::blocking::Request) -> Result<Response> {
-        client
-            .execute(req)
-            .map_err(|e| {
-                let mut msg = format!("{}: {e}", self.server());
-                if e.is_connect() || e.is_timeout() {
-                    msg.push_str(&format!(
-                        "\n  is the server running? (this server came from {})",
-                        self.from
-                    ));
-                }
-                msg
-            })
-            .map_err(anyhow::Error::msg)
+        client.execute(req).map_err(|e| {
+            let mut msg = format!("{}: {e}", self.server());
+            if e.is_connect() || e.is_timeout() {
+                msg.push_str(&format!(
+                    "\n  is the server running? (this server came from {})",
+                    self.from
+                ));
+            }
+            anyhow::Error::msg(msg)
+        })
     }
 }
 

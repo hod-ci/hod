@@ -136,27 +136,23 @@ fn read(name: &str, source: &Source) -> Result<SecretString> {
 /// error messages.
 pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<SecretString> {
     let value = match source {
-        Source::Env(var) => std::env::var(var)
-            .map_err(|e| match e {
-                std::env::VarError::NotPresent => {
-                    format!("hod local run: {flag} {name}: {var} isn't set")
-                }
-                std::env::VarError::NotUnicode(_) => {
-                    format!("hod local run: {flag} {name}: {var} isn't UTF-8")
-                }
-            })
-            .map_err(anyhow::Error::msg)?,
+        Source::Env(var) => std::env::var(var).map_err(|e| match e {
+            std::env::VarError::NotPresent => {
+                anyhow::anyhow!("hod local run: {flag} {name}: {var} isn't set")
+            }
+            std::env::VarError::NotUnicode(_) => {
+                anyhow::anyhow!("hod local run: {flag} {name}: {var} isn't UTF-8")
+            }
+        })?,
         Source::File(path) => {
             let bytes = std::fs::read(path)
                 .with_context(|| format!("hod local run: {flag} {name}: {}", path.display()))?;
-            String::from_utf8(bytes)
-                .map_err(|_| {
-                    format!(
-                        "hod local run: {flag} {name}: {} isn't UTF-8 text",
-                        path.display()
-                    )
-                })
-                .map_err(anyhow::Error::msg)?
+            String::from_utf8(bytes).map_err(|_| {
+                anyhow::anyhow!(
+                    "hod local run: {flag} {name}: {} isn't UTF-8 text",
+                    path.display()
+                )
+            })?
         }
         Source::Cmd(cmd) => {
             // stdin and stderr stay the user's, for tools that ask.
@@ -172,11 +168,9 @@ pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<Sec
                     out.status
                 ));
             }
-            let mut s = String::from_utf8(out.stdout)
-                .map_err(|_| {
-                    format!("hod local run: {flag} {name}: the command's output isn't UTF-8")
-                })
-                .map_err(anyhow::Error::msg)?;
+            let mut s = String::from_utf8(out.stdout).map_err(|_| {
+                anyhow::anyhow!("hod local run: {flag} {name}: the command's output isn't UTF-8")
+            })?;
             if s.ends_with('\n') {
                 s.pop();
                 if s.ends_with('\r') {

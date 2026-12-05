@@ -354,13 +354,11 @@ pub(crate) fn event(args: &EventArgs) -> Result<ir::Event> {
 pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let path = match &f.file {
         Some(p) => p.clone(),
-        None => find_default()
-            .ok_or_else(|| {
-                format!(
-                    "no {DEFAULT_FILE} in the current directory or the repository root; pass --file"
-                )
-            })
-            .map_err(anyhow::Error::msg)?,
+        None => find_default().ok_or_else(|| {
+            anyhow::anyhow!(
+                "no {DEFAULT_FILE} in the current directory or the repository root; pass --file"
+            )
+        })?,
     };
     let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
     let mut checker = hod_cel::Checker::new(hod_proto::DESCRIPTOR_SET)?;

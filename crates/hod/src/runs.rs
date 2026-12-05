@@ -93,9 +93,11 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
             args.git_ref.unwrap_or_default(),
         ),
         (None, sha) => {
-            let checkout = Checkout::here()?.ok_or(
-                "not in a git checkout: pass --repo, for example --repo https://github.com/acme/app --ref main",
-            ).map_err(anyhow::Error::msg)?;
+            let checkout = Checkout::here()?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "not in a git checkout: pass --repo, for example --repo https://github.com/acme/app --ref main"
+                )
+            })?;
             let repo = checkout.remote_url()?.to_string();
             // Another ref than the checkout's branch: its tip, which the
             // server takes for an empty SHA. HEAD wouldn't be it.

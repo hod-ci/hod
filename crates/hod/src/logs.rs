@@ -104,8 +104,7 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                 && let Some(s) = log.stream.take()
             {
                 s.join()
-                    .map_err(|_| "a log stream panicked")
-                    .map_err(anyhow::Error::msg)?
+                    .map_err(|_| anyhow::anyhow!("a log stream panicked"))?
                     .map_err(anyhow::Error::msg)?;
                 log.complete = true;
             }
