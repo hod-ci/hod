@@ -3,7 +3,7 @@
 use buffa::MessageField;
 use hod_proto::hod::v1 as ir;
 
-use super::names::{closest, first_line, is_ident};
+use super::names::{did_you_mean, first_line, is_ident};
 use super::{
     CEL_RESERVED, Compiler, OUTPUT_TYPES, STEP_FUTURE, STEP_KEYS, Scope, Want, loc, pos_of,
 };
@@ -85,9 +85,7 @@ impl Compiler<'_> {
                     Some(c) => c,
                     None => {
                         let known = presets::cache_presets();
-                        let hint = closest(&name.value, &known)
-                            .map(|s| format!(" (did you mean {s:?}?)"))
-                            .unwrap_or_default();
+                        let hint = did_you_mean(&name.value, &known);
                         self.diags.add(
                             item.pos,
                             format!(

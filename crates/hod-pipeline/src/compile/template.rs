@@ -9,7 +9,7 @@ use std::rc::Rc;
 use hod_proto::hod::v1 as ir;
 
 use super::component::Manifest;
-use super::names::{closest, is_ident};
+use super::names::{did_you_mean, is_ident};
 use super::{CALLER_KEYS, Compiler, Entry, JOB_FUTURE, JOB_KEYS, Matrix, Want};
 use crate::diag::Pos;
 use crate::yaml::{Kind, Node};
@@ -194,9 +194,7 @@ impl Compiler<'_> {
                     ),
                 );
             } else {
-                let hint = closest(&f.key, CALLER_KEYS)
-                    .map(|s| format!(" (did you mean {s:?}?)"))
-                    .unwrap_or_default();
+                let hint = did_you_mean(&f.key, CALLER_KEYS);
                 self.diags
                     .add(f.key_pos, format!("{what}: unknown key {:?}{hint}", f.key));
             }
@@ -400,9 +398,7 @@ impl Compiler<'_> {
             }
             for e in self.mapping(&f.value, &what) {
                 if !t.secrets.contains(&e.key) {
-                    let hint = closest(&e.key, &t.secrets)
-                        .map(|s| format!(" (did you mean {s:?}?)"))
-                        .unwrap_or_default();
+                    let hint = did_you_mean(&e.key, &t.secrets);
                     let has = if t.secrets.is_empty() {
                         "it takes none".to_string()
                     } else {

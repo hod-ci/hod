@@ -9,7 +9,7 @@ use std::rc::Rc;
 use buffa::MessageField;
 use hod_proto::hod::v1 as ir;
 
-use super::names::{closest, is_ident};
+use super::names::{closest, did_you_mean, is_ident};
 use super::steps::output_name_problem;
 use super::{Compiler, Entry, Scope, Want, pos_of};
 use crate::diag::Pos;
@@ -1328,9 +1328,7 @@ impl Compiler<'_> {
         let names: Vec<&str> = m.inputs.iter().map(|i| i.name.as_str()).collect();
         for e in entries {
             if !names.contains(&e.key.as_str()) {
-                let hint = closest(&e.key, &names)
-                    .map(|s| format!(" (did you mean {s:?}?)"))
-                    .unwrap_or_default();
+                let hint = did_you_mean(&e.key, &names);
                 let has = if names.is_empty() {
                     "it takes none".to_string()
                 } else {

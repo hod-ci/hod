@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use hod_proto::hod::v1 as ir;
 
-use super::names::{closest, is_job_name};
+use super::names::{did_you_mean, is_job_name};
 use super::template::{Caller, Via};
 use super::{
     CALLER_KEYS, Compiler, Entry, GROUP_FILE_KEYS, GROUP_KEYS, JOB_FUTURE, JOB_KEYS, Want,
@@ -360,9 +360,7 @@ impl Compiler<'_> {
                     ),
                 );
             } else {
-                let hint = closest(key, GROUP_KEYS)
-                    .map(|s| format!(" (did you mean {s:?}?)"))
-                    .unwrap_or_default();
+                let hint = did_you_mean(key, GROUP_KEYS);
                 self.diags
                     .add(f.key_pos, format!("{what}: unknown key {key:?}{hint}"));
             }

@@ -27,6 +27,13 @@ pub(super) fn closest<S: AsRef<str>>(s: &str, candidates: &[S]) -> Option<String
     best.map(|(_, c)| c.to_string())
 }
 
+/// ` (did you mean "x"?)` for the candidate closest to `s`, or nothing.
+pub(super) fn did_you_mean<S: AsRef<str>>(s: &str, candidates: &[S]) -> String {
+    closest(s, candidates)
+        .map(|c| format!(" (did you mean {c:?}?)"))
+        .unwrap_or_default()
+}
+
 /// Optimal string alignment distance: insertions, deletions, substitutions and
 /// swaps of adjacent letters each cost 1, so "rnu" is closest to "run".
 pub(super) fn edit_distance(a: &str, b: &str) -> usize {

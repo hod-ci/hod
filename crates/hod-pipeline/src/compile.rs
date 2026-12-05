@@ -28,7 +28,7 @@ use crate::diag::{Diagnostics, Pos};
 use crate::files::Files;
 use crate::yaml::{self, Kind, Node};
 use keys::*;
-use names::closest;
+use names::did_you_mean;
 use steps::declared_outputs;
 use yaml_rust2::scanner::TScalarStyle;
 
@@ -434,9 +434,7 @@ impl Compiler<'_> {
                 );
                 continue;
             }
-            let hint = closest(&e.key, allowed)
-                .map(|s| format!(" (did you mean {s:?}?)"))
-                .unwrap_or_default();
+            let hint = did_you_mean(&e.key, allowed);
             self.diags
                 .add(e.key_pos, format!("{what}: unknown key {:?}{hint}", e.key));
         }

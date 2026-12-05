@@ -6,7 +6,7 @@ use buffa::MessageField;
 use hod_proto::hod::v1 as ir;
 
 use super::matrix::{instance_index, instance_name};
-use super::names::{closest, is_ident, is_job_name};
+use super::names::{did_you_mean, is_ident, is_job_name};
 use super::{
     Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc, pos_of,
     template,
@@ -229,9 +229,7 @@ impl Compiler<'_> {
                             }
                             None => {
                                 let names: Vec<&String> = t.siblings.keys().collect();
-                                let hint = closest(&n, &names)
-                                    .map(|s| format!(" (did you mean {s:?}?)"))
-                                    .unwrap_or_default();
+                                let hint = did_you_mean(&n, &names);
                                 self.diags.add(
                                     f.value.pos,
                                     format!(
@@ -387,9 +385,7 @@ impl Compiler<'_> {
                                 let Some((nodes, from_caller)) = tmpl.steps.get(&input).cloned()
                                 else {
                                     let names: Vec<&String> = tmpl.steps.keys().collect();
-                                    let hint = closest(&input, &names)
-                                        .map(|s| format!(" (did you mean {s:?}?)"))
-                                        .unwrap_or_default();
+                                    let hint = did_you_mean(&input, &names);
                                     self.diags.add(
                                         pos,
                                         format!("{what}: steps: {input:?} isn't one of the template's steps inputs{hint}"),
@@ -612,9 +608,7 @@ impl Compiler<'_> {
                         "job {key}: needs {n:?}: needing one instance of a matrix isn't supported; need {k:?}, which waits for all of them"
                     )
                 } else if !names.contains(n) {
-                    let hint = closest(n, &names)
-                        .map(|s| format!(" (did you mean {s:?}?)"))
-                        .unwrap_or_default();
+                    let hint = did_you_mean(n, &names);
                     format!("job {key}: needs unknown job {n:?}{hint}")
                 } else {
                     deps.entry(key.to_string()).or_default().push(n.clone());

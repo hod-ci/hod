@@ -5,7 +5,7 @@ use buffa::MessageField;
 use hod_proto::hod::v1 as ir;
 use yaml_rust2::scanner::TScalarStyle;
 
-use super::names::{closest, one_of};
+use super::names::{did_you_mean, one_of};
 use super::{CONCURRENCY_KEYS, Compiler, MAX_RETRIES, MatrixKeys, RETRY_KEYS, Scope};
 use crate::yaml::{Kind, Node};
 
@@ -82,9 +82,7 @@ impl Compiler<'_> {
                     ok = false;
                 }
                 Some(other) => {
-                    let hint = closest(other, super::keys::CONCURRENCY_POLICIES)
-                        .map(|s| format!(" (did you mean {s:?}?)"))
-                        .unwrap_or_default();
+                    let hint = did_you_mean(other, super::keys::CONCURRENCY_POLICIES);
                     self.diags.add(
                         e.value.pos,
                         format!(
