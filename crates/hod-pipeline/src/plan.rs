@@ -217,33 +217,22 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         // skipped with them: its `if:` decides.
         let reads_results = crate::decide::reads_results(job.condition.as_option());
         for n in job.needs.iter().filter(|_| !reads_results) {
-            // A matrix is skipped only if all its instances are.
             let statuses: Vec<Status> = plan
                 .jobs
                 .iter()
                 .filter(|j| j.key == *n)
                 .map(|j| j.status)
                 .collect();
-            let status = if statuses.is_empty() {
-                None
-            } else if statuses.iter().all(|s| *s == Status::Skip) {
-                Some(Status::Skip)
-            } else if statuses.contains(&Status::Runtime) {
-                Some(Status::Runtime)
-            } else {
-                Some(Status::Run)
-            };
-            match status {
-                Some(Status::Skip) => {
-                    jp.status = Status::Skip;
-                    jp.reason = format!("needs {n}, which is skipped");
-                    break;
-                }
-                Some(Status::Runtime) if jp.status == Status::Run => {
-                    jp.status = Status::Runtime;
-                    jp.reason = format!("runs only if {n} runs");
-                }
-                _ => {}
+            // A matrix is skipped only if all its instances are; a need
+            // with no planned job says nothing.
+            if !statuses.is_empty() && statuses.iter().all(|s| *s == Status::Skip) {
+                jp.status = Status::Skip;
+                jp.reason = format!("needs {n}, which is skipped");
+                break;
+            }
+            if statuses.contains(&Status::Runtime) && jp.status == Status::Run {
+                jp.status = Status::Runtime;
+                jp.reason = format!("runs only if {n} runs");
             }
         }
         if jp.status != Status::Skip {
