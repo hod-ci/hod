@@ -43,6 +43,18 @@ fn set_cookie(r: &reqwest::Response, name: &str) -> Option<String> {
         .map(|v| v.split(';').next().unwrap_or_default().to_string())
 }
 
+/// The `SameSite` of cookie `name` that `r` sets.
+fn same_site(r: &reqwest::Response, name: &str) -> Option<String> {
+    r.headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&format!("{name}=")))?
+        .split("; ")
+        .find_map(|a| a.strip_prefix("SameSite="))
+        .map(String::from)
+}
+
 fn location(r: &reqwest::Response) -> String {
     r.headers()[LOCATION].to_str().unwrap().to_string()
 }
@@ -74,6 +86,9 @@ async fn to_callback_query(
     assert_eq!(r.status(), StatusCode::SEE_OTHER, "{:?}", r.text().await);
     let port = s.url.rsplit(':').next().unwrap();
     let login_cookie = set_cookie(&r, &format!("hod_login_{port}")).unwrap();
+    // It comes back with the provider's redirect, as only a Lax cookie does.
+    let lax = same_site(&r, &format!("hod_login_{port}"));
+    assert_eq!(lax.as_deref(), Some("Lax"));
     let r = c.get(location(&r)).send().await.unwrap();
     assert!(r.status().is_redirection(), "{:?}", r.text().await);
     Returning {
@@ -107,6 +122,7 @@ async fn callback_result(s: &TestServer, r: reqwest::Response) -> Result<String,
     assert_eq!(r.status(), StatusCode::OK);
     let name = format!("hod_session_{port}");
     let session = set_cookie(&r, &name).unwrap();
+    assert_eq!(same_site(&r, &name).as_deref(), Some("Strict"));
     assert_eq!(
         set_cookie(&r, &format!("hod_login_{port}")).as_deref(),
         Some("")

@@ -96,11 +96,24 @@ pub fn login_cookie_name(public_url: &str) -> String {
     session_cookie_name(public_url).replacen("session", "login", 1)
 }
 
+/// The session cookie's `Set-Cookie`, for `max_age` seconds (0 clears
+/// it): `SameSite=Strict`, so no other site's page sends it.
+pub fn session_cookie(public_url: &str, value: &str, max_age: u64) -> axum::http::HeaderValue {
+    let name = session_cookie_name(public_url);
+    set_cookie(public_url, &name, value, max_age, "Strict")
+}
+
+/// The sign-in cookie's `Set-Cookie`, for `max_age` seconds (0 clears it):
+/// `SameSite=Lax`, as it must come back with the provider's redirect,
+/// which a `Strict` cookie doesn't.
+pub fn login_cookie(public_url: &str, value: &str, max_age: u64) -> axum::http::HeaderValue {
+    let name = login_cookie_name(public_url);
+    set_cookie(public_url, &name, value, max_age, "Lax")
+}
+
 /// A `Set-Cookie` value: `name=value` for `max_age` seconds (0 clears it),
-/// `HttpOnly`, on every path, `Secure` over https. `same_site` is `Strict`
-/// for the session; `Lax` for the sign-in cookie, which must come back
-/// with the provider's redirect.
-pub fn set_cookie(
+/// `HttpOnly`, on every path, `Secure` over https.
+fn set_cookie(
     public_url: &str,
     name: &str,
     value: &str,

@@ -16,7 +16,7 @@ use hod_store::sessions::LOGIN_CODE_LIFETIME;
 
 use super::{ApiError, ApiJson, Caller, cross_site};
 use crate::App;
-use crate::auth::{cookie, same_origin, session_cookie_name, set_cookie};
+use crate::auth::{cookie, same_origin, session_cookie, session_cookie_name};
 use crate::tokens::{self, Kind};
 
 /// A one-time code that signs a browser in: `hod ui` opens
@@ -217,11 +217,10 @@ pub(super) async fn current(
 /// 204 setting the session cookie to `value` for `max_age` seconds; 0
 /// clears it.
 fn with_cookie(app: &App, value: &str, max_age: u64) -> Response {
-    let name = session_cookie_name(&app.public_url);
     let mut r = StatusCode::NO_CONTENT.into_response();
     r.headers_mut().insert(
         header::SET_COOKIE,
-        set_cookie(&app.public_url, &name, value, max_age, "Strict"),
+        session_cookie(&app.public_url, value, max_age),
     );
     r.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

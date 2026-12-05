@@ -31,7 +31,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::admin::{cookie, login_cookie_name, session_cookie_name, set_cookie};
+use super::admin::{cookie, login_cookie, login_cookie_name, session_cookie, session_cookie_name};
 use super::{oidc, rule};
 use crate::App;
 use crate::config::{Config, GITHUB_PROVIDER};
@@ -212,11 +212,8 @@ struct Fail(&'static str);
 /// sign-in cookie cleared.
 fn failed(app: &App, code: &str) -> Response {
     let mut r = see_other(&format!("/login?error={code}"));
-    let name = login_cookie_name(&app.public_url);
-    r.headers_mut().append(
-        header::SET_COOKIE,
-        set_cookie(&app.public_url, &name, "", 0, "Lax"),
-    );
+    r.headers_mut()
+        .append(header::SET_COOKIE, login_cookie(&app.public_url, "", 0));
     r
 }
 
@@ -273,10 +270,9 @@ async fn start_inner(
         })?;
     let mut r = see_other(&url);
     let max_age = hod_store::signin::LOGIN_ATTEMPT_LIFETIME.as_secs();
-    let name = login_cookie_name(&app.public_url);
     r.headers_mut().append(
         header::SET_COOKIE,
-        set_cookie(&app.public_url, &name, &browser, max_age, "Lax"),
+        login_cookie(&app.public_url, &browser, max_age),
     );
     Ok(r)
 }
@@ -488,7 +484,7 @@ async fn callback_inner(
         return Err(Fail("server_error"));
     }
     tracing::info!(user = %user.id, provider, "signed in");
-    Ok(onward(app, &session_name, &session, &attempt.return_to))
+    Ok(onward(app, &session, &attempt.return_to))
 }
 
 /// The identity in an ID token's (and userinfo's) claims.
@@ -521,7 +517,7 @@ fn oidc_who(issuer: &str, subject: String, mut claims: Map<String, Value>) -> Wh
 }
 
 /// 200 with the session cookie and a page that moves on to `to` by itself.
-fn onward(app: &App, session_name: &str, session: &str, to: &str) -> Response {
+fn onward(app: &App, session: &str, to: &str) -> Response {
     let to = html_attr(to);
     let body = format!(
         "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=\"0;url={to}\">\
@@ -545,13 +541,9 @@ fn onward(app: &App, session_name: &str, session: &str, to: &str) -> Response {
     let max_age = app.sessions.max.as_secs();
     h.append(
         header::SET_COOKIE,
-        set_cookie(&app.public_url, session_name, session, max_age, "Strict"),
+        session_cookie(&app.public_url, session, max_age),
     );
-    let login = login_cookie_name(&app.public_url);
-    h.append(
-        header::SET_COOKIE,
-        set_cookie(&app.public_url, &login, "", 0, "Lax"),
-    );
+    h.append(header::SET_COOKIE, login_cookie(&app.public_url, "", 0));
     r
 }
 
