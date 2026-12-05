@@ -666,7 +666,7 @@ fn execute(
         dep_caches::DepCaches::default()
     };
 
-    let run = JobRun {
+    let mut run = JobRun {
         work,
         ctx,
         workspace,
@@ -674,11 +674,10 @@ fn execute(
         logs,
         upstream,
         log,
-        started: std::cell::RefCell::new(vec![false; work.steps.len()]),
         slots,
-        exports: std::cell::RefCell::new(crate::component::Exports::default()),
-        files: std::cell::RefCell::new(Vec::new()),
-        gated: std::cell::RefCell::new(vec![None; work.steps.len()]),
+        exports: crate::component::Exports::default(),
+        files: Vec::new(),
+        gated: vec![None; work.steps.len()],
     };
     let (mut reports, mut failed) = run.steps(env.as_mut(), &mut deps, outputs);
     let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
@@ -812,18 +811,16 @@ struct JobRun<'a> {
     /// The hash of the needed jobs' files, for step cache keys.
     upstream: Vec<u8>,
     log: Log<'a>,
-    /// Which steps passed their `if:` and started.
-    started: std::cell::RefCell<Vec<bool>>,
     /// Each step's component files, for the steps that run one.
     slots: Vec<Option<crate::component::Slot>>,
     /// What components exported so far.
-    exports: std::cell::RefCell<crate::component::Exports>,
+    exports: crate::component::Exports,
     /// The files components exported, each with what's in it: placed for
     /// the steps granted its secret.
-    files: std::cell::RefCell<Vec<(ir::ExportFile, secrecy::SecretString)>>,
-    /// What each step that started got: its env and component inputs, for
-    /// its post.
-    gated: std::cell::RefCell<Vec<Option<Gated>>>,
+    files: Vec<(ir::ExportFile, secrecy::SecretString)>,
+    /// What each step that passed its `if:` and started got: its env and
+    /// component inputs, for its post.
+    gated: Vec<Option<Gated>>,
 }
 
 impl JobRun<'_> {
@@ -831,7 +828,7 @@ impl JobRun<'_> {
     /// that failed the job (once one has, the others are skipped) with its
     /// reason code.
     fn steps(
-        &self,
+        &mut self,
         env: &mut dyn hod_executor::JobEnv,
         deps: &mut dep_caches::DepCaches,
         outputs: &mut BTreeMap<String, ir::OutputValue>,
@@ -859,33 +856,21 @@ impl JobRun<'_> {
                         outcome
                     }
                     Ok((step_env, inputs)) => {
-                        self.started.borrow_mut()[i] = true;
-                        self.gated.borrow_mut()[i] = Some((step_env.clone(), inputs.clone()));
+                        self.gated[i] = Some((step_env.clone(), inputs.clone()));
                         ctx.reporter.report(RunEvent::StepStarted {
                             job: job.clone(),
                             index,
                             name: step.name.clone(),
                         });
-                        let exports = self.exports.borrow();
-                        let files = self.files.borrow();
-                        run_step(
-                            work,
-                            step,
-                            &step_env,
-                            self.slots[i].as_ref().map(|s| (s, inputs.as_slice())),
-                            &exports,
-                            &files,
-                            &mut collected,
-                            false,
+                        self.run_step(
+                            i,
                             index,
+                            &step_env,
+                            &inputs,
+                            false,
+                            &mut collected,
                             env,
-                            &self.workspace,
-                            &self.outputs_dir,
-                            &self.logs,
-                            &self.upstream,
                             deps,
-                            ctx,
-                            self.log,
                         )
                     }
                 }
@@ -949,9 +934,8 @@ impl JobRun<'_> {
             if let (StepOutcome::Success, Ok(new)) = (&outcome, collected) {
                 for (f, contents) in new {
                     self.work.masker.add(contents.expose_secret());
-                    let mut files = self.files.borrow_mut();
-                    files.retain(|(g, _)| g.path != f.path);
-                    files.push((f, contents));
+                    self.files.retain(|(g, _)| g.path != f.path);
+                    self.files.push((f, contents));
                 }
             }
             if !step.id.is_empty() {
@@ -999,15 +983,14 @@ impl JobRun<'_> {
             let step = &work.steps[i];
             let index = work.steps.len() + k + 1;
             let name = format!("post: {}", step.name);
-            let gated = self.gated.borrow()[i].clone();
             let start = Instant::now();
             let wall = std::time::SystemTime::now();
             // A run cancel removed the job's containers already (signals.rs):
             // posts run after failures, timeouts and fail_fast, not then.
             let run_cancelled = ctx.opts.cancel.load(Ordering::SeqCst);
-            let outcome = match (&gated, self.started.borrow()[i]) {
+            let outcome = match &self.gated[i] {
                 _ if run_cancelled => StepOutcome::Skipped("the run was cancelled".into()),
-                (Some((step_env, inputs)), true) => {
+                Some((step_env, inputs)) => {
                     ctx.reporter.report(RunEvent::StepStarted {
                         job: job.clone(),
                         index,
@@ -1015,29 +998,18 @@ impl JobRun<'_> {
                     });
                     let mut step_env = step_env.clone();
                     step_env.push(("HOD_JOB_STATUS".into(), status.into()));
-                    let exports = self.exports.borrow();
-                    let files = self.files.borrow();
-                    run_step(
-                        work,
-                        step,
-                        &step_env,
-                        self.slots[i].as_ref().map(|s| (s, inputs.as_slice())),
-                        &exports,
-                        &files,
-                        &mut Ok(Vec::new()),
-                        true,
+                    self.run_step(
+                        i,
                         index,
+                        &step_env,
+                        inputs,
+                        true,
+                        &mut Ok(Vec::new()),
                         env,
-                        &self.workspace,
-                        &self.outputs_dir,
-                        &self.logs,
-                        &self.upstream,
                         deps,
-                        ctx,
-                        self.log,
                     )
                 }
-                _ => StepOutcome::Skipped(format!("step {} didn't run", i + 1)),
+                None => StepOutcome::Skipped(format!("step {} didn't run", i + 1)),
             };
             if !matches!(outcome, StepOutcome::Success | StepOutcome::Skipped(_))
                 && failed.is_none()
@@ -1064,10 +1036,368 @@ impl JobRun<'_> {
         (reports, failed)
     }
 
+    /// Runs step `i` (numbered `index` in reports and logs), or its
+    /// component's post, with `step_env` and the component's `inputs`.
+    /// The files its component exports go to `collected`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "what differs between a step and its post"
+    )]
+    fn run_step(
+        &self,
+        i: usize,
+        index: usize,
+        step_env: &[(String, String)],
+        inputs: &[StepInput],
+        post: bool,
+        collected: &mut Result<Vec<(ir::ExportFile, secrecy::SecretString)>, String>,
+        env: &mut dyn hod_executor::JobEnv,
+        deps: &mut dep_caches::DepCaches,
+    ) -> StepOutcome {
+        let (work, ctx, log) = (self.work, self.ctx, self.log);
+        let step = &work.steps[i];
+        let component = self.slots[i].as_ref().map(|s| (s, inputs));
+        let (exports, files) = (&self.exports, self.files.as_slice());
+        let (workspace, outputs_dir, logs) = (&self.workspace, &self.outputs_dir, &self.logs);
+        let upstream = self.upstream.as_slice();
+        // A step granted a secret sealed to its component gets none of what
+        // the pipeline could steer it with (design/components.md, section 8):
+        // only Hod's own variables, its inputs and its grants.
+        let sealed = step
+            .secrets
+            .iter()
+            .any(|g| ctx.opts.sealed.contains(&g.name));
+        // The job's env, then what components exported, then the step's own
+        // (the compiler keeps their names apart).
+        let mut user_env: Vec<(String, String)> = if sealed {
+            work.hod_env.clone()
+        } else {
+            work.env.clone()
+        };
+        let mut script = step.script.clone();
+        let mut extra: Vec<(String, String)> = if sealed {
+            Vec::new()
+        } else {
+            exports
+                .env
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        let mut timeout = step.timeout;
+        if let (Some((slot, inputs)), Some(c), true) = (component, &step.component, post) {
+            // A post sees its step's directory as the step left it.
+            extra.extend(crate::component::env(slot, inputs));
+            let p = c.post.as_option().cloned().unwrap_or_default();
+            script = crate::component::script(c, &p.entrypoint);
+            timeout = Some(Duration::from_millis(p.timeout_ms));
+        } else if let (Some((slot, inputs)), Some(c)) = (component, &step.component) {
+            if let Err(e) = crate::component::write_inputs(slot, inputs) {
+                return StepOutcome::Error(e);
+            }
+            extra.extend(crate::component::env(slot, inputs));
+            script = crate::component::script(c, &c.entrypoint);
+            if c.exports.as_option().is_some_and(|x| !x.files.is_empty()) {
+                match env.export_files_dir() {
+                    Ok(dir) => extra.push(("HOD_EXPORT_FILES".into(), dir)),
+                    Err(e) => return StepOutcome::Error(format!("exported files: {}", Chain(&e))),
+                }
+            }
+        }
+        if sealed {
+            // Only what Hod adds to it: a post's HOD_JOB_STATUS.
+            extra.extend(
+                step_env
+                    .iter()
+                    .filter(|(k, _)| k == "HOD_JOB_STATUS")
+                    .cloned(),
+            );
+        } else {
+            extra.extend(step_env.iter().cloned());
+        }
+        // PATH additions are directories in the job's container: a component
+        // in a container of its own keeps its image's PATH.
+        if !exports.path.is_empty() && !sealed && !runs_in_container(step.component.as_ref()) {
+            match env.base_path() {
+                Ok(base) => {
+                    extra.push(("PATH".into(), format!("{}:{base}", exports.path.join(":"))))
+                }
+                Err(e) => return StepOutcome::Error(format!("reading the PATH: {}", Chain(&e))),
+            }
+        }
+        for (k, v) in extra {
+            user_env.retain(|(ek, _)| *ek != k);
+            user_env.push((k, v));
+        }
+
+        let (own_outputs, own_declared, own_exports) =
+            step_outputs(component.map(|(slot, _)| slot), step, outputs_dir);
+        // A step with secrets or identity is never cached: what it did may
+        // depend on them.
+        let key = match (&step.cache_inputs, ctx.opts.use_cache && !work.fresh) {
+            // Nor is a post: it cleans up after what its step did.
+            _ if post || !step.secrets.is_empty() || !step.identities.is_empty() => None,
+            (Some(inputs), true) => {
+                // Services are part of what the step ran against.
+                let identity = match env.services_identity() {
+                    "" => env.identity().to_string(),
+                    services => format!("{}\n{services}", env.identity()),
+                };
+                // A component's files, how it runs, and the image it runs in.
+                let what = match (component, &step.component) {
+                    (Some((slot, _)), Some(c)) => format!(
+                        "component {} {} {:?} {} {}",
+                        c.origin,
+                        slot.hash,
+                        c.runs,
+                        if post { "post" } else { c.entrypoint.as_str() },
+                        env.image_identity(&c.image).unwrap_or_default()
+                    ),
+                    _ => String::new(),
+                };
+                match cache_key(
+                    &identity, step, &what, &user_env, inputs, upstream, workspace,
+                ) {
+                    Ok(k) => Some(k),
+                    Err(e) => return StepOutcome::Error(format!("step cache: {e}")),
+                }
+            }
+            _ => None,
+        };
+        if let Some(k) = &key {
+            match ctx.storage.cache_get(k) {
+                Ok(Some(entry)) => {
+                    match restore_entry(&entry, workspace, &own_outputs, own_exports.as_ref()) {
+                        Ok(()) => {
+                            log(
+                                Some(index),
+                                &format!(
+                                    "cache hit {}: skipped, files and outputs restored",
+                                    &k[..12]
+                                ),
+                                true,
+                            );
+                            return StepOutcome::Cached;
+                        }
+                        // A link in the workspace (committed, say) where the
+                        // entry's files go. The cache is only a shortcut: the
+                        // step runs, and meets the link as its own code would.
+                        // What was restored before it the step writes again.
+                        Err(Restore::Escaped(e)) => log(
+                            Some(index),
+                            &format!(
+                                "cache hit {}: not restored, {e}; running the step",
+                                &k[..12]
+                            ),
+                            true,
+                        ),
+                        Err(Restore::Failed(e)) => {
+                            return StepOutcome::Error(format!("restoring the cached step: {e}"));
+                        }
+                    }
+                }
+                Ok(None) => {}
+                // A cache that can't be read only costs time: run the step.
+                Err(e) => log(Some(index), &format!("step cache unavailable: {e}"), true),
+            }
+        }
+
+        // Dependency caches only matter to a step that runs.
+        deps.restore(ctx.storage.as_ref(), env, workspace, &mut |line| {
+            log(Some(index), line, true)
+        });
+        let mut file = LogFile::create(logs.join(format!("{index:02}.log")));
+        // A grant's git config, with the git config already there, goes out of
+        // band: it carries a token.
+        let mut secret_env = Vec::new();
+        let mut git_config = step.git_config.clone();
+        if let (false, Some(ca)) = (git_config.is_empty(), &ctx.opts.server_ca) {
+            let path = if env.can_copy() {
+                // copy_in puts the file into that directory, under its name.
+                if let Err(e) = env.copy_in(&ca.file, SERVER_CA_IN_CONTAINER) {
+                    return StepOutcome::Error(format!("the server's CA: {}", Chain(&e)));
+                }
+                let name = ca
+                    .file
+                    .file_name()
+                    .map_or_else(|| "ca.pem".into(), |n| n.to_string_lossy().into_owned());
+                format!("{SERVER_CA_IN_CONTAINER}/{name}")
+            } else {
+                ca.file.to_string_lossy().into_owned()
+            };
+            git_config.push((
+                format!("http.{}/.sslCAInfo", ca.url.trim_end_matches('/')),
+                path,
+            ));
+        }
+        if !git_config.is_empty() {
+            let (git, rest): (Vec<_>, Vec<_>) = user_env
+                .into_iter()
+                .partition(|(k, _)| k.starts_with("GIT_CONFIG_"));
+            user_env = rest;
+            secret_env = git;
+            add_git_config(&mut secret_env, &git_config);
+        }
+        if !step.secrets.is_empty() || !step.identities.is_empty() {
+            warn_of_leftovers(work, step, env, &mut |line| {
+                if let Some(warning) = file.write(&work.masker.mask(line)) {
+                    log(Some(index), &warning, true);
+                }
+                log(Some(index), line, true);
+            });
+        }
+        if !step.identities.is_empty() && runs_in_container(step.component.as_ref()) {
+            return StepOutcome::Error(
+                "a runs: container component can't be granted identity yet; use a runs: job component, or a run: step".into(),
+            );
+        }
+        let delivery = match (&ctx.opts.identities, step.identities.is_empty()) {
+            (_, true) => None,
+            (None, false) => {
+                return StepOutcome::Error("nothing here signs OIDC tokens".into());
+            }
+            (Some(source), false) => {
+                let delivered = env
+                    .identity_files()
+                    .map_err(|e| Chain(&e).to_string())
+                    .and_then(|files| {
+                        // `index` counts from 1; the IR, and the server, from 0.
+                        crate::identity::deliver(
+                            source.clone(),
+                            files,
+                            work.masker.clone(),
+                            &work.name,
+                            index.saturating_sub(1),
+                            &step.identities,
+                        )
+                    });
+                match delivered {
+                    Ok(d) => Some(d),
+                    Err(e) => return StepOutcome::Error(e),
+                }
+            }
+        };
+        if let Some(d) = &delivery {
+            user_env.retain(|(k, _)| k != "HOD_IDENTITY_TOKEN_FILE");
+            user_env.push(("HOD_IDENTITY_TOKEN_FILE".into(), d.first_path()));
+        }
+        let spec = StepSpec {
+            index,
+            script,
+            dir: step.dir.clone(),
+            env: user_env,
+            secret_env,
+            secrets: step.secrets.clone(),
+            timeout,
+            grace: ctx.opts.stop_grace,
+        };
+        let mut out = |line: &str| {
+            if let Some(warning) = file.write(&work.masker.mask(line)) {
+                log(Some(index), &warning, true);
+            }
+            log(Some(index), line, false);
+        };
+        // Files components exported for a secret this step is granted are
+        // there while it runs, and only then: in the container a `runs:
+        // container` component runs in, else in the job's environment.
+        let granted: Vec<(&str, &secrecy::SecretString)> = files
+            .iter()
+            // Matched on the file's name, which for a template's grant is the
+            // template's name for the secret, as the component knows it.
+            .filter(|(f, _)| step.secrets.iter().any(|g| g.name == f.secret))
+            .map(|(f, contents)| (f.path.as_str(), contents))
+            .collect();
+        let own_container = runs_in_container(step.component.as_ref());
+        let mut placed: Vec<String> = Vec::new();
+        for (path, contents) in granted.iter().filter(|_| !own_container) {
+            if let Err(e) = env.place_file(path, contents) {
+                for p in &placed {
+                    env.unplace_file(p);
+                }
+                return StepOutcome::Error(format!("placing {path}: {}", Chain(&e)));
+            }
+            placed.push((*path).to_string());
+        }
+        let ran = match &step.component {
+            Some(c) if own_container => {
+                env.run_component(&c.image, c.user == "root", &granted, &spec, &mut out)
+            }
+            _ => env.run(&spec, &mut out),
+        };
+        for p in &placed {
+            env.unplace_file(p);
+        }
+        if let Some(x) = step.component.as_ref().and_then(|c| c.exports.as_option())
+            && !x.files.is_empty()
+            && !post
+        {
+            if matches!(&ran, Ok(e) if e.code == 0 && !e.timed_out) {
+                let mut got = Vec::new();
+                for f in &x.files {
+                    match env.take_export_file(&f.name) {
+                        Ok(Some(v)) => got.push((f.clone(), v)),
+                        Ok(None) => {
+                            *collected = Err(format!(
+                                "the component declares the file {} in exports: files, but didn't write $HOD_EXPORT_FILES/{}",
+                                f.name, f.name
+                            ));
+                            break;
+                        }
+                        Err(e) => {
+                            *collected = Err(format!("exported file {}: {}", f.name, Chain(&e)));
+                            break;
+                        }
+                    }
+                }
+                if collected.is_ok() {
+                    *collected = Ok(got);
+                }
+            }
+            env.clear_export_files();
+        }
+        for warning in delivery
+            .map(crate::identity::Delivery::finish)
+            .unwrap_or_default()
+        {
+            let line = work.masker.mask(&warning).into_owned();
+            if let Some(warning) = file.write(&line) {
+                log(Some(index), &warning, true);
+            }
+            log(Some(index), &line, false);
+        }
+        let exit = match ran {
+            Ok(exit) => exit,
+            Err(e) => return StepOutcome::Error(Chain(&e).to_string()),
+        };
+        if exit.timed_out {
+            return StepOutcome::TimedOut;
+        }
+        let code = exit.code;
+        if code != 0 {
+            return if work.cancelled(ctx).is_some() {
+                StepOutcome::Cancelled
+            } else {
+                StepOutcome::Failure(code)
+            };
+        }
+        if let Some(k) = key {
+            store_cache(
+                ctx,
+                &k,
+                step,
+                workspace,
+                &own_outputs,
+                &own_declared,
+                own_exports.as_ref(),
+            );
+        }
+        StepOutcome::Success
+    }
+
     /// Reads the outputs `step` declares from `$HOD_OUTPUTS` into
     /// `outputs`, checking their types and sizes.
     fn read_outputs(
-        &self,
+        &mut self,
         i: usize,
         step: &StepWork,
         outputs: &mut BTreeMap<String, ir::OutputValue>,
@@ -1099,7 +1429,6 @@ impl JobRun<'_> {
         }
         if let (Some(slot), Some(c)) = (slot, &step.component) {
             self.exports
-                .borrow_mut()
                 .read(slot, c, &self.work.masker)
                 .map_err(|e| (ReasonCode::BadExport, e))?;
         }
@@ -1161,12 +1490,11 @@ impl JobRun<'_> {
     /// error; returns how. Otherwise it stores what exists.
     fn store_files(&self, strict: bool) -> Result<Option<(ReasonCode, String)>, String> {
         let (work, ctx) = (self.work, self.ctx);
-        let started = self.started.borrow();
         let ran: Vec<(usize, &StepWork)> = work
             .steps
             .iter()
             .enumerate()
-            .filter(|(i, s)| started[*i] && !s.files.is_empty())
+            .filter(|(i, s)| self.gated[*i].is_some() && !s.files.is_empty())
             .collect();
         if ran.is_empty() {
             return Ok(None);
@@ -1479,358 +1807,6 @@ fn component_inputs(step: &ir::Step) -> Vec<(String, String, ir::Template)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_step(
-    work: &JobWork,
-    step: &StepWork,
-    step_env: &[(String, String)],
-    component: Option<(&crate::component::Slot, &[StepInput])>,
-    exports: &crate::component::Exports,
-    files: &[(ir::ExportFile, secrecy::SecretString)],
-    collected: &mut Result<Vec<(ir::ExportFile, secrecy::SecretString)>, String>,
-    post: bool,
-    index: usize,
-    env: &mut dyn hod_executor::JobEnv,
-    workspace: &Path,
-    outputs_dir: &Path,
-    logs: &Path,
-    upstream: &[u8],
-    deps: &mut dep_caches::DepCaches,
-    ctx: &RunCtx,
-    log: Log<'_>,
-) -> StepOutcome {
-    // A step granted a secret sealed to its component gets none of what
-    // the pipeline could steer it with (design/components.md, section 8):
-    // only Hod's own variables, its inputs and its grants.
-    let sealed = step
-        .secrets
-        .iter()
-        .any(|g| ctx.opts.sealed.contains(&g.name));
-    // The job's env, then what components exported, then the step's own
-    // (the compiler keeps their names apart).
-    let mut user_env: Vec<(String, String)> = if sealed {
-        work.hod_env.clone()
-    } else {
-        work.env.clone()
-    };
-    let mut script = step.script.clone();
-    let mut extra: Vec<(String, String)> = if sealed {
-        Vec::new()
-    } else {
-        exports
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
-    };
-    let mut timeout = step.timeout;
-    if let (Some((slot, inputs)), Some(c), true) = (component, &step.component, post) {
-        // A post sees its step's directory as the step left it.
-        extra.extend(crate::component::env(slot, inputs));
-        let p = c.post.as_option().cloned().unwrap_or_default();
-        script = crate::component::script(c, &p.entrypoint);
-        timeout = Some(Duration::from_millis(p.timeout_ms));
-    } else if let (Some((slot, inputs)), Some(c)) = (component, &step.component) {
-        if let Err(e) = crate::component::write_inputs(slot, inputs) {
-            return StepOutcome::Error(e);
-        }
-        extra.extend(crate::component::env(slot, inputs));
-        script = crate::component::script(c, &c.entrypoint);
-        if c.exports.as_option().is_some_and(|x| !x.files.is_empty()) {
-            match env.export_files_dir() {
-                Ok(dir) => extra.push(("HOD_EXPORT_FILES".into(), dir)),
-                Err(e) => return StepOutcome::Error(format!("exported files: {}", Chain(&e))),
-            }
-        }
-    }
-    if sealed {
-        // Only what Hod adds to it: a post's HOD_JOB_STATUS.
-        extra.extend(
-            step_env
-                .iter()
-                .filter(|(k, _)| k == "HOD_JOB_STATUS")
-                .cloned(),
-        );
-    } else {
-        extra.extend(step_env.iter().cloned());
-    }
-    // PATH additions are directories in the job's container: a component
-    // in a container of its own keeps its image's PATH.
-    if !exports.path.is_empty() && !sealed && !runs_in_container(step.component.as_ref()) {
-        match env.base_path() {
-            Ok(base) => extra.push(("PATH".into(), format!("{}:{base}", exports.path.join(":")))),
-            Err(e) => return StepOutcome::Error(format!("reading the PATH: {}", Chain(&e))),
-        }
-    }
-    for (k, v) in extra {
-        user_env.retain(|(ek, _)| *ek != k);
-        user_env.push((k, v));
-    }
-
-    let (own_outputs, own_declared, own_exports) =
-        step_outputs(component.map(|(slot, _)| slot), step, outputs_dir);
-    // A step with secrets or identity is never cached: what it did may
-    // depend on them.
-    let key = match (&step.cache_inputs, ctx.opts.use_cache && !work.fresh) {
-        // Nor is a post: it cleans up after what its step did.
-        _ if post || !step.secrets.is_empty() || !step.identities.is_empty() => None,
-        (Some(inputs), true) => {
-            // Services are part of what the step ran against.
-            let identity = match env.services_identity() {
-                "" => env.identity().to_string(),
-                services => format!("{}\n{services}", env.identity()),
-            };
-            // A component's files, how it runs, and the image it runs in.
-            let what = match (component, &step.component) {
-                (Some((slot, _)), Some(c)) => format!(
-                    "component {} {} {:?} {} {}",
-                    c.origin,
-                    slot.hash,
-                    c.runs,
-                    if post { "post" } else { c.entrypoint.as_str() },
-                    env.image_identity(&c.image).unwrap_or_default()
-                ),
-                _ => String::new(),
-            };
-            match cache_key(
-                &identity, step, &what, &user_env, inputs, upstream, workspace,
-            ) {
-                Ok(k) => Some(k),
-                Err(e) => return StepOutcome::Error(format!("step cache: {e}")),
-            }
-        }
-        _ => None,
-    };
-    if let Some(k) = &key {
-        match ctx.storage.cache_get(k) {
-            Ok(Some(entry)) => {
-                match restore_entry(&entry, workspace, &own_outputs, own_exports.as_ref()) {
-                    Ok(()) => {
-                        log(
-                            Some(index),
-                            &format!(
-                                "cache hit {}: skipped, files and outputs restored",
-                                &k[..12]
-                            ),
-                            true,
-                        );
-                        return StepOutcome::Cached;
-                    }
-                    // A link in the workspace (committed, say) where the
-                    // entry's files go. The cache is only a shortcut: the
-                    // step runs, and meets the link as its own code would.
-                    // What was restored before it the step writes again.
-                    Err(Restore::Escaped(e)) => log(
-                        Some(index),
-                        &format!(
-                            "cache hit {}: not restored, {e}; running the step",
-                            &k[..12]
-                        ),
-                        true,
-                    ),
-                    Err(Restore::Failed(e)) => {
-                        return StepOutcome::Error(format!("restoring the cached step: {e}"));
-                    }
-                }
-            }
-            Ok(None) => {}
-            // A cache that can't be read only costs time: run the step.
-            Err(e) => log(Some(index), &format!("step cache unavailable: {e}"), true),
-        }
-    }
-
-    // Dependency caches only matter to a step that runs.
-    deps.restore(ctx.storage.as_ref(), env, workspace, &mut |line| {
-        log(Some(index), line, true)
-    });
-    let mut file = LogFile::create(logs.join(format!("{index:02}.log")));
-    // A grant's git config, with the git config already there, goes out of
-    // band: it carries a token.
-    let mut secret_env = Vec::new();
-    let mut git_config = step.git_config.clone();
-    if let (false, Some(ca)) = (git_config.is_empty(), &ctx.opts.server_ca) {
-        let path = if env.can_copy() {
-            // copy_in puts the file into that directory, under its name.
-            if let Err(e) = env.copy_in(&ca.file, SERVER_CA_IN_CONTAINER) {
-                return StepOutcome::Error(format!("the server's CA: {}", Chain(&e)));
-            }
-            let name = ca
-                .file
-                .file_name()
-                .map_or_else(|| "ca.pem".into(), |n| n.to_string_lossy().into_owned());
-            format!("{SERVER_CA_IN_CONTAINER}/{name}")
-        } else {
-            ca.file.to_string_lossy().into_owned()
-        };
-        git_config.push((
-            format!("http.{}/.sslCAInfo", ca.url.trim_end_matches('/')),
-            path,
-        ));
-    }
-    if !git_config.is_empty() {
-        let (git, rest): (Vec<_>, Vec<_>) = user_env
-            .into_iter()
-            .partition(|(k, _)| k.starts_with("GIT_CONFIG_"));
-        user_env = rest;
-        secret_env = git;
-        add_git_config(&mut secret_env, &git_config);
-    }
-    if !step.secrets.is_empty() || !step.identities.is_empty() {
-        warn_of_leftovers(work, step, env, &mut |line| {
-            if let Some(warning) = file.write(&work.masker.mask(line)) {
-                log(Some(index), &warning, true);
-            }
-            log(Some(index), line, true);
-        });
-    }
-    if !step.identities.is_empty() && runs_in_container(step.component.as_ref()) {
-        return StepOutcome::Error(
-            "a runs: container component can't be granted identity yet; use a runs: job component, or a run: step".into(),
-        );
-    }
-    let delivery = match (&ctx.opts.identities, step.identities.is_empty()) {
-        (_, true) => None,
-        (None, false) => {
-            return StepOutcome::Error("nothing here signs OIDC tokens".into());
-        }
-        (Some(source), false) => {
-            let delivered = env
-                .identity_files()
-                .map_err(|e| Chain(&e).to_string())
-                .and_then(|files| {
-                    // `index` counts from 1; the IR, and the server, from 0.
-                    crate::identity::deliver(
-                        source.clone(),
-                        files,
-                        work.masker.clone(),
-                        &work.name,
-                        index.saturating_sub(1),
-                        &step.identities,
-                    )
-                });
-            match delivered {
-                Ok(d) => Some(d),
-                Err(e) => return StepOutcome::Error(e),
-            }
-        }
-    };
-    if let Some(d) = &delivery {
-        user_env.retain(|(k, _)| k != "HOD_IDENTITY_TOKEN_FILE");
-        user_env.push(("HOD_IDENTITY_TOKEN_FILE".into(), d.first_path()));
-    }
-    let spec = StepSpec {
-        index,
-        script,
-        dir: step.dir.clone(),
-        env: user_env,
-        secret_env,
-        secrets: step.secrets.clone(),
-        timeout,
-        grace: ctx.opts.stop_grace,
-    };
-    let mut out = |line: &str| {
-        if let Some(warning) = file.write(&work.masker.mask(line)) {
-            log(Some(index), &warning, true);
-        }
-        log(Some(index), line, false);
-    };
-    // Files components exported for a secret this step is granted are
-    // there while it runs, and only then: in the container a `runs:
-    // container` component runs in, else in the job's environment.
-    let granted: Vec<(&str, &secrecy::SecretString)> = files
-        .iter()
-        // Matched on the file's name, which for a template's grant is the
-        // template's name for the secret, as the component knows it.
-        .filter(|(f, _)| step.secrets.iter().any(|g| g.name == f.secret))
-        .map(|(f, contents)| (f.path.as_str(), contents))
-        .collect();
-    let own_container = runs_in_container(step.component.as_ref());
-    let mut placed: Vec<String> = Vec::new();
-    for (path, contents) in granted.iter().filter(|_| !own_container) {
-        if let Err(e) = env.place_file(path, contents) {
-            for p in &placed {
-                env.unplace_file(p);
-            }
-            return StepOutcome::Error(format!("placing {path}: {}", Chain(&e)));
-        }
-        placed.push((*path).to_string());
-    }
-    let ran = match &step.component {
-        Some(c) if own_container => {
-            env.run_component(&c.image, c.user == "root", &granted, &spec, &mut out)
-        }
-        _ => env.run(&spec, &mut out),
-    };
-    for p in &placed {
-        env.unplace_file(p);
-    }
-    if let Some(x) = step.component.as_ref().and_then(|c| c.exports.as_option())
-        && !x.files.is_empty()
-        && !post
-    {
-        if matches!(&ran, Ok(e) if e.code == 0 && !e.timed_out) {
-            let mut got = Vec::new();
-            for f in &x.files {
-                match env.take_export_file(&f.name) {
-                    Ok(Some(v)) => got.push((f.clone(), v)),
-                    Ok(None) => {
-                        *collected = Err(format!(
-                            "the component declares the file {} in exports: files, but didn't write $HOD_EXPORT_FILES/{}",
-                            f.name, f.name
-                        ));
-                        break;
-                    }
-                    Err(e) => {
-                        *collected = Err(format!("exported file {}: {}", f.name, Chain(&e)));
-                        break;
-                    }
-                }
-            }
-            if collected.is_ok() {
-                *collected = Ok(got);
-            }
-        }
-        env.clear_export_files();
-    }
-    for warning in delivery
-        .map(crate::identity::Delivery::finish)
-        .unwrap_or_default()
-    {
-        let line = work.masker.mask(&warning).into_owned();
-        if let Some(warning) = file.write(&line) {
-            log(Some(index), &warning, true);
-        }
-        log(Some(index), &line, false);
-    }
-    let exit = match ran {
-        Ok(exit) => exit,
-        Err(e) => return StepOutcome::Error(Chain(&e).to_string()),
-    };
-    if exit.timed_out {
-        return StepOutcome::TimedOut;
-    }
-    let code = exit.code;
-    if code != 0 {
-        return if work.cancelled(ctx).is_some() {
-            StepOutcome::Cancelled
-        } else {
-            StepOutcome::Failure(code)
-        };
-    }
-    if let Some(k) = key {
-        store_cache(
-            ctx,
-            &k,
-            step,
-            workspace,
-            &own_outputs,
-            &own_declared,
-            own_exports.as_ref(),
-        );
-    }
-    StepOutcome::Success
 }
 
 /// Creates `dir` and its parent, readable by this user only: a job's
