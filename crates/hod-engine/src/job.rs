@@ -528,7 +528,6 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
 /// How a job ended (`None`: it succeeded), why, and its steps.
 type Executed = (Option<ReasonCode>, String, Vec<StepReport>);
 
-/// Sends a line of a job's output: for a step (1-based) or the setup.
 /// Writes a line to the job's log: a step's (or the setup's, `None`), and
 /// whether Hod itself says it rather than a program.
 type Log<'a> = &'a dyn Fn(Option<usize>, &str, bool);
@@ -1382,9 +1381,6 @@ fn step_state(
     }
 }
 
-/// Decides whether `step` runs, now that the steps before it have ended,
-/// and renders its env: `Err` with its outcome if its `if:` is false
-/// (skipped) or its `if:` or env couldn't be evaluated.
 /// A component step's input: name, type and value.
 type StepInput = (String, String, String);
 
@@ -1392,6 +1388,9 @@ type StepInput = (String, String, String);
 /// component's inputs.
 type Gated = (Vec<(String, String)>, Vec<StepInput>);
 
+/// Decides whether `step` runs, now that the steps before it have ended,
+/// and renders its env: `Err` with its outcome if its `if:` is false
+/// (skipped) or its `if:` or env couldn't be evaluated.
 fn gate(
     work: &JobWork,
     step: &StepWork,

@@ -597,7 +597,6 @@ impl RunCtx {
     }
 }
 
-/// The engine's result for a reason code: what `jobs.<name>.result` reads.
 /// One job to run on its own, as the runner does (ADR-0010). Whether it runs
 /// at all (its `if:`, the results of its needs) was decided by the caller.
 pub struct JobRequest<'a> {
