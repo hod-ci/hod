@@ -84,10 +84,6 @@ pub(super) async fn get_log(
         .into_response())
 }
 
-/// `job`'s `attempt`'s log from `offset`, and whether that reaches the end
-/// of an attempt that has ended. A running attempt's log is in the
-/// database; an ended one's moves to blob storage (logs.rs). Any server can
-/// read either.
 /// The org, job and attempt a log request names: the latest attempt
 /// unless `attempt` names another. The caller must be able to read the
 /// project.
@@ -364,9 +360,15 @@ pub(super) async fn log_state(
     })
 }
 
+/// `job`'s `attempt`'s log from `offset`, and whether that reaches the end
+/// of an attempt that has ended. A running attempt's log is in the
+/// database; an ended one's moves to blob storage (logs.rs). Any server can
+/// read either.
+///
 /// With `service`, that service's log instead of the job's; a service
 /// that hasn't written anything yet has an empty log, complete once the
 /// attempt has ended.
+///
 /// An attempt that was never assigned has an empty log, complete if
 /// `unassigned_ended`.
 pub(crate) async fn read_log(
@@ -379,14 +381,15 @@ pub(crate) async fn read_log(
     unassigned_ended: bool,
 ) -> Result<(Vec<u8>, bool), crate::Error> {
     let Some(state_now) = log_state(app, org, job, attempt, service).await? else {
-        if service.is_some() {
-            let ended = match app.store.log_state(org, job, attempt).await? {
-                Some(s) => s.ended,
-                None => unassigned_ended,
-            };
-            return Ok((Vec::new(), ended));
-        }
-        return Ok((Vec::new(), unassigned_ended));
+        // A silent service's log ends with its attempt.
+        let attempt_now = match service {
+            Some(_) => app.store.log_state(org, job, attempt).await?,
+            None => None,
+        };
+        return Ok((
+            Vec::new(),
+            attempt_now.map_or(unassigned_ended, |s| s.ended),
+        ));
     };
     if !state_now.stored {
         let data = match service {
