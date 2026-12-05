@@ -161,6 +161,32 @@ fn uses_values(src: &str) -> Vec<String> {
     out
 }
 
+/// A local component's `component.yaml`, and its directory with links
+/// followed: the directory, or component.yaml, may be a link inside the
+/// repository. `path` is component.yaml's path as written.
+fn read_component_yaml(
+    files: &dyn crate::files::Files,
+    dir: &str,
+    origin: &str,
+    path: &str,
+) -> Result<(String, String), String> {
+    let Some((real, FileKind::Dir)) = crate::files::resolve(files, dir)? else {
+        return Err(format!("there is no component at {origin}"));
+    };
+    let none = || format!("{origin} has no component.yaml");
+    let Some((file, FileKind::File | FileKind::Executable)) =
+        crate::files::resolve(files, &format!("{real}/component.yaml"))?
+    else {
+        return Err(none());
+    };
+    let bytes = files
+        .read(&file)
+        .map_err(|e| format!("reading {path}: {e}"))?
+        .ok_or_else(none)?;
+    let src = String::from_utf8(bytes).map_err(|_| format!("{path} isn't UTF-8"))?;
+    Ok((src, real))
+}
+
 /// The repository directory of a local component (`./<dir>`), normalized.
 fn local_dir(uses: &str) -> Result<String, String> {
     let Some(rest) = uses.strip_prefix("./") else {
@@ -387,39 +413,14 @@ impl Compiler<'_> {
             }
         };
         let origin = format!("./{dir}");
-        if let Some(m) = self.components.get(&origin) {
+        if let Some(m) = self.components.get(&origin).cloned() {
             if m.is_none() {
-                self.diags.add(
-                    uses.pos,
-                    format!("{what}: uses: {origin} has problems, reported in its component.yaml"),
-                );
+                self.has_problems(uses.pos, what, &origin);
             }
-            return m.clone();
+            return m;
         }
         let path = format!("{dir}/component.yaml");
-        // The directory, or component.yaml, may be a link inside the
-        // repository.
-        let src = match crate::files::resolve(self.files, &dir) {
-            Err(e) => Err(e),
-            Ok(Some((real, FileKind::Dir))) => {
-                match crate::files::resolve(self.files, &format!("{real}/component.yaml")) {
-                    Err(e) => Err(e),
-                    Ok(Some((file, FileKind::File | FileKind::Executable))) => {
-                        match self.files.read(&file) {
-                            Ok(Some(b)) => {
-                                String::from_utf8(b).map_err(|_| format!("{path} isn't UTF-8"))
-                            }
-                            Ok(None) => Err(format!("{origin} has no component.yaml")),
-                            Err(e) => Err(format!("reading {path}: {e}")),
-                        }
-                    }
-                    _ => Err(format!("{origin} has no component.yaml")),
-                }
-                .map(|src| (src, real))
-            }
-            _ => Err(format!("there is no component at {origin}")),
-        };
-        let (src, dir) = match src {
+        let (src, dir) = match read_component_yaml(self.files, &dir, &origin, &path) {
             Ok(s) => s,
             Err(e) => {
                 self.diags.add(uses.pos, format!("{what}: uses: {e}"));
@@ -433,10 +434,7 @@ impl Compiler<'_> {
             .filter(|_| self.diags.items.len() == before)
             .map(Rc::new);
         if manifest.is_none() {
-            self.diags.add(
-                uses.pos,
-                format!("{what}: uses: {origin} has problems, reported in its component.yaml"),
-            );
+            self.has_problems(uses.pos, what, &origin);
         }
         self.components.insert(origin, manifest.clone());
         manifest
@@ -558,12 +556,18 @@ impl Compiler<'_> {
         self.files = repo_files;
         let manifest = manifest.filter(|_| self.diags.items.len() == before);
         if manifest.is_none() {
-            self.diags.add(
-                uses.pos,
-                format!("{what}: uses: {text} has problems, reported in its component.yaml"),
-            );
+            self.has_problems(uses.pos, what, text);
         }
         manifest
+    }
+
+    /// The component `origin` names didn't compile: its own diagnostics
+    /// say why, in its component.yaml.
+    fn has_problems(&mut self, at: Pos, what: &str, origin: &str) {
+        self.diags.add(
+            at,
+            format!("{what}: uses: {origin} has problems, reported in its component.yaml"),
+        );
     }
 
     /// Reads the `component.yaml` being compiled.
