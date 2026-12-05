@@ -91,26 +91,17 @@ pub async fn rotate(store: &Store, keys: &Keyring) -> Result<Report, hod_store::
             )),
         }
     }
-    report.left = kek_counts(store)
-        .await?
+    // Data keys still under old keys: secrets' and published OIDC signing
+    // keys'.
+    let secrets = store.secret_kek_counts().await?;
+    let signing = store.oidc_kek_counts().await?;
+    report.left = secrets
         .into_iter()
+        .chain(signing)
         .filter(|(id, _)| *id != primary)
         .map(|(_, n)| n)
         .sum();
     Ok(report)
-}
-
-/// How many data keys each KEK wrapped: secrets' and published OIDC
-/// signing keys'.
-async fn kek_counts(store: &Store) -> Result<Vec<(String, u64)>, hod_store::Error> {
-    let mut counts = store.secret_kek_counts().await?;
-    for (id, n) in store.oidc_kek_counts().await? {
-        match counts.iter_mut().find(|(i, _)| *i == id) {
-            Some((_, m)) => *m += n,
-            None => counts.push((id, n)),
-        }
-    }
-    Ok(counts)
 }
 
 /// "1 OIDC signing key", "2 OIDC signing keys".
@@ -171,7 +162,7 @@ pub async fn check_keys(store: &Store, keys: Option<&Keyring>) -> Result<Vec<Str
         }
     }
     for old in keys.old_ids() {
-        if !warnings.iter().any(|w| w.contains(old)) {
+        if !secrets.iter().chain(&signing).any(|(id, _)| id == old) {
             warnings.push(format!(
                 "old key {old} wraps no secrets any more: remove it from secrets.old_key_files"
             ));
