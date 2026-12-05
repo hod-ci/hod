@@ -130,6 +130,44 @@ fn workflow_commands() {
     assert_eq!(outer.kind, GroupKind::Group);
 }
 
+/// The saved state, mid-output, is byte for byte what earlier versions
+/// saved, and restoring it saves it again unchanged: logs in progress
+/// survive an upgrade (the live rows' cells are the delicate part).
+/// hostile.log is left out: its cursor moves make 60 KB of blank cells.
+#[test]
+fn saved_state_is_stable() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+    let mut inputs: Vec<(String, Vec<u8>)> = [
+        "cargo-build-error.log",
+        "docker-buildx.log",
+        "go-test-fail.log",
+        "workflow-commands.log",
+    ]
+    .iter()
+    .map(|n| (n.to_string(), std::fs::read(dir.join(n)).unwrap()))
+    .collect();
+    // Wide characters, a combining mark, styles, live rows above the
+    // cursor, and a wide character overwritten through its second cell.
+    inputs.push((
+        "cells".into(),
+        "\x1b[1mbold 日本\x1b[0m e\u{301} \x1b[31mred\x1b[0m\r\n中文 x\r\n\x1b[2A\r\x1b[6Cy z"
+            .as_bytes()
+            .to_vec(),
+    ));
+    let mut s = String::new();
+    for (name, bytes) in &inputs {
+        for cut in [bytes.len() / 2, bytes.len()] {
+            let mut m = Model::new(Kind::Job);
+            m.feed(&bytes[..cut], 1, false);
+            let saved = m.save();
+            let again = Model::restore(&saved).unwrap().save();
+            assert_eq!(again, saved, "{name} cut at {cut}");
+            writeln!(s, "{name} @{cut}\n{}", String::from_utf8(saved).unwrap()).unwrap();
+        }
+    }
+    insta::assert_snapshot!(s);
+}
+
 #[test]
 fn hostile_output() {
     let out = rows("hostile.log");
