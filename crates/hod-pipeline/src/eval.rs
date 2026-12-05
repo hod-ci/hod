@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use buffa::Message;
-use hod_cel::objects_compat::{Key, Map};
+use hod_cel::objects_compat::Key;
 use hod_cel::{Activation, Evaluator, Outcome, Reflector, Value};
 use hod_proto::hod::v1 as ir;
+
+use crate::outputs::{map_value, result_value};
 
 /// A compiled, type-checked pipeline that can evaluate its expressions.
 pub struct Pipeline {
@@ -81,7 +83,7 @@ impl VarValues {
             .iter()
             .map(|(n, v)| (Key::from(n.clone()), v.clone()))
             .collect();
-        Value::Map(Map { map: Arc::new(map) })
+        map_value(map)
     }
 }
 
@@ -124,23 +126,10 @@ impl StepEval {
     fn with_steps(&self, steps: &BTreeMap<String, StepState>) -> Context {
         let map = steps
             .iter()
-            .map(|(id, s)| {
-                let step: HashMap<Key, Value> = HashMap::from([
-                    (Key::from("result"), Value::from(s.result.clone())),
-                    (Key::from("outputs"), crate::outputs::to_cel_map(&s.outputs)),
-                ]);
-                (
-                    Key::from(id.clone()),
-                    Value::Map(Map {
-                        map: Arc::new(step),
-                    }),
-                )
-            })
+            .map(|(id, s)| (Key::from(id.clone()), result_value(&s.result, &s.outputs)))
             .collect();
         let mut ctx = self.ctx.clone();
-        ctx.activation = ctx
-            .activation
-            .set("steps", Value::Map(Map { map: Arc::new(map) }));
+        ctx.activation = ctx.activation.set("steps", map_value(map));
         ctx
     }
 
@@ -435,7 +424,7 @@ impl Pipeline {
                 .iter()
                 .map(|v| (Key::from(v.key.clone()), Value::from(v.value.clone())))
                 .collect();
-            act = act.set("matrix", Value::Map(Map { map: Arc::new(map) }));
+            act = act.set("matrix", map_value(map));
         }
         // A step's expressions may read earlier steps; those are known only
         // while the job runs ([`StepEval`]).
@@ -447,15 +436,12 @@ impl Pipeline {
                     .aggregate(jobs)
                     .into_iter()
                     .map(|(name, r)| {
-                        let job: HashMap<Key, Value> = HashMap::from([
-                            (Key::from("result"), Value::from(r.result.clone())),
-                            (Key::from("outputs"), crate::outputs::to_cel_map(&r.outputs)),
-                        ]);
+                        let job = result_value(&r.result, &r.outputs);
                         results.insert(name.clone(), (r.result, r.outputs.into_keys().collect()));
-                        (Key::from(name), Value::Map(Map { map: Arc::new(job) }))
+                        (Key::from(name), job)
                     })
                     .collect();
-                act.set("jobs", Value::Map(Map { map: Arc::new(map) }))
+                act.set("jobs", map_value(map))
             }
             None => act.unknown("jobs"),
         };
@@ -481,12 +467,7 @@ impl Pipeline {
                     Err(e) => failed.push((input.name.clone(), e)),
                 }
             }
-            ctx.activation = ctx.activation.set(
-                "inputs",
-                Value::Map(Map {
-                    map: Arc::new(known),
-                }),
-            );
+            ctx.activation = ctx.activation.set("inputs", map_value(known));
             ctx.unknown_inputs = unknown;
             ctx.failed_inputs = failed;
         }

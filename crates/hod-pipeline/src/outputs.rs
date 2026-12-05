@@ -2,6 +2,7 @@
 //! the jobs that need its job read as `jobs.<job>.outputs.<name>`
 //! (design/pipeline-format.md, Outputs).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use hod_cel::Value;
@@ -141,6 +142,23 @@ pub(crate) fn to_cel_map<'a>(
         .into_iter()
         .map(|(k, v)| (Key::from(k.clone()), to_cel(v)))
         .collect();
+    map_value(map)
+}
+
+/// A step's or a job's value in CEL, `steps.<id>` and `jobs.<name>`:
+/// `{result, outputs}`.
+pub(crate) fn result_value<'a>(
+    result: &str,
+    outputs: impl IntoIterator<Item = (&'a String, &'a ir::OutputValue)>,
+) -> Value {
+    map_value(HashMap::from([
+        (Key::from("result"), Value::from(result.to_string())),
+        (Key::from("outputs"), to_cel_map(outputs)),
+    ]))
+}
+
+/// A CEL map value.
+pub(crate) fn map_value(map: HashMap<Key, Value>) -> Value {
     Value::Map(Map { map: Arc::new(map) })
 }
 

@@ -1,9 +1,8 @@
 //! `matrix:` and `runs-on`: a job's instances, and where each runs.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use hod_cel::objects_compat::{Key, Map};
+use hod_cel::objects_compat::Key;
 use hod_cel::{Activation, Evaluator, Outcome, Value};
 use hod_proto::hod::v1 as ir;
 
@@ -264,12 +263,7 @@ impl Compiler<'_> {
             .iter()
             .map(|(k, v)| (Key::from(k.clone()), Value::from(v.clone())))
             .collect();
-        let act = Activation::new().set(
-            "matrix",
-            Value::Map(Map {
-                map: Arc::new(matrix),
-            }),
-        );
+        let act = Activation::new().set("matrix", crate::outputs::map_value(matrix));
         let evaluator = self.evaluator.get_or_insert_with(Evaluator::new);
         let mut out = Vec::new();
         let mut problems = Vec::new();
