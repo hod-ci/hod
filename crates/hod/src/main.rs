@@ -454,11 +454,7 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
             None => String::new(),
         },
     };
-    let name = name
-        .strip_prefix("refs/heads/")
-        .or_else(|| name.strip_prefix("refs/tags/"))
-        .unwrap_or(&name)
-        .to_string();
+    let name = context::short_ref(&name).to_string();
     match a.event {
         EventType::Push => {
             ev.r#type = "push".into();

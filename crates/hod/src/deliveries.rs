@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 
 use crate::Result;
 use crate::api::{Api, ServerArgs};
+use crate::context::short_ref;
 use crate::output::OutputArg;
 use crate::output::{duration, table};
 
@@ -57,11 +58,7 @@ pub(crate) fn show_deliveries(deliveries: &[Delivery], now: OffsetDateTime) -> S
     let rows: Vec<[String; 6]> = deliveries
         .iter()
         .map(|d| {
-            let git_ref = d
-                .git_ref
-                .strip_prefix("refs/heads/")
-                .or_else(|| d.git_ref.strip_prefix("refs/tags/"))
-                .unwrap_or(&d.git_ref);
+            let git_ref = short_ref(&d.git_ref);
             let outcome = match (&d.run, d.reason.is_empty()) {
                 (Some(run), _) => run.clone(),
                 (None, false) => d.reason.clone(),

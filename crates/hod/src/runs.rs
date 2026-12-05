@@ -8,7 +8,7 @@ use hod_api::{RerunJobs, RerunRequest, Run, RunPage, TriggerRun};
 use time::OffsetDateTime;
 
 use crate::api::{Api, ServerArgs};
-use crate::context::Checkout;
+use crate::context::{Checkout, short_ref};
 use crate::logs::{LogsArgs, logs};
 use crate::output::OutputArg;
 use crate::output::{duration, job_state, job_why, run_state, table};
@@ -260,11 +260,7 @@ pub(crate) fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
     let rows: Vec<[String; 6]> = runs
         .iter()
         .map(|r| {
-            let git_ref = r
-                .git_ref
-                .strip_prefix("refs/heads/")
-                .or_else(|| r.git_ref.strip_prefix("refs/tags/"))
-                .unwrap_or(&r.git_ref);
+            let git_ref = short_ref(&r.git_ref);
             let took = match (r.started_at, r.finished_at) {
                 (Some(s), Some(f)) => duration(f - s),
                 (Some(s), None) => format!("{}…", duration(now - s)),
