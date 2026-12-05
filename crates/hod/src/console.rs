@@ -150,6 +150,17 @@ impl Console {
         self.paint("33", "!")
     }
 
+    /// The mark for a job that ended as `result`: a failure it was
+    /// `allowed` has its own.
+    fn job_mark(&self, result: JobResult, allowed: bool) -> String {
+        match result {
+            JobResult::Success => self.ok(),
+            JobResult::Skipped => self.skip(),
+            _ if allowed => self.allowed(),
+            _ => self.bad(),
+        }
+    }
+
     /// Prints the per-job summary after a run.
     pub(crate) fn summary(&self, report: &RunReport) {
         let _guard = self.out.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,12 +169,7 @@ impl Console {
         let mut jobs: Vec<_> = report.jobs.iter().collect();
         jobs.sort_by(|a, b| a.name.cmp(&b.name));
         for j in jobs {
-            let mark = match j.result {
-                JobResult::Success => self.ok(),
-                JobResult::Skipped => self.skip(),
-                _ if j.allowed => self.allowed(),
-                _ => self.bad(),
-            };
+            let mark = self.job_mark(j.result, j.allowed);
             let cached = j
                 .steps
                 .iter()
@@ -329,12 +335,7 @@ impl Reporter for Console {
                     &job,
                     !matches!(result, JobResult::Success | JobResult::Skipped),
                 );
-                let mark = match result {
-                    JobResult::Success => self.ok(),
-                    JobResult::Skipped => self.skip(),
-                    _ if allowed => self.allowed(),
-                    _ => self.bad(),
-                };
+                let mark = self.job_mark(result, allowed);
                 self.line(&job, &mark, &text);
             }
             RunEvent::Warning { message } => {
