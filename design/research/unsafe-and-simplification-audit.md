@@ -18,14 +18,14 @@ The other 15 crates have no unsafe code, and nothing stops it being added. No cr
 **Do these first:**
 
 1. **hod-oci `unpack` can create directories outside the unpack dir** (`crates/hod-oci/src/artifact.rs:236-272`). `create_dir_all` runs before `refuse_through_link`, so a hostile artifact with a `..` symlink chain makes empty directories above the target before it is rejected. Check first, create second; add the test case. Small. Done (5cefdee).
-2. **hod-cel module cache** (`crates/hod-cel/src/check.rs:212-252`). `Module::deserialize_file` runs any file at a predictable path as native code, and nothing checks owner, mode or symlinks. Write the cache 0600 with `create_new` + `sync_all`, refuse files not owned by the euid or world-writable, and rewrite the SAFETY comment. Mind umask 002: the existing files here are 0664, so a naive `mode & 0o022` check would recompile forever. Small.
+2. **hod-cel module cache** (`crates/hod-cel/src/check.rs:212-252`). `Module::deserialize_file` runs any file at a predictable path as native code, and nothing checks owner, mode or symlinks. Write the cache 0600 with `create_new` + `sync_all`, refuse files not owned by the euid or world-writable, and rewrite the SAFETY comment. Mind umask 002: the existing files here are 0664, so a naive `mode & 0o022` check would recompile forever. Small. Done (55e197a): opened without following links and loaded through the same file, only if owned by the euid and not world-writable.
 3. **hod-log `CSI s` never saves the cursor** (`crates/hod-log/src/perform.rs:108`). vte always passes at least one param, so `params.is_empty()` never matches; the same mistake makes the `sgr` empty-params branch dead (`sgr.rs:48-56`). Fix the guard in its own commit with a test. Small. Done (d768df5).
 4. **Lint config.** `#![forbid(unsafe_code)]` in the 15 crates without unsafe, `clippy::undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` workspace-wide, a SAFETY comment on `proxy.rs:104`. Small. Done as workspace `unsafe_code = "deny"` plus the two clippy lints, not per-crate `forbid` (e8200e1).
 5. **Process cleanup by number** (`crates/hod-executor/src/host.rs:387-413`, `docker.rs:146-162`, `docker.rs:232-238`). Stop tracking a step's process group as soon as it is empty, so `finish()` can't SIGKILL a recycled group; add the host label to the Docker `sh.hod.pid` filters so runners with the same PID on one daemon (containers are often PID 1) don't remove each other's containers. Small. Done (a89ab4a, 34e7cdc).
 
 ## 2. Unsafe Rust
 
-Status: every site below except the hod-cel module cache (check.rs) is done: the system calls go through rustix's safe wrappers (hod-executor 3549098, hod-runner 7834761, hod-server 4325059, hod-egress-guard e5b7ca5, review fixes 9325d7d), and the lints are on (e8200e1). The tables and paragraphs keep the audit's view of `047a517`.
+Status: every site below is done. The hod-cel module cache keeps its unsafe load, now checked (55e197a); the system calls go through rustix's safe wrappers (hod-executor 3549098, hod-runner 7834761, hod-server 4325059, hod-egress-guard e5b7ca5, review fixes 9325d7d), and the lints are on (e8200e1). The tables and paragraphs keep the audit's view of `047a517`.
 
 ### All sites
 
@@ -107,16 +107,20 @@ Status: done (5cefdee).
 Now: `open` builds `self.auths.get(registry)`, uses it and drops it; `tags` (181), `digest` (218), `manifest` (277), `attach` (350) and `pin_image` (431) rebuild it.
 Change: return `(Client, RegistryAuth)`; make `manifest` a free fn `(client, auth, r, media_type, want)` and update both callers (`pull`, `bundles` at 398).
 Safe because: `Auths` is immutable and every reference in a method has the same host.
+Status: skipped (about 2 lines saved, for a changed `open` signature and a free `manifest`).
 
 **H3. `Ref::parse` calls `Prefixes::repository`** — low, trivial. `crates/hod-oci/src/reference.rs:125-129` (finding cited 291; corrected).
 Change: `let repository = prefixes.repository(name).ok_or_else(|| bad(Reason::NoHost))?;`; optionally `ok_or_else` on 123-124 and inline the private `find`.
 Safe because: identical computation; tests cover all three arms.
+Status: done (df4d485).
 
 **H4. One constant for the Sigstore bundle media type** — low, trivial. `crates/hod-oci/src/signature.rs:38`, `registry.rs:21`.
 Change: keep `pub const BUNDLE_TYPE` in signature.rs (registry.rs already imports `signature::PREDICATE_TYPE`) and use or re-export it in registry.rs. Move the stray `use sha2::Digest as _;` (signature.rs:142) to the import block.
+Status: done (79ab633).
 
 **H5. `reference()` → `tagged()` / `pinned()`** — low, trivial. `crates/hod-oci/src/registry.rs:474-481`.
 Now: two `Option`s with a dead `(None, None)` arm. All 9 call sites pass exactly one `Some` (4 tags: 179, 215, 234, 348; 5 digests: 256, 300, 333, 384, 397).
+Status: done (57d856f).
 
 ### hod-log
 
@@ -130,12 +134,15 @@ Status: done (d768df5).
 Now: `struct Cell(char, u16, u8, Option<Box<str>>)`, read through `.0/.1/.3`; the `u8` width is written in five places and read only in `is_continuation`.
 Change: `struct Cell { ch, style, marks }`, `const CONTINUATION: char = '\0'`, `is_continuation` checks `ch` only.
 Safe because: no cell other than a continuation can hold `'\0'` (`print` maps controls to U+FFFD; `put` and `deserialize` treat width-0 chars as combining marks); `Cell` is never serialized directly.
+Status: done (7db7ace), with a `continuation` flag instead of `'\0'`; the saved state is pinned by a snapshot taken before (5c971f8).
 
 **L3. One `runs()` helper for `to_row` and `cells::serialize`** — medium (verifier: low), trivial. `crates/hod-log/src/lib.rs:488-503`, `636-646`.
 Same loop twice (skip continuations, merge by style, append marks). Output and saved format are byte-identical.
+Status: done (2647a34).
 
 **L4. `Cell::push_mark`** — low, trivial. `crates/hod-log/src/screen.rs:73-78`, `lib.rs:657-660`.
 Change: one method that appends a mark under `MAX_COMBINING` (move the const to lib.rs); `deserialize` gains the cap, which real saved state never hits.
+Status: skipped (about 0 lines saved; the cap it adds to `deserialize` is never hit).
 
 ### hod-cel
 
@@ -143,12 +150,15 @@ Change: one method that appends a mark under `MAX_COMBINING` (move the const to 
 Now: identical List/Map/Struct/Comprehension arms and Call recursion, including the comprehension scope push/truncate.
 Change: `fn each_child(e, scope, f: &mut dyn FnMut(&IdedExpr, &mut Vec<String>))`. Write the Call children as `c.target.as_deref().into_iter().chain(&c.args)` (target is `Option<Box<IdedExpr>>`, so the draft's `.iter().chain` doesn't compile). In `walk`, only a `Select` whose `global()` is `None` and a `changed()` call fall through to `each_child`; the special cases keep their early returns.
 Safe because: same children, same order, same scope handling; the refs.rs tests cover shadowing in comprehensions and `cel.bind`.
+Status: done (eb312fe).
 
 **C2. Use `index_of` in `walk` and `renames`** — low, trivial. `crates/hod-cel/src/refs.rs:148-152`, `261-264`.
 Change: `index_of(c, scope, |x, s| global(x, s).filter(|g| matches!(*g, "jobs"|"matrix"|"steps"|"inputs")))`; `renames` uses the same form `named_ref` already does (73-76) and keeps `c.args[1].id`.
+Status: done (0bedb82).
 
 **C3. `env_path` helper** — low, trivial. `crates/hod-cel/src/check.rs:287-306`.
 One `fn env_path(k) -> Option<PathBuf>` for the five non-empty env lookups. Same order and laziness. Also add `LOCALAPPDATA` to `cache_dir`'s doc comment.
+Status: done (01eb9a3).
 
 (The two hod-cel cache findings are in section 2.)
 
