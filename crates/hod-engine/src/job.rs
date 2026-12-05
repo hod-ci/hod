@@ -1073,19 +1073,10 @@ impl JobRun<'_> {
         outputs: &mut BTreeMap<String, ir::OutputValue>,
         own: &mut BTreeMap<String, ir::OutputValue>,
     ) -> Result<(), (ReasonCode, String)> {
-        // A component writes its outputs to a directory of the step's own;
-        // the step's `outputs:` re-declare some of them for the job.
+        // The step's `outputs:` re-declare some of a component's for the
+        // job.
         let slot = self.slots[i].as_ref();
-        let (dir, declared): (Beneath, Vec<(String, String)>) = match (slot, &step.component) {
-            (Some(slot), Some(c)) => (
-                slot.step().join("outputs"),
-                c.outputs
-                    .iter()
-                    .map(|o| (o.name.clone(), o.r#type.clone()))
-                    .collect(),
-            ),
-            _ => (Beneath::root(&self.outputs_dir), step.outputs.clone()),
-        };
+        let (dir, declared, _) = step_outputs(slot, step, &self.outputs_dir);
         for (name, ty) in &declared {
             let raw = read_raw(&dir, name)?;
             if !self.work.masker.is_empty()
@@ -1428,6 +1419,28 @@ fn gate(
 }
 
 /// Whether `c` runs in a container of its own.
+/// Where a step's outputs are, the ones it declares, and where its
+/// exports go: a component writes them to a directory of the step's own,
+/// anything else to the job's outputs directory. The cache stores what
+/// [`JobRun::read_outputs`] reads back from here.
+fn step_outputs(
+    slot: Option<&crate::component::Slot>,
+    step: &StepWork,
+    outputs_dir: &Path,
+) -> (Beneath, Vec<(String, String)>, Option<Beneath>) {
+    match (slot, &step.component) {
+        (Some(slot), Some(c)) => (
+            slot.step().join("outputs"),
+            c.outputs
+                .iter()
+                .map(|o| (o.name.clone(), o.r#type.clone()))
+                .collect(),
+            Some(slot.step().join("exports")),
+        ),
+        _ => (Beneath::root(outputs_dir), step.outputs.clone(), None),
+    }
+}
+
 fn runs_in_container(c: Option<&ir::Component>) -> bool {
     c.is_some_and(|c| c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER)
 }
@@ -1556,18 +1569,8 @@ fn run_step(
         user_env.push((k, v));
     }
 
-    // Where the step's outputs are: a component's in its own directory.
-    let (own_outputs, own_declared, own_exports) = match (component, &step.component) {
-        (Some((slot, _)), Some(c)) => (
-            slot.step().join("outputs"),
-            c.outputs
-                .iter()
-                .map(|o| (o.name.clone(), o.r#type.clone()))
-                .collect(),
-            Some(slot.step().join("exports")),
-        ),
-        _ => (Beneath::root(outputs_dir), step.outputs.clone(), None),
-    };
+    let (own_outputs, own_declared, own_exports) =
+        step_outputs(component.map(|(slot, _)| slot), step, outputs_dir);
     // A step with secrets or identity is never cached: what it did may
     // depend on them.
     let key = match (&step.cache_inputs, ctx.opts.use_cache && !work.fresh) {
