@@ -2,7 +2,6 @@
 
 use hod_api::Chain;
 use std::sync::Arc;
-use std::time::Duration;
 
 use hod_store::runners::Released;
 
@@ -102,12 +101,10 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
     {
         Ok(overdue) => {
             for o in overdue {
-                let limit = Duration::from_millis(u64::try_from(o.timeout_ms).unwrap_or(0));
+                let limit_ms = u64::try_from(o.timeout_ms).unwrap_or(0);
                 let why = format!(
                     "the job ran out of time ({})",
-                    hod_pipeline::failure::duration_text(
-                        u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)
-                    )
+                    hod_pipeline::failure::duration_text(limit_ms)
                 );
                 match advance::time_out(&app.store, o.org, o.run, o.job, o.attempt, &why).await {
                     Ok(()) => {
