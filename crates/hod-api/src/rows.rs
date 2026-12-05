@@ -157,6 +157,20 @@ impl MarkLevel {
     }
 }
 
+impl std::str::FromStr for MarkLevel {
+    type Err = String;
+
+    /// Reads [`MarkLevel::as_str`]'s name.
+    fn from_str(s: &str) -> Result<MarkLevel, String> {
+        match s {
+            "error" => Ok(MarkLevel::Error),
+            "warning" => Ok(MarkLevel::Warning),
+            "notice" => Ok(MarkLevel::Notice),
+            l => Err(format!("log mark level {l:?}")),
+        }
+    }
+}
+
 /// What a program said about a row with a workflow command
 /// (`::error file=src/a.rs,line=3::message`). The row's text is the message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +210,31 @@ pub enum GroupKind {
     /// A marker the program printed: `::group::`, GitLab's `section_start`,
     /// Buildkite's `---`, `+++` or `~~~`.
     Group,
+}
+
+impl GroupKind {
+    /// Its name, as in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GroupKind::Setup => "setup",
+            GroupKind::Step => "step",
+            GroupKind::Group => "group",
+        }
+    }
+}
+
+impl std::str::FromStr for GroupKind {
+    type Err = String;
+
+    /// Reads [`GroupKind::as_str`]'s name.
+    fn from_str(s: &str) -> Result<GroupKind, String> {
+        match s {
+            "setup" => Ok(GroupKind::Setup),
+            "step" => Ok(GroupKind::Step),
+            "group" => Ok(GroupKind::Group),
+            k => Err(format!("log group kind {k:?}")),
+        }
+    }
 }
 
 /// A foldable range of rows.

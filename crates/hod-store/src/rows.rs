@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Mutex;
 
-use hod_api::{GroupKind, LogRow, MarkLevel};
+use hod_api::{LogRow, MarkLevel};
 use hod_log::{Kind, Model, Output, Part};
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
@@ -89,6 +89,22 @@ fn log_name(service: Option<&str>) -> &str {
     service.unwrap_or("")
 }
 
+fn kind_of(service: Option<&str>) -> Kind {
+    if service.is_some() {
+        Kind::Service
+    } else {
+        Kind::Job
+    }
+}
+
+/// [`hod_log::VERSION`] as `log_models.version` stores it.
+#[allow(
+    clippy::cast_possible_wrap,
+    reason = "a version past i32::MAX would wrap negative, which the assert below refuses at compile time"
+)]
+const MODEL_VERSION: i32 = hod_log::VERSION as i32;
+const _: () = assert!(MODEL_VERSION >= 0);
+
 /// Compresses rows as a segment: JSON lines without `plain`, which comes
 /// back from the spans.
 pub fn encode(rows: &[LogRow]) -> Result<Vec<u8>> {
@@ -151,12 +167,10 @@ async fn model(
     .await?;
     let mut m = match saved {
         None => Model::new(kind),
-        Some(s) if s.version == i32::try_from(hod_log::VERSION).unwrap_or(-1) => {
-            match Model::restore(&s.state) {
-                Ok(m) => m,
-                Err(_) => return Ok(None),
-            }
-        }
+        Some(s) if s.version == MODEL_VERSION => match Model::restore(&s.state) {
+            Ok(m) => m,
+            Err(_) => return Ok(None),
+        },
         Some(_) => return Ok(None),
     };
     if m.fed() > fed {
@@ -216,23 +230,24 @@ async fn catch_up(
         .map(|r| (r.offset, r.data))
         .collect()
     };
-    let steps = if kind == Kind::Job {
-        step_starts(tx, org, *job, *attempt).await?
-    } else {
-        Vec::new()
-    };
+    let steps = step_starts(tx, org, kind, *job, *attempt).await?;
     let bytes: Vec<(u64, Vec<u8>)> = chunks.into_iter().map(|(o, d)| (from_db(o), d)).collect();
     feed_stored(m, kind, &bytes, &steps, to);
     Ok(())
 }
 
-/// Where each step's output starts in the job's log, and when it started.
+/// Where each step's output starts in the job's log, and when it started:
+/// none for a service's log, which has no steps.
 pub(crate) async fn step_starts(
     tx: &mut sqlx::PgConnection,
     org: OrgId,
+    kind: Kind,
     job: Uuid,
     attempt: i32,
 ) -> Result<Vec<(u64, u32, i64)>> {
+    if kind != Kind::Job {
+        return Ok(Vec::new());
+    }
     Ok(sqlx::query!(
         r#"SELECT idx, log_offset AS "log_offset!", started_at FROM steps
            WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log_offset IS NOT NULL
@@ -307,11 +322,7 @@ pub(crate) async fn build(
     if pieces.is_empty() {
         return Ok(None);
     }
-    let kind = if service.is_some() {
-        Kind::Service
-    } else {
-        Kind::Job
-    };
+    let kind = kind_of(service);
     let key = (job, attempt, log_name(service).to_string());
     let Some(mut m) = model(tx, org, &key, kind, fed, models).await? else {
         return Ok(None);
@@ -413,11 +424,7 @@ pub(crate) async fn save(
         .await?;
     }
     for g in &out.groups {
-        let kind = match g.kind {
-            GroupKind::Setup => "setup",
-            GroupKind::Step => "step",
-            GroupKind::Group => "group",
-        };
+        let kind = g.kind.as_str();
         sqlx::query!(
             r#"INSERT INTO log_groups (org_id, job_id, attempt, log, id, parent, kind, step, title,
                                        first_n, last_n, collapsed)
@@ -450,7 +457,7 @@ pub(crate) async fn save(
         job,
         attempt,
         log,
-        i32::try_from(hod_log::VERSION).unwrap_or(i32::MAX),
+        MODEL_VERSION,
         to_db(m.fed()),
         to_db(m.rows()),
         to_db(m.ignored()),
@@ -536,7 +543,7 @@ impl crate::Store {
             rows: from_db(r.rows),
             fed: from_db(r.fed),
             finished: r.finished,
-            other_version: r.version != i32::try_from(hod_log::VERSION).unwrap_or(-1),
+            other_version: r.version != MODEL_VERSION,
             ignored: from_db(r.ignored),
             state: r.state,
         }))
@@ -675,12 +682,7 @@ impl crate::Store {
                 Ok(hod_api::LogGroup {
                     id: u32_of(r.id),
                     parent: r.parent.map(u32_of),
-                    kind: match r.kind.as_str() {
-                        "setup" => GroupKind::Setup,
-                        "step" => GroupKind::Step,
-                        "group" => GroupKind::Group,
-                        k => return Err(Error::Corrupt(format!("log group kind {k:?}"))),
-                    },
+                    kind: crate::parse(&r.kind)?,
                     step: r.step.map(u32_of),
                     title: r.title,
                     first: from_db(r.first_n),
@@ -711,15 +713,7 @@ impl crate::Store {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|r| {
-                let level = match r.level.as_str() {
-                    "error" => MarkLevel::Error,
-                    "warning" => MarkLevel::Warning,
-                    "notice" => MarkLevel::Notice,
-                    l => return Err(Error::Corrupt(format!("log mark level {l:?}"))),
-                };
-                Ok((from_db(r.n), level))
-            })
+            .map(|r| Ok((from_db(r.n), crate::parse(&r.level)?)))
             .collect()
     }
 }
@@ -782,11 +776,7 @@ impl crate::Store {
         if finished == Some(true) || (finished.is_none() && len == 0) {
             return Ok(());
         }
-        let kind = if service.is_some() {
-            Kind::Service
-        } else {
-            Kind::Job
-        };
+        let kind = kind_of(service);
         let key = (job, attempt, log_name(service).to_string());
         let Some(mut m) = model(&mut tx, org, &key, kind, len, models).await? else {
             return Ok(());
@@ -794,11 +784,7 @@ impl crate::Store {
         if m.fed() < len
             && let Some(raw) = raw
         {
-            let steps = if kind == Kind::Job {
-                step_starts(&mut tx, org, job, attempt).await?
-            } else {
-                Vec::new()
-            };
+            let steps = step_starts(&mut tx, org, kind, job, attempt).await?;
             feed_stored(&mut m, kind, &[(0, raw.to_vec())], &steps, len);
         }
         m.finish();

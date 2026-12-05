@@ -106,3 +106,23 @@ fn repo_keys() {
         assert_eq!(repo_key(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn log_names_read_back_and_match_json() {
+    for level in [MarkLevel::Error, MarkLevel::Warning, MarkLevel::Notice] {
+        assert_eq!(level.as_str().parse::<MarkLevel>(), Ok(level));
+        assert_eq!(serde_json::to_value(level).unwrap(), level.as_str());
+    }
+    for kind in [GroupKind::Setup, GroupKind::Step, GroupKind::Group] {
+        assert_eq!(kind.as_str().parse::<GroupKind>(), Ok(kind));
+        assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+    }
+    assert_eq!(
+        "fatal".parse::<MarkLevel>(),
+        Err("log mark level \"fatal\"".to_string())
+    );
+    assert_eq!(
+        "tab".parse::<GroupKind>(),
+        Err("log group kind \"tab\"".to_string())
+    );
+}
