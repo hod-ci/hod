@@ -42,12 +42,7 @@ impl Diagnostics {
 
     #[cfg(feature = "compile")]
     pub(crate) fn add(&mut self, pos: Pos, message: impl Into<String>) {
-        self.items.push(Diagnostic {
-            line: pos.line,
-            column: pos.column,
-            message: message.into(),
-            path: self.current.clone(),
-        });
+        self.add_in(self.current.clone(), pos, message);
     }
 
     /// Like [`Self::add`], in the file `path` (`None`: the pipeline file).
@@ -112,7 +107,8 @@ impl Diagnostics {
     /// position.
     pub fn sorted(&self) -> Vec<&Diagnostic> {
         let mut items: Vec<&Diagnostic> = self.items.iter().collect();
-        items.sort_by_key(|d| (d.path.is_some(), d.path.clone(), d.line, d.column));
+        // `None`, the pipeline file, sorts first.
+        items.sort_by_key(|&d| (d.path.as_deref(), d.line, d.column));
         items
     }
 
