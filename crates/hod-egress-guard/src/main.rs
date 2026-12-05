@@ -98,30 +98,20 @@ impl State {
 }
 
 fn main() -> ExitCode {
-    if std::env::var("HOD_GUARD_PHASE").as_deref() == Ok("route") {
-        return match route() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("egress-guard: {e:#}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("egress-guard: {e}");
-            return ExitCode::FAILURE;
-        }
+    let done = if std::env::var("HOD_GUARD_PHASE").as_deref() == Ok("route") {
+        route()
+    } else {
+        // On an error the job doesn't start: Hod waits for `ready`, then
+        // reports these lines.
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(anyhow::Error::from)
+            .and_then(|rt| rt.block_on(run()))
     };
-    match rt.block_on(run()) {
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            // The job doesn't start: Hod waits for `ready`, then reports
-            // these lines.
             eprintln!("egress-guard: {e:#}");
             ExitCode::FAILURE
         }
