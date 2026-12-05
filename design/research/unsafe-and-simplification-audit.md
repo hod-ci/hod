@@ -439,15 +439,19 @@ Status: done (c133825): `server_error(what)`, generic over `Display`, for the 8 
 
 **V20. Testing: `shared_container`** — medium, small. `crates/hod-server/src/testing.rs:1187-1220`, `testing/garage.rs:69-160`, `testing/vault.rs:136-191`.
 Returns Running/Stopped/Missing; callers keep their own start/create. `docker` takes `&[String]` today.
+Status: done (4eb7aaa): `shared_container` returns `Container::{Running, Stopped, Missing}`; GitLab only checks that its container runs, so it stays. Checked by stopping each container, and then by removing Garage and Vault, before running their tests.
 
 **V21. Testing: generic `docker()`** — low (verifier lowered), small. `crates/hod-server/src/testing.rs:1239-1249`.
 `fn docker<I, S: AsRef<OsStr>>(args: I)`; drops the `Vec<String>` copies. Every call site must change together (`.into()` no longer infers).
+Status: done (838b2fd); `forgejo_container` still builds its `Vec<String>`.
 
 **V22. Testing: `app_like` for `another`/`restart`** — medium, trivial. `crates/hod-server/src/testing.rs:331-387`.
 Both also silently drop `limits`, `stream_caps` and `sign_in` that `start_opts` sets; fixing that is a separate behaviour change.
+Status: done (9a508de); `limits`, `stream_caps` and `sign_in` are still dropped, as before.
 
 **V23. Tests: `create_run` / `GitRepo::head`** — low (verifier lowered), small. `crates/hod-server/tests/it/runners.rs:290-303` and six other sites in `tests/it/`.
 Leave sign_in.rs:623 (cookie auth).
+Status: done (7edbaf5): `TestServer::create_run` for 6 sites. `GitRepo::head` skipped (0 lines saved).
 
 **V24. `rows::stream` is not async** — low, trivial. `crates/hod-server/src/api/rows.rs:202`; `.await`s at 316, 422.
 Status: skipped (no lines saved, no trap).
@@ -515,14 +519,18 @@ Status: skipped (2 lines, no trap).
 Status: done (fe89ed1).
 
 **V43. Tests: `put_new` for secrets** — low, small. `crates/hod-server/tests/it/secret_release.rs:48-73`, `secrets.rs:70-95, 256-279`.
+Status: done (006ae80).
 
 **V44. `TestForge` cleanup** — low, trivial. `crates/hod-server/src/testing.rs:630-718`.
 Delete unused `root()`, make `posted`/`ids` private (keep `unreachable`, `failures`, `delays` public), one `build(github)` constructor instead of `Arc::into_inner`.
+Status: done (473ee67): about 2 lines, kept for the unused `root()` and the public fields that shadowed their own accessors.
 
 **V45. Tests: `Runner::take` and `client_at`** — low, trivial. `crates/hod-server/tests/it/runners.rs:44-50, 119-179`.
 `take`'s doc says "until it gets a job" but syncs once.
+Status: done in part (d4eb6cb): `take` through `try_take`, with its doc fixed. `client_at` skipped (it added lines).
 
 **V46. `test_certificates` returns `paths`; `short_id`** — low, trivial. `crates/hod-server/src/testing.rs:596-620`; short-ID copies at testing.rs:928, `testing/vault.rs:45-48` (finding cited 205; corrected), `testing/gitlab.rs:77-82`.
+Status: done (fa7888f): about 1 line, kept so the UUIDv7 reason lives in one place.
 
 ### hod-runner
 
