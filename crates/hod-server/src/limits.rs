@@ -153,27 +153,28 @@ impl Default for Limits {
 /// returns how many connections fit under it: `want`, or fewer (with a
 /// warning) when the hard limit is too low.
 pub(crate) fn raise_nofile(want: usize) -> usize {
-    let mut lim = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    // `None` is unlimited.
+    let mut lim = getrlimit(Resource::Nofile);
+    let below_hard = match (lim.current, lim.maximum) {
+        (Some(soft), Some(hard)) => soft < hard,
+        (Some(_), None) => true,
+        (None, _) => false,
     };
-    // SAFETY: getrlimit writes to the struct it is given, which lives
-    // across the call.
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
-        return want;
-    }
-    if lim.rlim_cur < lim.rlim_max {
-        let raised = libc::rlimit {
-            rlim_cur: lim.rlim_max,
-            rlim_max: lim.rlim_max,
+    if below_hard {
+        let raised = Rlimit {
+            current: lim.maximum,
+            maximum: lim.maximum,
         };
-        // SAFETY: setrlimit reads the struct it is given, which lives
-        // across the call.
-        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
-            lim.rlim_cur = lim.rlim_max;
+        // Linux refuses an unlimited soft limit; the old one stays.
+        match setrlimit(Resource::Nofile, raised) {
+            Ok(()) => lim.current = lim.maximum,
+            Err(e) => tracing::debug!(error = %e, "raising the open-file limit"),
         }
     }
-    let open = usize::try_from(lim.rlim_cur).unwrap_or(usize::MAX);
+    let open = lim
+        .current
+        .map_or(usize::MAX, |c| usize::try_from(c).unwrap_or(usize::MAX));
     let fit = open.saturating_sub(RESERVED_FDS).max(1);
     if want > fit {
         tracing::warn!(

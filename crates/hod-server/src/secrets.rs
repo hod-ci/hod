@@ -434,12 +434,8 @@ pub fn load(config: &crate::Config) -> Result<Option<Keyring>, String> {
 pub fn disable_core_dumps() -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: prctl with PR_SET_DUMPABLE takes one integer argument and
-        // touches no memory of ours.
-        let r = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-        if r != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+        set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
     }
     Ok(())
 }

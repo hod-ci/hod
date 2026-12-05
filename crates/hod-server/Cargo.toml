@@ -47,12 +47,13 @@ hod-auth.workspace = true
 hod-client-ip.workspace = true
 hod-egress.workspace = true
 hod-tls.workspace = true
-libc.workspace = true
 object_store.workspace = true
 pin-project-lite.workspace = true
 # For the test helpers in testing.rs (deliver).
 reqwest = { workspace = true, features = ["json", "form"] }
 rustls.workspace = true
+# The open-file limit, and no core dumps (PR_SET_DUMPABLE).
+rustix = { workspace = true, features = ["process"] }
 rcgen = { workspace = true, optional = true }
 # Log search (rows/search).
 regex.workspace = true
