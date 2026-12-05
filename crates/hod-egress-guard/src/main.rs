@@ -38,6 +38,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, bail};
+use ipnet::Ipv4Net;
 
 /// Where the proxy listens for the job's TCP connections.
 const PROXY_PORT: u16 = 15001;
@@ -230,14 +231,16 @@ pub(crate) fn sh(args: &[&str]) -> anyhow::Result<String> {
 /// The interface on `subnet` (the job's internal network), and the
 /// guard's address there.
 fn interface_in(subnet: &str) -> anyhow::Result<(String, Ipv4Addr)> {
-    let (net, bits) = subnet
-        .split_once('/')
+    interface_on(subnet, &sh(&["ip", "-o", "-4", "addr", "show"])?)
+}
+
+/// The interface on `subnet` in `addrs`, the output of `ip -o -4 addr show`.
+fn interface_on(subnet: &str, addrs: &str) -> anyhow::Result<(String, Ipv4Addr)> {
+    let net: Ipv4Net = subnet
+        .parse()
         .with_context(|| format!("HOD_GUARD_INTERNAL {subnet:?}"))?;
-    let net: Ipv4Addr = net.parse()?;
-    let bits: u32 = bits.parse()?;
-    let mask = u32::MAX.checked_shl(32 - bits).unwrap_or(0);
     // `2: eth1    inet 172.22.0.2/16 brd ...`
-    for line in sh(&["ip", "-o", "-4", "addr", "show"])?.lines() {
+    for line in addrs.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let (Some(dev), Some(addr)) = (f.get(1), f.get(3)) else {
             continue;
@@ -249,7 +252,7 @@ fn interface_in(subnet: &str) -> anyhow::Result<(String, Ipv4Addr)> {
         else {
             continue;
         };
-        if u32::from(ip) & mask == u32::from(net) & mask {
+        if net.contains(&ip) {
             return Ok(((*dev).to_string(), ip));
         }
     }
@@ -275,4 +278,46 @@ fn upstream() -> anyhow::Result<SocketAddr> {
         .map(|ip| SocketAddr::from((ip, 53)))
         .next()
         .context("no IPv4 nameserver in /etc/resolv.conf")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ip -o -4 addr show` in a guard: loopback, a point-to-point link
+    /// (a bare address, its peer after it) and the job's network.
+    const ADDRS: &str = "\
+1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever
+2: tun0    inet 10.9.0.1 peer 10.9.0.2/32 scope global tun0\\       valid_lft forever preferred_lft forever
+3: eth1    inet 172.22.0.2/16 brd 172.22.255.255 scope global eth1\\       valid_lft forever preferred_lft forever
+";
+
+    fn on(subnet: &str) -> anyhow::Result<(String, Ipv4Addr)> {
+        interface_on(subnet, ADDRS)
+    }
+
+    #[test]
+    fn finds_the_interface_on_the_subnet() {
+        let eth1 = ("eth1".to_string(), Ipv4Addr::new(172, 22, 0, 2));
+        assert_eq!(on("172.22.0.0/16").unwrap(), eth1);
+        // Host bits in the subnet are ignored.
+        assert_eq!(on("172.22.0.5/16").unwrap(), eth1);
+        assert_eq!(
+            on("10.9.0.0/24").unwrap(),
+            ("tun0".to_string(), Ipv4Addr::new(10, 9, 0, 1))
+        );
+        // `/0` holds every address: the first line wins.
+        assert_eq!(
+            on("0.0.0.0/0").unwrap(),
+            ("lo".to_string(), Ipv4Addr::LOCALHOST)
+        );
+        assert!(on("192.168.0.0/16").is_err());
+    }
+
+    #[test]
+    fn refuses_a_subnet_that_is_not_one() {
+        for bad in ["172.22.0.0/33", "172.22.0.0", "172.22.0.0/x", "eth1/16"] {
+            assert!(on(bad).is_err(), "{bad}");
+        }
+    }
 }

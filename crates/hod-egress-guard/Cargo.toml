@@ -11,6 +11,7 @@ anyhow.workspace = true
 # DNS messages, parsed and written; not a resolver: the guard forwards
 # allowed names to its own upstream.
 hickory-proto = { version = "0.26", default-features = false, features = ["std"] }
+ipnet.workspace = true
 # Where a redirected connection was going (SO_ORIGINAL_DST).
 rustix = { workspace = true, features = ["net"] }
 serde_json.workspace = true

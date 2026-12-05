@@ -35,7 +35,8 @@ anyhow = "1.0.104"
 # OIDC and GitHub App signing, image signatures. ring is banned (deny.toml).
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 axum = "0.8.9"
-# CIDRs of trusted proxies (hod-client-ip) and of HOD_OUTBOUND_ALLOW (hod-egress).
+# CIDRs of trusted proxies (hod-client-ip), of HOD_OUTBOUND_ALLOW (hod-egress)
+# and of a job's internal network (hod-egress-guard).
 ipnet = "2.12.2"
 http = "1"
 base64 = "0.23.1"

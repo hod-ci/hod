@@ -3155,6 +3155,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "hickory-proto",
+ "ipnet",
  "rustix",
  "serde_json",
  "tokio",
