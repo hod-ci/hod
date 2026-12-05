@@ -44,14 +44,7 @@ fn granted_steps(
         .steps
         .iter()
         .enumerate()
-        .filter(|(_, s)| {
-            !s.identities.is_empty()
-                && matches!(
-                    pipeline.condition(s.condition.as_option(), &ctx),
-                    // Unknown: it reads earlier steps, so it may run.
-                    Ok(Tri::True | Tri::Unknown)
-                )
-        })
+        .filter(|(_, s)| !s.identities.is_empty() && may_run(pipeline, s, &ctx))
         .map(|(i, _)| i)
         .collect())
 }
@@ -83,7 +76,24 @@ pub(super) fn check(app: &App, job: &Job<'_>) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn from_fork(event: &hod_pipeline::ir::Event) -> bool {
+/// Whether `step` may run, for what the server knows (the event, vars, the
+/// results of the jobs it needs): its `if:` is true, or unknown because it
+/// reads earlier steps, which the job process decides when it gets there.
+/// What a step is granted goes only to steps that may run.
+pub(super) fn may_run(
+    pipeline: &hod_pipeline::Pipeline,
+    step: &hod_pipeline::ir::Step,
+    ctx: &hod_pipeline::Context,
+) -> bool {
+    matches!(
+        pipeline.condition(step.condition.as_option(), ctx),
+        Ok(Tri::True | Tri::Unknown)
+    )
+}
+
+/// Whether the run is of a pull request from a fork, whose steps get no
+/// secrets and no identity.
+pub(super) fn from_fork(event: &hod_pipeline::ir::Event) -> bool {
     event
         .pull_request
         .as_option()

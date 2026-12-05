@@ -54,12 +54,7 @@ pub(super) async fn release(
     let Some((first, _)) = grants.iter().next() else {
         return Ok(Default::default());
     };
-    if job
-        .event
-        .pull_request
-        .as_option()
-        .is_some_and(|pr| pr.from_fork)
-    {
+    if super::identity::from_fork(job.event) {
         return Err(denied(format!(
             "runs from forks get no secrets, and {}",
             granted_to(first, &grants[first], job.def)
@@ -155,12 +150,7 @@ pub(super) async fn record(app: &App, org: OrgId, releases: &[Release]) -> Resul
 fn granted(job: &Job<'_>, ctx: &Context) -> BTreeMap<String, Vec<usize>> {
     let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, step) in job.def.steps.iter().enumerate() {
-        if step.secrets.is_empty()
-            || !matches!(
-                job.pipeline.condition(step.condition.as_option(), ctx),
-                Ok(Tri::True | Tri::Unknown)
-            )
-        {
+        if step.secrets.is_empty() || !super::identity::may_run(job.pipeline, step, ctx) {
             continue;
         }
         for g in &step.secrets {
