@@ -317,7 +317,7 @@ impl TestServer {
         })
     }
 
-    /// Starts a run as the admin with `body`, as `POST /orgs/acme/runs`
+    /// Starts a run as the admin with `body`, as `POST /api/v1/orgs/acme/runs`
     /// takes it: the run, once the server has answered 201 Created.
     pub async fn create_run(&self, body: serde_json::Value) -> hod_api::Run {
         let r = hod_tls::client()
