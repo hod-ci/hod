@@ -159,10 +159,18 @@ yaml-rust2 = "0.13.0"
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_op_in_unsafe_fn = "deny"
+# System calls go through rustix's safe wrappers. Unsafe code that is still
+# needed gets `#[allow(unsafe_code, reason = "...")]` on its function, so
+# every site is one grep away.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+# Each unsafe operation says, in a SAFETY comment, why its preconditions
+# hold, one operation per block.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
 # Production code says why an Option or Result can't fail (expect), or
 # handles it; tests may unwrap (clippy.toml, and each tests/ crate's root).
 unwrap_used = "warn"

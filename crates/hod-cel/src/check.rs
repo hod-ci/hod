@@ -241,6 +241,10 @@ fn load_module_in(engine: &Engine, dir: Option<&Path>) -> Result<Module, Error> 
 const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// The module saved at `path`, marked as used, if there is a usable one.
+#[allow(
+    unsafe_code,
+    reason = "wasmtime has no safe way to load a precompiled module"
+)]
 fn load_cached(engine: &Engine, path: &Path) -> Option<Module> {
     if !path.exists() {
         return None;

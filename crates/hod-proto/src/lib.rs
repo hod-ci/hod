@@ -3,6 +3,9 @@
 //! change the protos and run `just gen`. The runner protocol is in
 //! hod-runner-proto.
 
+// The workspace's lints aren't on here (generated code); this one is.
+#![deny(unsafe_code)]
+
 #[path = "gen/mod.rs"]
 #[allow(clippy::all)]
 #[rustfmt::skip]

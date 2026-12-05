@@ -4,6 +4,9 @@
 //! The IR types they use come from hod-proto. Don't edit `src/gen/` or
 //! `src/connect/`; change the protos and run `just gen`.
 
+// The workspace's lints aren't on here (generated code); this one is.
+#![deny(unsafe_code)]
+
 #[path = "gen/mod.rs"]
 #[allow(clippy::all)]
 #[rustfmt::skip]
