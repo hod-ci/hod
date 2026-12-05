@@ -491,9 +491,7 @@ async fn ensure(
             hod_pipeline::lock::FILE
         )));
     }
-    let hex = hod_pipeline::Published::dir(&e.digest);
-    let key =
-        crate::blobs::Blobs::key(org, &format!("components/{hex}")).map_err(|e| e.to_string())?;
+    let key = artifact_key(org, &e.digest)?;
     let row = app
         .store
         .component_artifact(org, &e.digest)
@@ -553,16 +551,7 @@ async fn ensure(
                         .find_map(|b| trust.verify(b, &e.digest, std::slice::from_ref(s)).ok())
                         .map(|v| (s, v))
                 })
-                .ok_or_else(|| {
-                    refuse(format!(
-                        "not signed by {}",
-                        signers
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(" or ")
-                    ))
-                })?;
+                .ok_or_else(|| refuse(format!("not signed by {}", any_of(&signers))))?;
             Verification {
                 signer: recorded(s, &v.signer),
                 signed_at: v
@@ -586,6 +575,18 @@ async fn ensure(
     ))
 }
 
+/// The blob key of a component artifact's files.
+fn artifact_key(org: OrgId, digest: &str) -> Result<String, String> {
+    let dir = hod_pipeline::Published::dir(digest);
+    crate::blobs::Blobs::key(org, &format!("components/{dir}")).map_err(|e| e.to_string())
+}
+
+/// `signers` as a message lists them: `a or b`.
+fn any_of(signers: &[Signer]) -> String {
+    let names: Vec<String> = signers.iter().map(ToString::to_string).collect();
+    names.join(" or ")
+}
+
 /// Why the lock's entry for `written` isn't one `written` could resolve to:
 /// another repository, or a version outside its range. `hod.lock` is in
 /// the repository, so a change can edit it without touching the `uses:`
@@ -605,14 +606,16 @@ pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<St
     }
     // As `hod component update` writes it: a `v` would slip past a
     // policy block of the version.
-    if hod_oci::version::tag_version(&e.version).is_none_or(|v| v.to_string() != e.version) {
+    let Some(version) =
+        hod_oci::version::tag_version(&e.version).filter(|v| v.to_string() == e.version)
+    else {
         return Some(format!(
             "{} locks version {:?}, which isn't a version as `hod component update` writes one",
             hod_pipeline::lock::FILE,
             e.version
         ));
-    }
-    if !hod_oci::version::tag_version(&e.version).is_some_and(|v| r.range.matches(&v)) {
+    };
+    if !r.range.matches(&version) {
         return Some(format!(
             "{} locks version {}, outside {}",
             hod_pipeline::lock::FILE,
@@ -650,11 +653,7 @@ async fn store_artifact(
     a: &hod_oci::Artifact,
 ) -> Result<hod_store::components::Artifact, ComponentError> {
     let chain = |e: &dyn std::error::Error| ComponentError(hod_api::Chain(e).to_string());
-    let key = crate::blobs::Blobs::key(
-        org,
-        &format!("components/{}", hod_pipeline::Published::dir(digest)),
-    )
-    .map_err(|e| ComponentError(e.to_string()))?;
+    let key = artifact_key(org, digest).map_err(ComponentError)?;
     app.blobs
         .put(&key, a.files.clone())
         .await
@@ -796,11 +795,7 @@ async fn resolve_one(
                 .ok_or_else(|| {
                     ComponentError(format!(
                         "version {version} ({digest}) has no signature from {}",
-                        signers
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(" or ")
+                        any_of(&signers)
                     ))
                 })?;
             (v.signer, v.signed_at)
