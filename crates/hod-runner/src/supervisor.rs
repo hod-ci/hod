@@ -531,7 +531,7 @@ impl Supervisor {
         let shared = Arc::new(Shared {
             client: RwLock::new(Arc::new(session.client)),
             server: server.clone(),
-            http: hod_tls::http(Some(args.tls.client_config().map_err(anyhow::Error::msg)?))?
+            http: hod_tls::http(TLS.get().cloned())?
                 .connect_timeout(Duration::from_secs(10))
                 .build()?,
             ca_cert: args.tls.ca_cert.clone(),
