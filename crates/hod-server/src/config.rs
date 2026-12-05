@@ -649,12 +649,7 @@ impl Config {
         let secrets_key_file = env("HOD_SECRETS_KEY_FILE").map(Into::into).or(sf.key_file);
         let secrets_old_key_files: Vec<std::path::PathBuf> = match env("HOD_SECRETS_OLD_KEY_FILES")
         {
-            Some(v) => v
-                .split(',')
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .map(Into::into)
-                .collect(),
+            Some(v) => comma_list(&v),
             None => sf.old_key_files.unwrap_or_default(),
         };
         if secrets_key_file.is_none() && !secrets_old_key_files.is_empty() {
@@ -746,6 +741,15 @@ const PROXY_VARS: [&str; 6] = [
     "all_proxy",
 ];
 
+/// The items of a comma-separated setting, trimmed, without empty ones.
+fn comma_list<T: for<'a> From<&'a str>>(v: &str) -> Vec<T> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(T::from)
+        .collect()
+}
+
 /// What member-supplied repository URLs may reach beyond public
 /// addresses, from `HOD_OUTBOUND_ALLOW` (comma-separated) or the file's
 /// list.
@@ -754,12 +758,7 @@ fn outbound_allow(
     file: Option<Vec<String>>,
 ) -> Result<hod_egress::Policy, String> {
     let entries: Vec<String> = match env {
-        Some(v) => v
-            .split(',')
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .map(String::from)
-            .collect(),
+        Some(v) => comma_list(&v),
         None => file.unwrap_or_default(),
     };
     hod_egress::Policy::parse(&entries)
@@ -789,13 +788,8 @@ fn client_ip(
     header: Option<String>,
 ) -> Result<crate::client_ip::ClientIpConfig, ClientIpError> {
     use crate::client_ip::{ClientIpConfig, Source, TrustedProxies};
-    let proxies = match env_proxies {
-        Some(v) => v
-            .split(',')
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(String::from)
-            .collect(),
+    let proxies: Vec<String> = match env_proxies {
+        Some(v) => comma_list(&v),
         None => file_proxies.unwrap_or_default(),
     };
     let proxies = TrustedProxies::parse(&proxies).map_err(ClientIpError::Proxies)?;

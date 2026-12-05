@@ -104,13 +104,8 @@ pub(super) fn auth(
         }
         providers.push(provider);
     }
-    let admins = match env("HOD_AUTH_SERVER_ADMINS") {
-        Some(v) => v
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect(),
+    let admins: Vec<String> = match env("HOD_AUTH_SERVER_ADMINS") {
+        Some(v) => super::comma_list(&v),
         None => f.server_admins,
     };
     let server_admins = admins
