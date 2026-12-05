@@ -38,7 +38,7 @@ pub fn process_alive(pid: i32) -> bool {
     {
         use rustix::{io::Errno, process::Pid};
         // To kill(2), a negative ID is a group and 0 this process's own.
-        let Some(pid) = Pid::from_raw(pid).filter(|_| pid > 0) else {
+        let Some(pid) = Some(pid).filter(|&p| p > 0).and_then(Pid::from_raw) else {
             return false;
         };
         // A process this one may not signal exists all the same.

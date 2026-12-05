@@ -166,7 +166,8 @@ pub(crate) fn raise_nofile(want: usize) -> usize {
             current: lim.maximum,
             maximum: lim.maximum,
         };
-        // Linux refuses an unlimited soft limit; the old one stays.
+        // An unlimited hard limit (macOS; Linux caps it at nr_open) is
+        // refused as the soft one, and the old soft limit stays.
         match setrlimit(Resource::Nofile, raised) {
             Ok(()) => lim.current = lim.maximum,
             Err(e) => tracing::debug!(error = %e, "raising the open-file limit"),

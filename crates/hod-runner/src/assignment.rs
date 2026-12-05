@@ -1096,7 +1096,7 @@ mod tests {
     /// Whether process `pid` is still running: it exists and, where /proc
     /// tells, isn't a zombie waiting to be reaped.
     fn alive(pid: i32) -> bool {
-        let Some(p) = Pid::from_raw(pid) else {
+        let Some(p) = Some(pid).filter(|&p| p > 0).and_then(Pid::from_raw) else {
             return false;
         };
         if rustix::process::test_kill_process(p).is_err() {
