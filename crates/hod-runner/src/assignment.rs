@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, watch};
 use super::job_process::outcome;
 use super::pipe::{check_len, encode_frame, to_wire as pipe_to_wire};
 use super::supervisor::{Client, Shared};
-use super::{archive, source};
+use super::{archive, now_ms, source};
 
 /// Events are sent at least this often while a job runs.
 const FLUSH_EVERY: Duration = Duration::from_millis(500);
@@ -1041,12 +1041,6 @@ async fn read_messages(mut r: ChildStdout, tx: mpsc::Sender<Result<job_message::
             return;
         }
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

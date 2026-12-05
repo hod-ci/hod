@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use hod_engine::{
     JobRequest, Options, ReasonCode, Reporter, RunEvent, Source, StepOutcome, Storage, StorageError,
@@ -27,7 +27,7 @@ use pipe::__buffa::oneof::{storage_request, supervisor_message};
 use rp::__buffa::oneof::log_chunk;
 
 use super::pipe::{Pipe, Reply, read_frame};
-use crate::Result;
+use crate::{Result, now_ms};
 
 type Out = Pipe<Stdout>;
 
@@ -570,10 +570,4 @@ impl Reporter for Events {
 /// The engine numbers steps from 1; the protocol indexes them from 0.
 fn step_index(n: usize) -> u32 {
     u32::try_from(n.saturating_sub(1)).unwrap_or(u32::MAX)
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }

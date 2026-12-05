@@ -28,6 +28,13 @@ const VERSION: &str = match option_env!("HOD_VERSION") {
 
 type Result<T> = anyhow::Result<T>;
 
+/// Milliseconds since the Unix epoch, as job events are stamped.
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 /// Stops the process dumping core and other processes of the same user
 /// attaching to it or reading its memory (`PR_SET_DUMPABLE`): the supervisor
 /// and the job process hold the secrets released to jobs. It is reset by
