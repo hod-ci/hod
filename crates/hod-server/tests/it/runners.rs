@@ -288,16 +288,9 @@ impl Fixture {
 
     pub(crate) async fn trigger(&self) -> Run {
         let sha = self.repo.git(&["rev-parse", "HEAD"]);
-        let r = self
-            .http
-            .post(format!("{}/api/v1/orgs/acme/runs", self.s.url))
-            .bearer_auth(TEST_TOKEN)
-            .json(&json!({"repo_url": self.repo.url(), "sha": sha}))
-            .send()
+        self.s
+            .create_run(json!({"repo_url": self.repo.url(), "sha": sha}))
             .await
-            .unwrap();
-        assert_eq!(r.status(), 201);
-        r.json().await.unwrap()
     }
 
     async fn run(&self, run: &Run) -> Run {
@@ -2240,15 +2233,8 @@ async fn projects_list_their_history_and_runners_their_load() {
     // A run on another branch isn't the default branch's history.
     // (Without checking it out: the remote's HEAD names the default branch.)
     f.repo.git(&["branch", "feat"]);
-    let r = f
-        .http
-        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
-        .bearer_auth(TEST_TOKEN)
-        .json(&json!({"repo_url": f.repo.url(), "ref": "feat"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
+    f.s.create_run(json!({"repo_url": f.repo.url(), "ref": "feat"}))
+        .await;
 
     let projects = async |query: &str| -> hod_api::ProjectList {
         f.get(&format!("/api/v1/orgs/acme/projects{query}"))

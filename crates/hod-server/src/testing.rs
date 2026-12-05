@@ -317,6 +317,22 @@ impl TestServer {
         })
     }
 
+    /// Starts a run as the admin with `body`, as `POST /orgs/acme/runs`
+    /// takes it: the run, once the server has answered 201 Created.
+    pub async fn create_run(&self, body: serde_json::Value) -> hod_api::Run {
+        let r = hod_tls::client()
+            .post(format!("{}/api/v1/orgs/acme/runs", self.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status();
+        let text = r.text().await.unwrap();
+        assert_eq!(status, reqwest::StatusCode::CREATED, "{text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
     /// Moves the server's clock (Rust and Postgres) forward by `by`: leases,
     /// retries, backoff and schedules come due without waiting
     /// (design/testing.md, section 1). Real time goes on passing, so

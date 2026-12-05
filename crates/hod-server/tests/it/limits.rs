@@ -346,7 +346,7 @@ mod rates {
 
     use hod_api::Problem;
     use hod_server::limits::rate::RateLimits;
-    use hod_server::testing::{GitRepo, TEST_TOKEN, TestOptions, TestServer};
+    use hod_server::testing::{GitRepo, TestOptions, TestServer};
     use reqwest::{Method, StatusCode};
     use serde_json::json;
 
@@ -535,19 +535,8 @@ mod rates {
         let repo = GitRepo::new("rates", &[(".hod/pipeline.yaml", TWO_JOBS)]);
         let c = hod_tls::client();
         let sha = repo.git(&["rev-parse", "HEAD"]);
-        let r = c
-            .post(format!("{}/api/v1/orgs/acme/runs", s.url))
-            .bearer_auth(TEST_TOKEN)
-            .json(&json!({"repo_url": repo.url(), "sha": sha, "ref": "refs/heads/trunk"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(
-            r.status(),
-            StatusCode::CREATED,
-            "{}",
-            r.text().await.unwrap()
-        );
+        s.create_run(json!({"repo_url": repo.url(), "sha": sha, "ref": "refs/heads/trunk"}))
+            .await;
         // A runner each: a runner's next poll gives up what it didn't
         // report as running.
         let (ra, rb) = (

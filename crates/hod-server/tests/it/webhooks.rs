@@ -762,26 +762,12 @@ async fn runs_of_repositories_off_the_forge_get_no_statuses() {
     // A manual run of a repository that isn't on the forge.
     let other = GitRepo::new("off-forge", &[(".hod/pipeline.yaml", PIPELINE)]);
     let sha = other.git(&["rev-parse", "HEAD"]);
-    let r = f
-        .http
-        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
-        .bearer_auth(TEST_TOKEN)
-        .json(&json!({"repo_url": other.url(), "sha": sha}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
+    f.s.create_run(json!({"repo_url": other.url(), "sha": sha}))
+        .await;
     // A manual run of one that is gets them.
     let sha = f.repo.git(&["rev-parse", "HEAD"]);
-    let r = f
-        .http
-        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
-        .bearer_auth(TEST_TOKEN)
-        .json(&json!({"repo_url": f.forge.clone_url("hod", "app"), "sha": sha}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
+    f.s.create_run(json!({"repo_url": f.forge.clone_url("hod", "app"), "sha": sha}))
+        .await;
     f.statuses(&sha, &[("hod/build (manual)", StatusState::Pending)])
         .await;
     assert!(

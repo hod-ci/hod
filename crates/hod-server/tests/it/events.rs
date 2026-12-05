@@ -159,15 +159,8 @@ async fn streams_get_only_their_project_run_and_org() {
         )],
     );
     let sha = elsewhere.git(&["rev-parse", "HEAD"]);
-    let r = f
-        .http
-        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
-        .bearer_auth(TEST_TOKEN)
-        .json(&json!({"repo_url": elsewhere.url(), "sha": sha}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
+    f.s.create_run(json!({"repo_url": elsewhere.url(), "sha": sha}))
+        .await;
     let wait = Duration::from_millis(800);
     assert!(one_run.next_within(wait).await.is_err());
     assert!(project.next_within(wait).await.is_err());
