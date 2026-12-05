@@ -270,17 +270,7 @@ impl Store {
         .rows_affected()
             == 1;
         if found && disabled {
-            let hashes = sqlx::query_scalar!(
-                r#"SELECT token_hash AS "hash!" FROM ui_sessions WHERE user_id = $1
-                   UNION ALL
-                   SELECT token_hash FROM personal_tokens WHERE user_id = $1"#,
-                user.as_uuid()
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            for hash in hashes {
-                announce_access(&mut *tx, &AccessChange::Session(hash)).await?;
-            }
+            end_user_streams(&mut tx, user).await?;
         }
         tx.commit().await?;
         Ok(found)
@@ -300,17 +290,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if was == Some(true) && !admin {
-            let hashes = sqlx::query_scalar!(
-                r#"SELECT token_hash AS "hash!" FROM ui_sessions WHERE user_id = $1
-                   UNION ALL
-                   SELECT token_hash FROM personal_tokens WHERE user_id = $1"#,
-                user.as_uuid()
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            for hash in hashes {
-                announce_access(&mut *tx, &AccessChange::Session(hash)).await?;
-            }
+            end_user_streams(&mut tx, user).await?;
         }
         tx.commit().await?;
         Ok(was.is_some())
@@ -456,4 +436,21 @@ impl Store {
         tx.commit().await?;
         Ok(changed)
     }
+}
+
+/// Ends the streams `user`'s sessions and personal tokens opened, when
+/// `tx` commits: they are checked again (disabled, or no longer an admin).
+async fn end_user_streams(tx: &mut sqlx::PgConnection, user: UserId) -> Result<()> {
+    let hashes = sqlx::query_scalar!(
+        r#"SELECT token_hash AS "hash!" FROM ui_sessions WHERE user_id = $1
+                   UNION ALL
+                   SELECT token_hash FROM personal_tokens WHERE user_id = $1"#,
+        user.as_uuid()
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for hash in hashes {
+        announce_access(&mut *tx, &AccessChange::Session(hash)).await?;
+    }
+    Ok(())
 }
