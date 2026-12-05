@@ -78,6 +78,35 @@ pub struct RegistrationToken {
     pub configured: bool,
 }
 
+/// The columns a [`RegistrationToken`] is read from.
+struct RegistrationTokenRow {
+    id: Uuid,
+    pool: String,
+    trust: String,
+    one_time: bool,
+    expires_at: Option<OffsetDateTime>,
+    used_at: Option<OffsetDateTime>,
+    created_at: OffsetDateTime,
+    source: String,
+}
+
+impl TryFrom<RegistrationTokenRow> for RegistrationToken {
+    type Error = crate::Error;
+
+    fn try_from(r: RegistrationTokenRow) -> Result<RegistrationToken> {
+        Ok(RegistrationToken {
+            id: r.id,
+            pool: r.pool,
+            trust: parse(&r.trust)?,
+            one_time: r.one_time,
+            expires_at: r.expires_at,
+            used_at: r.used_at,
+            created_at: r.created_at,
+            configured: r.source == "config",
+        })
+    }
+}
+
 /// A registration token from the server's configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct ConfiguredToken<'a> {
@@ -254,7 +283,8 @@ impl Store {
         one_time: bool,
         expires_in: Option<Duration>,
     ) -> Result<RegistrationToken> {
-        let r = sqlx::query!(
+        let r = sqlx::query_as!(
+            RegistrationTokenRow,
             r#"INSERT INTO registration_tokens
                    (org_id, id, pool, trust, token_hash, one_time, expires_at, source)
                VALUES ($1, $2, $3, $4, $5, $6, hod_now() + $7, 'api')
@@ -269,22 +299,14 @@ impl Store {
         )
         .fetch_one(&self.pool)
         .await?;
-        Ok(RegistrationToken {
-            id: r.id,
-            pool: r.pool,
-            trust: parse(&r.trust)?,
-            one_time: r.one_time,
-            expires_at: r.expires_at,
-            used_at: r.used_at,
-            created_at: r.created_at,
-            configured: r.source == "config",
-        })
+        r.try_into()
     }
 
     /// The registration tokens of `org`, newest first. Used one-time tokens
     /// and expired tokens are listed too, until they are deleted.
     pub async fn list_registration_tokens(&self, org: OrgId) -> Result<Vec<RegistrationToken>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            RegistrationTokenRow,
             r#"SELECT id, pool, trust, one_time, expires_at, used_at, created_at, source
                FROM registration_tokens WHERE org_id = $1
                ORDER BY created_at DESC, id DESC"#,
@@ -292,20 +314,7 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(RegistrationToken {
-                    id: r.id,
-                    pool: r.pool,
-                    trust: parse(&r.trust)?,
-                    one_time: r.one_time,
-                    expires_at: r.expires_at,
-                    used_at: r.used_at,
-                    created_at: r.created_at,
-                    configured: r.source == "config",
-                })
-            })
-            .collect()
+        rows.into_iter().map(RegistrationToken::try_from).collect()
     }
 
     /// Deletes a registration token created through the API. Runners that

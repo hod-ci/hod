@@ -21,6 +21,29 @@ pub struct JobToken {
     pub push: Option<(i32, Vec<String>)>,
 }
 
+/// The columns a [`JobToken`] is read from.
+struct JobTokenRow {
+    org_id: Uuid,
+    job_id: Uuid,
+    lease_seq: i64,
+    kind: String,
+    step_idx: Option<i32>,
+    push_refs: Vec<String>,
+    run_id: Uuid,
+}
+
+impl From<JobTokenRow> for JobToken {
+    fn from(r: JobTokenRow) -> JobToken {
+        JobToken {
+            org: OrgId(r.org_id),
+            job: r.job_id,
+            run: r.run_id,
+            lease_seq: r.lease_seq,
+            push: (r.kind == "push").then(|| (r.step_idx.unwrap_or(-1), r.push_refs)),
+        }
+    }
+}
+
 /// A job and where it belongs: a queued job a runner could take, or one
 /// that has waited in the queue too long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +92,8 @@ impl Store {
     /// runner hasn't been deregistered (a suspect runner loses its jobs'
     /// secrets, identities and pushes at once).
     pub async fn job_by_token(&self, hash: &[u8]) -> Result<Option<JobToken>> {
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            JobTokenRow,
             r#"SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id
                FROM job_tokens t
                JOIN job_leases l ON l.org_id = t.org_id AND l.job_id = t.job_id
@@ -80,13 +104,7 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| JobToken {
-            org: OrgId(r.org_id),
-            job: r.job_id,
-            run: r.run_id,
-            lease_seq: r.lease_seq,
-            push: (r.kind == "push").then(|| (r.step_idx.unwrap_or(-1), r.push_refs)),
-        }))
+        Ok(row.map(JobToken::from))
     }
 
     /// The repository URL of `job`'s run.
@@ -155,7 +173,8 @@ impl Store {
     /// takes, so a runner that retries it after a lost reply hears that the
     /// job was completed. Any other use needs [`Store::job_by_token`].
     pub async fn job_by_token_for_completion(&self, hash: &[u8]) -> Result<Option<JobToken>> {
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            JobTokenRow,
             r#"SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id
                FROM job_tokens t
                JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id
@@ -164,13 +183,7 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| JobToken {
-            org: OrgId(r.org_id),
-            job: r.job_id,
-            run: r.run_id,
-            lease_seq: r.lease_seq,
-            push: (r.kind == "push").then(|| (r.step_idx.unwrap_or(-1), r.push_refs)),
-        }))
+        Ok(row.map(JobToken::from))
     }
 
     /// Forgets Hod's pushes older than a day.
