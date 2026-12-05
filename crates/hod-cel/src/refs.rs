@@ -132,67 +132,87 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
             return;
         }
     }
-    match &e.expr {
-        Expr::Select(s) => match global(&s.operand, scope) {
-            Some("vars") => add(&mut refs.vars, &s.field),
-            Some("matrix") => add(&mut refs.matrix, &s.field),
-            Some("steps") => add(&mut refs.steps, &s.field),
-            Some("inputs") => add(&mut refs.inputs, &s.field),
-            Some(_) => {
+    if let Expr::Select(s) = &e.expr
+        && let Some(g) = global(&s.operand, scope)
+    {
+        match g {
+            "vars" => add(&mut refs.vars, &s.field),
+            "matrix" => add(&mut refs.matrix, &s.field),
+            "steps" => add(&mut refs.steps, &s.field),
+            "inputs" => add(&mut refs.inputs, &s.field),
+            _ => {
                 add(&mut refs.jobs, &s.field);
                 add(&mut refs.results, &s.field);
             }
-            None => walk(&s.operand, scope, refs),
-        },
-        Expr::Call(c) => {
-            if c.func_name == "_[_]"
-                && c.args.len() == 2
-                && let Some(g @ ("jobs" | "matrix" | "steps" | "inputs")) =
-                    global(&c.args[0], scope)
-                && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
-            {
-                match g {
-                    "jobs" => {
-                        add(&mut refs.jobs, name.inner());
-                        add(&mut refs.results, name.inner());
-                    }
-                    "steps" => add(&mut refs.steps, name.inner()),
-                    "inputs" => add(&mut refs.inputs, name.inner()),
-                    _ => add(&mut refs.matrix, name.inner()),
-                }
-                return;
-            }
-            if c.func_name == "changed" && c.target.is_none() {
-                refs.patterns.extend(c.args.iter().map(|a| match &a.expr {
-                    Expr::Literal(LiteralValue::String(p)) => Some(p.inner().to_string()),
-                    _ => None,
-                }));
-            }
-            c.target.iter().for_each(|t| walk(t, scope, refs));
-            c.args.iter().for_each(|a| walk(a, scope, refs));
         }
-        Expr::List(l) => l.elements.iter().for_each(|x| walk(x, scope, refs)),
+        return;
+    }
+    if let Expr::Call(c) = &e.expr {
+        if c.func_name == "_[_]"
+            && c.args.len() == 2
+            && let Some(g @ ("jobs" | "matrix" | "steps" | "inputs")) = global(&c.args[0], scope)
+            && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
+        {
+            match g {
+                "jobs" => {
+                    add(&mut refs.jobs, name.inner());
+                    add(&mut refs.results, name.inner());
+                }
+                "steps" => add(&mut refs.steps, name.inner()),
+                "inputs" => add(&mut refs.inputs, name.inner()),
+                _ => add(&mut refs.matrix, name.inner()),
+            }
+            return;
+        }
+        if c.func_name == "changed" && c.target.is_none() {
+            refs.patterns.extend(c.args.iter().map(|a| match &a.expr {
+                Expr::Literal(LiteralValue::String(p)) => Some(p.inner().to_string()),
+                _ => None,
+            }));
+        }
+    }
+    each_child(e, scope, &mut |x, scope| walk(x, scope, refs));
+}
+
+/// Calls `f` on each child of `e`, in order, with a comprehension's
+/// variables in `scope` for the parts that see them. [`walk`] and
+/// [`rename_jobs`] both go through it, so a name is renamed exactly where
+/// it is read as a reference.
+fn each_child(
+    e: &IdedExpr,
+    scope: &mut Vec<String>,
+    f: &mut dyn FnMut(&IdedExpr, &mut Vec<String>),
+) {
+    match &e.expr {
+        Expr::Select(s) => f(&s.operand, scope),
+        Expr::Call(c) => c
+            .target
+            .as_deref()
+            .into_iter()
+            .chain(&c.args)
+            .for_each(|x| f(x, scope)),
+        Expr::List(l) => l.elements.iter().for_each(|x| f(x, scope)),
         Expr::Map(m) => m.entries.iter().for_each(|en| {
             if let EntryExpr::MapEntry(me) = &en.expr {
-                walk(&me.key, scope, refs);
-                walk(&me.value, scope, refs);
+                f(&me.key, scope);
+                f(&me.value, scope);
             }
         }),
         Expr::Struct(s) => s.entries.iter().for_each(|en| {
-            if let EntryExpr::StructField(f) = &en.expr {
-                walk(&f.value, scope, refs);
+            if let EntryExpr::StructField(field) = &en.expr {
+                f(&field.value, scope);
             }
         }),
         Expr::Comprehension(c) => {
-            walk(&c.iter_range, scope, refs);
-            walk(&c.accu_init, scope, refs);
+            f(&c.iter_range, scope);
+            f(&c.accu_init, scope);
             let depth = scope.len();
             scope.push(c.iter_var.clone());
             scope.extend(c.iter_var2.clone());
             scope.push(c.accu_var.clone());
-            walk(&c.loop_cond, scope, refs);
-            walk(&c.loop_step, scope, refs);
-            walk(&c.result, scope, refs);
+            f(&c.loop_cond, scope);
+            f(&c.loop_step, scope);
+            f(&c.result, scope);
             scope.truncate(depth);
         }
         Expr::Ident(_) | Expr::Literal(_) | Expr::Unspecified => {}
@@ -244,62 +264,34 @@ fn renames(
     rename: &dyn Fn(&str) -> Option<String>,
     edits: &mut Vec<Edit>,
 ) {
-    let go = |e: &IdedExpr, scope: &mut Vec<String>, edits: &mut Vec<Edit>| {
-        renames(e, scope, info, source, rename, edits);
-    };
-    match &e.expr {
-        Expr::Select(s) if global(&s.operand, scope) == Some("jobs") => {
-            if let Some(full) = rename(&s.field)
-                && let Some((dot, _)) = info.offset_for(e.id)
-                && let Some(end) = field_end(source, dot as usize, &s.field)
-            {
-                edits.push((dot as usize, end, format!("[{}]", quoted(&full))));
-            }
+    if let Expr::Select(s) = &e.expr
+        && global(&s.operand, scope) == Some("jobs")
+    {
+        if let Some(full) = rename(&s.field)
+            && let Some((dot, _)) = info.offset_for(e.id)
+            && let Some(end) = field_end(source, dot as usize, &s.field)
+        {
+            edits.push((dot as usize, end, format!("[{}]", quoted(&full))));
         }
-        Expr::Select(s) => go(&s.operand, scope, edits),
-        Expr::Call(c) => {
-            if c.func_name == "_[_]"
-                && c.args.len() == 2
-                && global(&c.args[0], scope) == Some("jobs")
-                && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
-            {
-                if let Some(full) = rename(name.inner())
-                    && let Some((start, stop)) = info.offset_for(c.args[1].id)
-                {
-                    // `stop` is the start of the token's last character, a quote.
-                    edits.push((start as usize, stop as usize + 1, quoted(&full)));
-                }
-                return;
-            }
-            c.target.iter().for_each(|t| go(t, scope, edits));
-            c.args.iter().for_each(|a| go(a, scope, edits));
-        }
-        Expr::List(l) => l.elements.iter().for_each(|x| go(x, scope, edits)),
-        Expr::Map(m) => m.entries.iter().for_each(|en| {
-            if let EntryExpr::MapEntry(me) = &en.expr {
-                go(&me.key, scope, edits);
-                go(&me.value, scope, edits);
-            }
-        }),
-        Expr::Struct(s) => s.entries.iter().for_each(|en| {
-            if let EntryExpr::StructField(f) = &en.expr {
-                go(&f.value, scope, edits);
-            }
-        }),
-        Expr::Comprehension(c) => {
-            go(&c.iter_range, scope, edits);
-            go(&c.accu_init, scope, edits);
-            let depth = scope.len();
-            scope.push(c.iter_var.clone());
-            scope.extend(c.iter_var2.clone());
-            scope.push(c.accu_var.clone());
-            go(&c.loop_cond, scope, edits);
-            go(&c.loop_step, scope, edits);
-            go(&c.result, scope, edits);
-            scope.truncate(depth);
-        }
-        Expr::Ident(_) | Expr::Literal(_) | Expr::Unspecified => {}
+        return;
     }
+    if let Expr::Call(c) = &e.expr
+        && c.func_name == "_[_]"
+        && c.args.len() == 2
+        && global(&c.args[0], scope) == Some("jobs")
+        && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
+    {
+        if let Some(full) = rename(name.inner())
+            && let Some((start, stop)) = info.offset_for(c.args[1].id)
+        {
+            // `stop` is the start of the token's last character, a quote.
+            edits.push((start as usize, stop as usize + 1, quoted(&full)));
+        }
+        return;
+    }
+    each_child(e, scope, &mut |x, scope| {
+        renames(x, scope, info, source, rename, edits);
+    });
 }
 
 /// Where the field after the `.` at `dot` ends: past whitespace, then the
