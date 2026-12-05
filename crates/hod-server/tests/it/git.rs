@@ -475,3 +475,64 @@ async fn fetches_a_group_file_through_a_link_to_its_own_directory() {
         Some(test.as_bytes().to_vec())
     );
 }
+
+/// The git proxy sends the forge's credential only for a repository under
+/// the credential's URL, at a `/`: one owner's credential (`…/acme`) doesn't
+/// cover another owner whose name starts the same (`…/acme-evil/…`).
+#[tokio::test]
+async fn the_proxy_sends_a_credential_only_under_its_url() {
+    use hod_server::testing::{TestForge, TestOptions, TestServer};
+    use serde_json::json;
+
+    use crate::runners::Runner;
+
+    let forge = TestForge::new();
+    let Some(s) = TestServer::start_opts(TestOptions {
+        forge: Some(forge.clone()),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n";
+    let repo = forge.repo("acme-evil", "app", &[(".hod/pipeline.yaml", pipeline)]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    s.create_run(json!({
+        "repo_url": forge.clone_url("acme-evil", "app"),
+        "sha": sha,
+        "ref": "refs/heads/trunk",
+    }))
+    .await;
+    let job = Runner::register(&s, &[]).await.take().await;
+    let refs = async || {
+        let r = hod_tls::client()
+            .get(format!(
+                "{}/git/{}/info/refs?service=git-upload-pack",
+                s.url, job.job_id
+            ))
+            .bearer_auth(&job.job_token)
+            .send()
+            .await
+            .unwrap();
+        (r.status(), r.text().await.unwrap())
+    };
+    const REFUSED: &str = "the job's repository isn't on the server's forge";
+    let owner_url = |owner: &str| {
+        let url = forge.clone_url(owner, "app");
+        url.strip_suffix("/app.git").unwrap().to_string()
+    };
+
+    // The forge's own credential, and the owner's: on past the check (the
+    // file:// upstream then fails).
+    for auth_url in [None, Some(owner_url("acme-evil"))] {
+        *forge.auth_url.lock().unwrap() = auth_url.clone();
+        let (status, body) = refs().await;
+        assert!(!body.contains(REFUSED), "{auth_url:?}: {status} {body}");
+    }
+    // Another owner's whose name is a prefix of this one's: refused.
+    *forge.auth_url.lock().unwrap() = Some(owner_url("acme"));
+    let (status, body) = refs().await;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains(REFUSED), "{body}");
+}

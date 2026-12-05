@@ -666,6 +666,9 @@ pub struct TestForge {
     pub failures: Mutex<Vec<StatusError>>,
     /// How long posts take to answer, first to last; then at once.
     pub delays: Mutex<Vec<std::time::Duration>>,
+    /// While set, the URL its git credential covers, instead of the
+    /// forge's own: one owner's, as GitHub's installation tokens do.
+    pub auth_url: Mutex<Option<String>>,
 }
 
 impl TestForge {
@@ -705,6 +708,7 @@ impl TestForge {
             unreachable: std::sync::atomic::AtomicBool::new(false),
             failures: Mutex::new(Vec::new()),
             delays: Mutex::new(Vec::new()),
+            auth_url: Mutex::new(None),
         })
     }
 
@@ -780,7 +784,15 @@ impl Forge for TestForge {
         &'a self,
         repo: &'a RepoRef,
     ) -> BoxFuture<'a, Result<Option<hod_forge::GitAuth>, StatusError>> {
-        self.forgejo.git_auth(repo)
+        match crate::lock(&self.auth_url).clone() {
+            Some(url) => Box::pin(async move {
+                Ok(Some(hod_forge::GitAuth {
+                    url,
+                    authorization: "token test".into(),
+                }))
+            }),
+            None => self.forgejo.git_auth(repo),
+        }
     }
 
     fn set_status<'a>(
