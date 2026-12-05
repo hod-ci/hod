@@ -625,7 +625,7 @@ pub const TEST_WEBHOOK_SECRET: &str = "test-webhook-secret-0123456789abcdef";
 
 /// A forge for server tests: webhooks are parsed and signed as Forgejo's
 /// ([`TestForge::new`]) or GitHub's ([`TestForge::github`]), its
-/// repositories are local `file://` ones under [`TestForge::root`], and the
+/// repositories are local `file://` ones in a directory of its own, and the
 /// statuses it is sent are recorded.
 pub struct TestForge {
     forgejo: Forgejo,
@@ -634,10 +634,10 @@ pub struct TestForge {
     root: PathBuf,
     url: String,
     /// Statuses posted, in order: repository, commit, status.
-    pub posted: Mutex<Vec<(String, String, CommitStatus)>>,
+    posted: Mutex<Vec<(String, String, CommitStatus)>>,
     /// For each post, in order: the ID of the post it updates, if any, and
     /// the ID it returned (GitHub's check runs: new IDs from 1).
-    pub ids: Mutex<Vec<(Option<String>, Option<String>)>>,
+    ids: Mutex<Vec<(Option<String>, Option<String>)>>,
     /// While set, its probe fails as an unreachable forge's does.
     pub unreachable: std::sync::atomic::AtomicBool,
     /// Errors to answer posts with, first to last, before accepting them.
@@ -649,12 +649,33 @@ pub struct TestForge {
 impl TestForge {
     /// A forge with an empty directory for repositories.
     pub fn new() -> Arc<TestForge> {
+        TestForge::build(None)
+    }
+
+    /// A forge whose webhooks are GitHub's, signed with
+    /// [`TEST_WEBHOOK_SECRET`], and whose posts return check run IDs.
+    pub fn github() -> Arc<TestForge> {
+        let github = hod_forge::GitHub::new(&hod_forge::GitHubApp {
+            client_secret: None,
+            app_id: "1".into(),
+            client_id: "Iv1.test".into(),
+            private_key: TEST_GITHUB_KEY.into(),
+            webhook_secret: TEST_WEBHOOK_SECRET.into(),
+            url: "https://github.com".into(),
+        })
+        .unwrap();
+        TestForge::build(Some(github))
+    }
+
+    /// A forge with an empty directory for repositories, whose webhooks are
+    /// `github`'s if given, else Forgejo's.
+    fn build(github: Option<hod_forge::GitHub>) -> Arc<TestForge> {
         let root = std::env::temp_dir().join(format!("hod-forge-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         let url = format!("file://{}", root.display());
         Arc::new(TestForge {
             forgejo: Forgejo::new(&url, "token", TEST_WEBHOOK_SECRET),
-            github: None,
+            github,
             root,
             url,
             posted: Mutex::new(Vec::new()),
@@ -665,35 +686,12 @@ impl TestForge {
         })
     }
 
-    /// A forge whose webhooks are GitHub's, signed with
-    /// [`TEST_WEBHOOK_SECRET`], and whose posts return check run IDs.
-    pub fn github() -> Arc<TestForge> {
-        let mut forge = Arc::into_inner(TestForge::new()).unwrap();
-        forge.github = Some(
-            hod_forge::GitHub::new(&hod_forge::GitHubApp {
-                client_secret: None,
-                app_id: "1".into(),
-                client_id: "Iv1.test".into(),
-                private_key: TEST_GITHUB_KEY.into(),
-                webhook_secret: TEST_WEBHOOK_SECRET.into(),
-                url: "https://github.com".into(),
-            })
-            .unwrap(),
-        );
-        Arc::new(forge)
-    }
-
     /// The webhooks it parses: GitHub's or Forgejo's.
     fn hooks(&self) -> &dyn Forge {
         match &self.github {
             Some(g) => g,
             None => &self.forgejo,
         }
-    }
-
-    /// Where its repositories are.
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     /// A repository `owner/name` on it, like [`GitRepo::new`].
