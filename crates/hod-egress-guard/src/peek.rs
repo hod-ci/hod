@@ -26,16 +26,11 @@ pub fn sni(buf: &[u8]) -> Peek {
     if buf.len() < 5 + len {
         return Peek::More;
     }
-    let hs = &buf[5..5 + len];
-    // Handshake: type 1 (ClientHello), 3-byte length, version, random.
-    let mut r = Reader(hs);
-    let Some(1) = r.u8() else {
-        return Peek::NoName;
-    };
-    if r.skip(3 + 2 + 32).is_none() {
-        return Peek::NoName;
-    }
     let name = (|| {
+        // Handshake: type 1 (ClientHello), 3-byte length, version, random.
+        let mut r = Reader(&buf[5..5 + len]);
+        (r.u8()? == 1).then_some(())?;
+        r.skip(3 + 2 + 32)?;
         let session = usize::from(r.u8()?);
         r.skip(session)?;
         let suites = usize::from(r.u16()?);
@@ -160,6 +155,12 @@ mod tests {
         assert_eq!(sni(&h[..h.len() - 1]), Peek::More);
         assert_eq!(sni(&hello(None)), Peek::NoName);
         assert_eq!(sni(b"GET / HTTP/1.1\r\n"), Peek::NoName);
+        // A whole record whose handshake isn't a ClientHello (here a
+        // ServerHello), or is too short for one.
+        let mut server = h.clone();
+        server[5] = 2;
+        assert_eq!(sni(&server), Peek::NoName);
+        assert_eq!(sni(&[22, 3, 1, 0, 4, 1, 0, 0, 0]), Peek::NoName);
     }
 
     #[test]
