@@ -682,7 +682,7 @@ impl Executor for Docker {
                 "docker: true isn't allowed on this runner (hod runner start --allow-docker)",
             ));
         }
-        let mut id = self.image_id(&job.image, log)?;
+        let id = self.image_id(&job.image, log)?;
         let service_ids = self.pull_services(job, log)?;
         let mut images = Vec::new();
         for image in &job.images {
@@ -690,25 +690,40 @@ impl Executor for Docker {
         }
         self.remove_leftovers(&job.name);
         let mut res = Resources::default();
-        if let Some(g) = &job.guard
-            && let Err(e) = self.start_gateway(job, g, &mut res.gateway, log)
-        {
-            res.remove(self);
-            return Err(e);
-        }
-        let mut daemon = None;
-        if job.docker {
-            match self
-                .start_daemon(job, &mut res, log)
-                .and_then(|dind_id| Ok((dind_id.clone(), self.cli_volume(&dind_id)?)))
-            {
-                Ok(d) => daemon = Some(d),
-                Err(e) => {
-                    res.remove(self);
-                    return Err(e);
-                }
+        match self.start_in(job, &mut res, id, &service_ids, images, log) {
+            Ok(container) => Ok(Box::new(container)),
+            Err(e) => {
+                self.remove_job(&job.name, &mut res);
+                Err(e)
             }
         }
+    }
+}
+
+impl Docker {
+    /// Starts `job`'s container and what it needs: its guard, Docker
+    /// daemon, network and services, each recorded in `res` as it is
+    /// made, so that [`Docker::remove_job`] removes them if a later one
+    /// fails.
+    fn start_in(
+        &self,
+        job: &JobSpec,
+        res: &mut Resources,
+        mut id: String,
+        service_ids: &[String],
+        images: Vec<(String, String)>,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<Container, Error> {
+        if let Some(g) = &job.guard {
+            self.start_gateway(job, g, &mut res.gateway, log)?;
+        }
+        let daemon = if job.docker {
+            let dind_id = self.start_daemon(job, res, log)?;
+            let cli = self.cli_volume(&dind_id)?;
+            Some((dind_id, cli))
+        } else {
+            None
+        };
         let workspace = format!("{}:{WORKSPACE}", job.workspace.display());
         let mut args: Vec<String> = vec![
             "run".into(),
@@ -786,13 +801,7 @@ impl Executor for Docker {
             id = format!("{id}+{dind_id}");
         } else if !job.services.is_empty() {
             // The job container owns the namespace the services join.
-            match self.job_network(job, &mut res) {
-                Ok(network) => args.extend(["--network".into(), network]),
-                Err(e) => {
-                    res.remove(self);
-                    return Err(e);
-                }
-            }
+            args.extend(["--network".into(), self.job_network(job, res)?]);
             args.extend(services::add_hosts(job));
         } else if let Some(gw) = &res.gateway {
             args.extend(["--network".into(), gw.internal.clone()]);
@@ -810,31 +819,22 @@ impl Executor for Docker {
             "-c".into(),
             "trap 'exit 0' TERM; while :; do sleep 3600 & wait; done".into(),
         ]);
-        if let Err(e) = self.output(&args) {
-            let _ = self.output(&["rm", "--force", "--volumes", &job.name]);
-            res.remove(self);
-            return Err(e.context(format!("starting a container from {}", job.image)));
-        }
+        self.output(&args)
+            .map_err(|e| e.context(format!("starting a container from {}", job.image)))?;
         let owner = res.sidecar.clone().unwrap_or_else(|| job.name.clone());
         let routed = match &res.gateway {
             Some(gw) => self.route_through(&owner, gw),
             None => Ok(()),
         };
-        if let Err(e) = routed
+        routed
             .and_then(|()| self.start_services(job, &owner, &mut res.services, log))
-            .and_then(|()| self.wait_ready(job, &job.name, log))
-        {
-            res.services.remove(self);
-            let _ = self.output(&["rm", "--force", "--volumes", &job.name]);
-            res.remove(self);
-            return Err(e);
-        }
-        let container = Container {
+            .and_then(|()| self.wait_ready(job, &job.name, log))?;
+        Ok(Container {
             docker: self.clone(),
             name: job.name.clone(),
             identity: id,
-            services_identity: Docker::services_identity(job, &service_ids),
-            resources: res,
+            services_identity: Docker::services_identity(job, service_ids),
+            resources: std::mem::take(res),
             secrets: job.secrets.is_some(),
             identity_dir: job.identity.is_some(),
             masker: job.masker.clone(),
@@ -844,8 +844,16 @@ impl Executor for Docker {
             mounts,
             images,
             finished: false,
-        };
-        Ok(Box::new(container))
+        })
+    }
+
+    /// Removes a job's services, then its container, then what else it
+    /// made (`res`): what a failed start made, and a finished job.
+    fn remove_job(&self, name: &str, res: &mut Resources) {
+        // Services first: they lose their network with the job container.
+        res.services.remove(self);
+        let _ = self.output(&["rm", "--force", "--volumes", name]);
+        res.remove(self);
     }
 }
 
@@ -1364,12 +1372,7 @@ impl JobEnv for Container {
                 &format!("chown -R {uid}:{gid} {WORKSPACE}; [ ! -d {OUTPUTS} ] || chown -R {uid}:{gid} {OUTPUTS}; [ ! -d {STEPS} ] || chown -R {uid}:{gid} {STEPS}"),
             ]);
         }
-        // Services first: they lose their network with the job container.
-        self.resources.services.remove(&self.docker);
-        let _ = self
-            .docker
-            .output(&["rm", "--force", "--volumes", &self.name]);
-        self.resources.remove(&self.docker);
+        self.docker.remove_job(&self.name, &mut self.resources);
     }
 }
 
