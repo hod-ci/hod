@@ -137,9 +137,7 @@ impl Forge for Forgejo {
     }
 
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
-        let rest = url.strip_prefix(&self.url)?.strip_prefix('/')?;
-        let rest = rest.strip_suffix(".git").unwrap_or(rest);
-        RepoRef::parse(rest)
+        RepoRef::parse(crate::repo_path(&self.url, url)?)
     }
 
     fn set_status<'a>(

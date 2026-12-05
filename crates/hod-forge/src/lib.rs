@@ -276,14 +276,7 @@ impl RepoRef {
     /// Parses `owner/name`.
     pub fn parse(full_name: &str) -> Option<RepoRef> {
         let (owner, name) = full_name.split_once('/')?;
-        let ok = |s: &str| {
-            !s.is_empty()
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-                && s != "."
-                && s != ".."
-        };
-        (ok(owner) && ok(name)).then(|| RepoRef {
+        (segment_ok(owner) && segment_ok(name)).then(|| RepoRef {
             owner: owner.into(),
             name: name.into(),
         })
@@ -293,18 +286,28 @@ impl RepoRef {
     /// (GitLab's `group/sub/project`), as [`RepoRef::to_string`] writes it.
     pub fn parse_nested(full_name: &str) -> Option<RepoRef> {
         let (owner, name) = full_name.rsplit_once('/')?;
-        let ok = |s: &str| {
-            !s.is_empty()
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-                && s != "."
-                && s != ".."
-        };
-        (owner.split('/').all(ok) && ok(name)).then(|| RepoRef {
+        (owner.split('/').all(segment_ok) && segment_ok(name)).then(|| RepoRef {
             owner: owner.into(),
             name: name.into(),
         })
     }
+}
+
+/// Whether `s` can be one part of a repository's path: letters, digits,
+/// `-`, `_` and `.`, but not `.` or `..`.
+fn segment_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && s != "."
+        && s != ".."
+}
+
+/// The repository path in `url`, a repository's URL on the forge at `base`
+/// (no trailing slash): what follows `base/`, without `.git`.
+pub(crate) fn repo_path<'a>(base: &str, url: &'a str) -> Option<&'a str> {
+    let rest = url.strip_prefix(base)?.strip_prefix('/')?;
+    Some(rest.strip_suffix(".git").unwrap_or(rest))
 }
 
 impl fmt::Display for RepoRef {

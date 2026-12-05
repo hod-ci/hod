@@ -108,6 +108,22 @@ fn the_jwt_is_rs256_signed_by_the_apps_key() {
 }
 
 #[test]
+fn repos_on_this_forge() {
+    let f = test_github("http://127.0.0.1:1");
+    let r = f.repo_for_url("https://github.com/acme/app.git").unwrap();
+    assert_eq!(r, repo());
+    assert_eq!(f.repo_for_url("https://github.com/acme/app"), Some(repo()));
+    assert!(
+        f.repo_for_url("https://github.com.evil/acme/app.git")
+            .is_none()
+    );
+    assert!(f.repo_for_url("https://gitlab.com/acme/app.git").is_none());
+    assert!(f.repo_for_url("https://github.com/a/b/c.git").is_none());
+    assert!(f.repo_for_url("https://github.com/../x.git").is_none());
+    assert!(f.repo_for_url("https://github.com/acme/").is_none());
+}
+
+#[test]
 fn a_key_that_isnt_rsa_is_refused() {
     let app = GitHubApp {
         client_secret: None,

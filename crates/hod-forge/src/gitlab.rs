@@ -259,9 +259,7 @@ impl Forge for GitLab {
     }
 
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
-        let rest = url.strip_prefix(&self.url)?.strip_prefix('/')?;
-        let rest = rest.strip_suffix(".git").unwrap_or(rest);
-        repo_ref(rest)
+        RepoRef::parse_nested(crate::repo_path(&self.url, url)?)
     }
 
     fn set_status<'a>(
@@ -375,12 +373,6 @@ impl Forge for GitLab {
             })
         })
     }
-}
-
-/// A GitLab project path (`group/sub/project`) as a [`RepoRef`]: the
-/// namespace, which may have several parts, and the project.
-fn repo_ref(path: &str) -> Option<RepoRef> {
-    RepoRef::parse_nested(path)
 }
 
 /// A project's ID in API paths: its URL-encoded path.
