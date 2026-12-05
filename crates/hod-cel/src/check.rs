@@ -266,7 +266,7 @@ fn load_cached(engine: &Engine, path: &Path) -> Option<Module> {
     // SAFETY: loading runs the file as machine code, so it must be what
     // `Module::serialize` wrote in `load_module_in`. `open_cached` opened it
     // without following links and checked it, through the same open file,
-    // is a regular file of this user's that others can't write, so only
+    // is a regular file of this user's that no group or other can write, so only
     // this user (or root) can have written it. Its name hashes the module
     // and the engine configuration, and deserialize checks the wasmtime
     // version and settings.
@@ -274,8 +274,10 @@ fn load_cached(engine: &Engine, path: &Path) -> Option<Module> {
 }
 
 /// `path`, opened, if it is a saved module this process may load: not a
-/// link, a regular file, owned by this user and not writable by others.
-/// Group write is allowed: with umask 002 a user's files are 0664.
+/// link, a regular file, owned by this user and writable by no one else,
+/// group included. Modules saved before they were written 0600 are often
+/// 0664 (umask 002): they are refused once, and the module compiled then
+/// replaces them with a 0600 file.
 #[cfg(unix)]
 fn open_cached(path: &Path) -> Option<std::fs::File> {
     use rustix::fs::{Mode, OFlags};
@@ -285,18 +287,20 @@ fn open_cached(path: &Path) -> Option<std::fs::File> {
     let meta = file.metadata().ok()?;
     let ours = meta.is_file()
         && meta.uid() == rustix::process::geteuid().as_raw()
-        && meta.mode() & 0o002 == 0;
+        && meta.mode() & 0o022 == 0;
     ours.then_some(file)
 }
 
-/// `path`, opened, if it is a saved module: write access, as marking it
-/// used needs it here.
+/// `path`, opened, if it is a saved module: with write access if it can
+/// be had, as marking it used needs it here, else read-only (then it just
+/// isn't marked).
 #[cfg(not(unix))]
 fn open_cached(path: &Path) -> Option<std::fs::File> {
     std::fs::File::options()
         .read(true)
         .write(true)
         .open(path)
+        .or_else(|_| std::fs::File::open(path))
         .ok()
         .filter(|f| f.metadata().is_ok_and(|m| m.is_file()))
 }
@@ -407,7 +411,11 @@ mod tests {
         chmod(&path, 0o666);
         assert!(load_cached(&engine, &path).is_none(), "world-writable");
         chmod(&path, 0o664);
-        assert!(load_cached(&engine, &path).is_some(), "group-writable");
+        assert!(load_cached(&engine, &path).is_none(), "group-writable");
+        // The next load compiles it again and saves it 0600.
+        load_module_in(&engine, Some(&dir)).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert!(load_cached(&engine, &path).is_some());
 
         let link = dir.join("link.cwasm");
         std::os::unix::fs::symlink(&path, &link).unwrap();
