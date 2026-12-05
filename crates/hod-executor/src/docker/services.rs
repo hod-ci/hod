@@ -419,15 +419,7 @@ impl Docker {
 
     /// Removes the services of the job started as `job`, by their label.
     pub(super) fn remove_services_of(&self, job: &str) {
-        let filter = format!("label={JOB_NAME_LABEL}={job}");
-        if let Ok(ids) = self.output(&["ps", "--all", "--quiet", "--filter", &filter]) {
-            let ids: Vec<&str> = ids.split_whitespace().collect();
-            if !ids.is_empty() {
-                let mut args = vec!["rm", "--force", "--volumes"];
-                args.extend(ids);
-                let _ = self.output(&args);
-            }
-        }
+        self.rm_containers_matching(&format!("label={JOB_NAME_LABEL}={job}"));
     }
 
     /// What the services run on, for step cache keys.

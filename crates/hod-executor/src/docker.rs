@@ -215,13 +215,7 @@ impl Docker {
     /// steps end at once; used to cancel a run.
     pub fn remove_own_containers(&self) {
         let own = format!("label={}", owner_label());
-        if let Some(ids) = self.own_containers()
-            && !ids.is_empty()
-        {
-            let mut args = vec!["rm", "--force", "--volumes"];
-            args.extend(ids.iter().map(String::as_str));
-            let _ = self.output(&args);
-        }
+        self.rm_containers_matching(&own);
         for kind in ["volume", "network"] {
             if let Ok(names) = self.output(&[kind, "ls", "--quiet", "--filter", &own]) {
                 for name in names.split_whitespace() {
@@ -299,6 +293,21 @@ impl Docker {
                 return false;
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Removes the containers `filter` (a `docker ps --filter`) matches,
+    /// with their volumes, in one `docker rm`: nothing if none do, or if
+    /// listing them fails.
+    fn rm_containers_matching(&self, filter: &str) {
+        let Ok(ids) = self.output(&["ps", "--all", "--quiet", "--filter", filter]) else {
+            return;
+        };
+        let ids: Vec<&str> = ids.split_whitespace().collect();
+        if !ids.is_empty() {
+            let mut args = vec!["rm", "--force", "--volumes"];
+            args.extend(ids);
+            let _ = self.output(&args);
         }
     }
 
@@ -664,15 +673,7 @@ impl Executor for Docker {
             .output(&["exec", "--user", "0", name, "sh", "-c", &script])
             .ok()
             .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-        let filter = format!("name=^{name}-c[0-9]+$");
-        if let Ok(ids) = self.output(&["ps", "--all", "--quiet", "--filter", &filter]) {
-            let ids: Vec<&str> = ids.split_whitespace().collect();
-            if !ids.is_empty() {
-                let mut args = vec!["rm", "--force", "--volumes"];
-                args.extend(ids);
-                let _ = self.output(&args);
-            }
-        }
+        self.rm_containers_matching(&format!("name=^{name}-c[0-9]+$"));
         if let Some(pid) = pid {
             let (docker, name) = (self.clone(), name.to_string());
             std::thread::spawn(move || {
