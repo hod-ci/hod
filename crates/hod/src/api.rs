@@ -320,6 +320,11 @@ impl Api {
         self.req(Method::PATCH, path)
     }
 
+    /// The server's URL, without the API prefix.
+    fn server(&self) -> &str {
+        self.base.strip_suffix(PREFIX).unwrap_or(&self.base)
+    }
+
     /// Sends a request and reads a JSON response, or the server's problem
     /// details as the error.
     pub(crate) fn send<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
@@ -331,10 +336,7 @@ impl Api {
     /// fix it.
     pub(crate) fn request(&self, req: RequestBuilder) -> Result<Response> {
         let (client, req) = req.build_split();
-        let req = req.map_err(|e| {
-            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
-            anyhow::anyhow!("{server}: {e}")
-        })?;
+        let req = req.map_err(|e| anyhow::anyhow!("{}: {e}", self.server()))?;
         // A read refused for a moment (429, or 503 when the server is
         // busy) is sent once more after a short Retry-After.
         let again = (req.method() == Method::GET)
@@ -353,7 +355,7 @@ impl Api {
         let status = resp.status();
         let mut msg = error(resp);
         if matches!(status.as_u16(), 401 | 403) {
-            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+            let server = self.server();
             msg.push_str(&format!("\n  run `hod login {server}`, or set HOD_TOKEN"));
         }
         Err(anyhow::Error::msg(msg))
@@ -365,8 +367,7 @@ impl Api {
         client
             .execute(req)
             .map_err(|e| {
-                let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
-                let mut msg = format!("{server}: {e}");
+                let mut msg = format!("{}: {e}", self.server());
                 if e.is_connect() || e.is_timeout() {
                     msg.push_str(&format!(
                         "\n  is the server running? (this server came from {})",
