@@ -91,21 +91,16 @@ pub(crate) fn prepare(
             ));
         }
         Placement::Host
-            if job
+            if let Some(step) = job
                 .steps
                 .iter()
-                .any(|s| runs_in_container(s.component.as_option())) =>
+                .find(|s| runs_in_container(s.component.as_option())) =>
         {
-            let step = job
-                .steps
-                .iter()
-                .find(|s| runs_in_container(s.component.as_option()))
-                .map(|s| s.name.clone())
-                .unwrap_or_default();
             return Err((
                 ReasonCode::Config,
                 format!(
-                    "step {step} uses a runs: container component, which needs a container job, and this one runs on the host"
+                    "step {} uses a runs: container component, which needs a container job, and this one runs on the host",
+                    step.name
                 ),
             ));
         }
