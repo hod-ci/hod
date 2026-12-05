@@ -24,6 +24,7 @@ use hod_pipeline::ir;
 use hod_runner_proto::hod::runner::internal::v1 as pipe;
 use hod_runner_proto::hod::runner::v1 as rp;
 use pipe::__buffa::oneof::{job_message, storage_reply, storage_request, supervisor_message};
+use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
@@ -424,16 +425,16 @@ impl Task {
                     }
                     Some(Ok(job_message::Message::Done(done))) => {
                         let _ = child.wait().await;
-                        group.signal(libc::SIGKILL);
+                        group.signal(Signal::KILL);
                         return Ok(*done);
                     }
                     Some(Err(e)) => {
-                        group.signal(libc::SIGKILL);
+                        group.signal(Signal::KILL);
                         return Err(e);
                     }
                     None => {
                         let status = child.wait().await.map_err(|e| e.to_string());
-                        group.signal(libc::SIGKILL);
+                        group.signal(Signal::KILL);
                         return Err(format!("the job process ended without a result ({})", status?));
                     }
                 },
@@ -450,18 +451,18 @@ impl Task {
                     if c != Control::Run && kill_at.is_none() {
                         self.cancelled |= c == Control::Cancel;
                         self.abandoned |= c == Control::Abandon;
-                        group.signal(libc::SIGTERM);
+                        group.signal(Signal::TERM);
                         kill_at = Some(tokio::time::Instant::now() + grace);
                     }
                 }
                 () = kill => {
-                    group.signal(libc::SIGKILL);
+                    group.signal(Signal::KILL);
                     kill_at = None;
                 }
             }
             // The server's reply to a batch can cancel the job too.
             if (self.cancelled || self.abandoned) && kill_at.is_none() && child.id().is_some() {
-                group.signal(libc::SIGTERM);
+                group.signal(Signal::TERM);
                 kill_at = Some(tokio::time::Instant::now() + grace);
             }
         }
@@ -869,14 +870,18 @@ struct Group(Option<i32>);
 impl Group {
     /// Sends `signal` to every process in the group: SIGTERM asks the job
     /// to stop as Ctrl-C does, SIGKILL ends whatever is left. A group with
-    /// no processes left is fine.
-    fn signal(self, signal: i32) {
-        if let Some(pgid) = self.0.filter(|&p| p > 0) {
-            // SAFETY: kill(2) on the group the job process leads. Its ID
-            // can't be reused while any process in the group is alive.
-            unsafe {
-                libc::kill(-pgid, signal);
-            }
+    /// no processes left is fine. Groups 0 and 1 are refused: kill(2) reads
+    /// them as the supervisor's own group and as every process it may
+    /// signal.
+    ///
+    /// The group's ID can't be reused while any process in it is alive.
+    /// Where the job process was reaped first and nothing else was left,
+    /// the ID is free until the SIGKILL that follows, microseconds later.
+    /// Signalling first would cut short the job process's own clean-up
+    /// after it sends its result.
+    fn signal(self, signal: Signal) {
+        if let Some(pgid) = self.0.filter(|&p| p > 1).and_then(Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pgid, signal);
         }
     }
 }
@@ -1091,8 +1096,10 @@ mod tests {
     /// Whether process `pid` is still running: it exists and, where /proc
     /// tells, isn't a zombie waiting to be reaped.
     fn alive(pid: i32) -> bool {
-        // SAFETY: signal 0 only checks that the process exists.
-        if unsafe { libc::kill(pid, 0) } != 0 {
+        let Some(p) = Pid::from_raw(pid) else {
+            return false;
+        };
+        if rustix::process::test_kill_process(p).is_err() {
             return false;
         }
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -1125,7 +1132,7 @@ mod tests {
         let grandchild: i32 = String::from_utf8(line).unwrap().trim().parse().unwrap();
         assert!(alive(grandchild));
 
-        group.signal(libc::SIGTERM);
+        group.signal(Signal::TERM);
         child.wait().await.unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while alive(grandchild) {

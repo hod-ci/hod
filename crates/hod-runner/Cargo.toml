@@ -28,9 +28,10 @@ hod-oci.workspace = true
 hod-pipeline = { workspace = true, default-features = false }
 hod-runner-proto = { workspace = true, features = ["client", "identity"] }
 hod-tls.workspace = true
-libc.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 rustls.workspace = true
+# Signals to the job's process group, and no core dumps (PR_SET_DUMPABLE).
+rustix = { workspace = true, features = ["process"] }
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
