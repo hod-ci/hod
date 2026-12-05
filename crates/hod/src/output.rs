@@ -3,9 +3,10 @@
 //! and YAML fields are hod-api's, so they're versioned with the API.
 
 use std::io::Write;
+use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
-use hod_api::{Job, JobStatus, Run, RunStatus};
+use hod_api::{Job, JobStatus, Run, RunResult, RunStatus};
 use serde::Serialize;
 use yaml_rust2::{Yaml, YamlEmitter};
 
@@ -113,6 +114,15 @@ pub(crate) fn job_state(j: &Job) -> String {
         (JobStatus::Ended, Some(result)) if j.allowed => format!("{result} (allowed)"),
         (JobStatus::Ended, Some(result)) => result.to_string(),
         (status, _) => status.to_string(),
+    }
+}
+
+/// The exit code for a run that ended: success only if the run did.
+pub(crate) fn run_exit(r: &Run) -> ExitCode {
+    if r.result == Some(RunResult::Success) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

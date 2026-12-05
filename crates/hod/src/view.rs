@@ -20,7 +20,7 @@ use crate::Result;
 use crate::api::{Api, ServerArgs};
 use crate::context::{self, Checkout, RunRef, short_ref};
 use crate::output::OutputArg;
-use crate::output::{duration, job_state, print_out, run_state, table};
+use crate::output::{duration, job_state, print_out, run_exit, run_state, table};
 use crate::runs::RunArg;
 
 /// How long `hod watch` waits for the run of HEAD to appear.
@@ -160,11 +160,7 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
     }
     out.push_str(&explain(&run, &failures(&api, &org, &run)?));
     print_out(&out)?;
-    Ok(if run.result == Some(RunResult::Success) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(run_exit(&run))
 }
 
 /// Follows the run's events on a thread of its own, sending `()` for each

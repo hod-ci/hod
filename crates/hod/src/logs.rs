@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use clap::Args;
 use clap_complete::engine::ArgValueCandidates;
-use hod_api::{Job, JobStatus, LOG_END_EVENT, LOG_EVENT, LogText, Run, RunResult, RunStatus};
+use hod_api::{Job, JobStatus, LOG_END_EVENT, LOG_EVENT, LogText, Run, RunStatus};
 use reqwest::blocking::Response;
 
 use crate::api::{Api, ServerArgs, error, short_retry_after};
-use crate::output::{print_out, run_state};
+use crate::output::{print_out, run_exit, run_state};
 use crate::runs::RunArg;
 use crate::{Result, context};
 
@@ -163,11 +163,7 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
         }
         if run.status == RunStatus::Ended && all_complete {
             eprintln!("run {project}#{number} {}", run_state(&run));
-            return Ok(if run.result == Some(RunResult::Success) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            });
+            return Ok(run_exit(&run));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
