@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::logs::service_to_api;
 use super::{
-    ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT, find_run, page_limit,
-    parse_cursor,
+    ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT, find_job, find_run,
+    page_limit, parse_cursor,
 };
 use crate::auth::ProjectAccess;
 use crate::{App, advance, trigger};
@@ -704,17 +704,12 @@ pub(crate) async fn job_view(
     job: &str,
 ) -> Result<Job, ApiError> {
     let (org_id, project) = (access.org(), &access.project().name);
-    let (run, jobs) = find_run(app, access, number).await?;
-    let job = jobs
-        .into_iter()
-        .find(|j| j.name == job)
-        .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
+    let (run, job) = find_job(app, access, number, job).await?;
     let job_id = job.id;
     let attempts = app.store.job_attempts(org_id, job_id).await?;
     let job = with_hints(app, org_id, project, vec![job]).await?.remove(0);
-    let mut api = [job_to_api(job)];
-    with_outputs(app, org_id, run.id, &mut api).await?;
-    let [mut api] = api;
+    let mut api = job_to_api(job);
+    with_outputs(app, org_id, run.id, std::slice::from_mut(&mut api)).await?;
     let mut out = Vec::with_capacity(attempts.len());
     for a in attempts {
         let steps = app.store.job_steps(org_id, job_id, a.attempt).await?;

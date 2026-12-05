@@ -12,7 +12,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::{ApiError, ApiPath, ApiQuery, Caller, find_run};
+use super::{ApiError, ApiPath, ApiQuery, Caller, find_job};
 use crate::App;
 
 /// Where to read a job's log from.
@@ -112,11 +112,7 @@ pub(super) async fn log_attempt(
         .project(app, org, project, hod_auth::Action::RunRead)
         .await?;
     let org_id = access.org();
-    let (_, jobs) = find_run(app, &access, number).await?;
-    let job = jobs
-        .into_iter()
-        .find(|j| j.name == job)
-        .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
+    let (_, job) = find_job(app, &access, number, job).await?;
     let attempt = match attempt {
         None => job.attempt,
         Some(a) if (1..=job.attempt).contains(&a) => a,

@@ -432,6 +432,21 @@ async fn find_run(
         .ok_or_else(|| ApiError::not_found(format!("no run {project}#{number}")))
 }
 
+/// Job `name` of run `number`, with the run.
+async fn find_job(
+    app: &App,
+    access: &crate::auth::ProjectAccess,
+    number: i64,
+    name: &str,
+) -> Result<(hod_store::Run, hod_store::Job), ApiError> {
+    let (run, jobs) = find_run(app, access, number).await?;
+    let project = &access.project().name;
+    let job = jobs.into_iter().find(|j| j.name == name).ok_or_else(|| {
+        ApiError::not_found(format!("run {project}#{number} has no job {name:?}"))
+    })?;
+    Ok((run, job))
+}
+
 /// A page's size: `limit`, else `default`, and at most `max`. A limit of 0
 /// is refused.
 fn page_limit(limit: Option<u32>, default: u32, max: u32) -> Result<u32, ApiError> {
