@@ -3,9 +3,10 @@
 //! commit, compile it, check its `on:` triggers and plan the run.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use buffa::{Message, MessageField};
-use hod_forge::DiffBase;
+use hod_forge::{DiffBase, Forge, RepoRef};
 use hod_pipeline::ir;
 use hod_store::{NewJob, NewRun, OrgId};
 use uuid::Uuid;
@@ -177,6 +178,25 @@ pub async fn trigger(
     }
 }
 
+/// The git client for a repository: with the forge's credential if it is
+/// on one, else guarded. The error says why there is no credential.
+async fn fetcher(
+    app: &App,
+    on_forge: Option<(&Arc<dyn Forge>, &RepoRef)>,
+) -> Result<git::Git, String> {
+    let auth = match on_forge {
+        Some((f, repo)) => f
+            .git_auth(repo)
+            .await
+            .map_err(|e| format!("getting a git credential for {repo}: {e}"))?,
+        None => None,
+    };
+    // A URL not on a configured forge came from an org member: only public
+    // addresses, unless the admin allows more.
+    let egress = on_forge.is_none().then(|| app.egress.clone());
+    Ok(app.git.clone().with_auth(auth).guarded(egress))
+}
+
 /// Fetches, compiles and checks the pipeline for `src`, then plans the run.
 pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error> {
     // A schedule, or a manual run that names only a branch, runs whatever
@@ -188,20 +208,9 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         ));
     }
     let on_forge = app.forges.for_url(&src.repo_url);
-    let auth = match &on_forge {
-        Some((f, repo)) => f
-            .git_auth(repo)
-            .await
-            .map_err(|e| Error::Fetch(format!("getting a git credential for {repo}: {e}")))?,
-        None => None,
-    };
-    let fetched = app
-        .git
-        .clone()
-        .with_auth(auth)
-        // A URL not on a configured forge came from an org member: only
-        // public addresses, unless the admin allows more.
-        .guarded(on_forge.is_none().then(|| app.egress.clone()))
+    let fetched = fetcher(app, on_forge.as_ref().map(|(f, r)| (*f, r)))
+        .await
+        .map_err(Error::Fetch)?
         .fetch(&git::Request {
             repo_url: &src.repo_url,
             sha: &src.event.sha,
@@ -341,20 +350,11 @@ pub async fn check_schedule(
     schedule: &str,
 ) -> Result<Vec<String>, Error> {
     let on_forge = app.forges.for_url(repo_url);
-    let auth = match &on_forge {
-        Some((f, repo)) => match f.git_auth(repo).await {
-            Ok(a) => a,
-            Err(e) => return Ok(vec![format!("getting a git credential for {repo}: {e}")]),
-        },
-        None => None,
+    let git = match fetcher(app, on_forge.as_ref().map(|(f, r)| (*f, r))).await {
+        Ok(git) => git,
+        Err(e) => return Ok(vec![e]),
     };
-    let fetched = app
-        .git
-        .clone()
-        .with_auth(auth)
-        // A URL not on a configured forge came from an org member: only
-        // public addresses, unless the admin allows more.
-        .guarded(on_forge.is_none().then(|| app.egress.clone()))
+    let fetched = git
         .fetch(&git::Request {
             repo_url,
             sha: "",

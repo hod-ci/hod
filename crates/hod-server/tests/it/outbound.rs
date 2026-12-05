@@ -92,6 +92,18 @@ async fn private_addresses_are_refused_with_a_fixed_text() {
 }
 
 #[tokio::test]
+async fn schedule_checks_refuse_private_addresses_too() {
+    let Some(s) = server("").await else { return };
+    let repo = listen(None).await;
+    let url = format!("http://127.0.0.1:{}/x", repo.port);
+    let warnings = hod_server::trigger::check_schedule(&s.app, &url, "main", "nightly")
+        .await
+        .unwrap();
+    assert_eq!(warnings, [format!("127.0.0.1 {REFUSED}")]);
+    assert_eq!(repo.hits.load(Ordering::SeqCst), 0, "nothing connected");
+}
+
+#[tokio::test]
 async fn allowed_addresses_are_fetched() {
     let Some(s) = server("127.0.0.0/8, ::1").await else {
         return;
