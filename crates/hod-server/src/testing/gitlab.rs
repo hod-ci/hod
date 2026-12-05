@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use uuid::Uuid;
 
-use super::{GitRepo, docker, hod_executor_available};
+use super::{GitRepo, docker, hod_executor_available, short_id};
 
 /// The shared test GitLab, `hod-test-gitlab` (dev/start-test-services.sh),
 /// on the host's network so its webhooks reach test servers on localhost.
@@ -74,12 +74,11 @@ impl GitLabServer {
             wait_ready(&http, &url).await;
             seed(&http, &url).await;
         }
-        let id = Uuid::now_v7().simple().to_string();
         let mut server = GitLabServer {
             url,
             token: String::new(),
             owner: String::new(),
-            suffix: format!("-{}", &id[id.len() - 8..]),
+            suffix: format!("-{}", short_id()),
             users: Default::default(),
             http,
         };

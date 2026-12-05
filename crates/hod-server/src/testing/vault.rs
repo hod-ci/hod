@@ -5,9 +5,8 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use uuid::Uuid;
 
-use super::{Container, docker, hod_executor_available, shared_container};
+use super::{Container, docker, hod_executor_available, shared_container, short_id};
 
 /// The Vault image tests use.
 pub const VAULT_IMAGE: &str = "hashicorp/vault:1.21";
@@ -42,10 +41,9 @@ impl VaultServer {
             return None;
         }
         shared_vault();
-        let id = Uuid::now_v7().simple().to_string();
         let server = VaultServer {
             url: format!("http://127.0.0.1:{VAULT_PORT}"),
-            mount: format!("jwt-{}", &id[id.len() - 8..]),
+            mount: format!("jwt-{}", short_id()),
             http: hod_tls::client(),
         };
         let deadline = Instant::now() + Duration::from_secs(60);

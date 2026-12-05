@@ -605,6 +605,13 @@ async fn app_like(old: &crate::App, config: &crate::Config) -> crate::App {
     app
 }
 
+/// 8 characters that tell this test's names from other tests': the random
+/// end of a UUIDv7, where tests started in the same millisecond differ.
+fn short_id() -> String {
+    let id = Uuid::now_v7().simple().to_string();
+    id[id.len() - 8..].to_string()
+}
+
 /// A throwaway CA and a certificate it signed for `localhost` and
 /// `127.0.0.1`, as PEM files in `dir`: the CA's, the certificate's and its
 /// key.
@@ -632,7 +639,7 @@ pub fn test_certificates(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     std::fs::write(&paths.0, ca.pem()).unwrap();
     std::fs::write(&paths.1, cert.pem()).unwrap();
     std::fs::write(&paths.2, key.serialize_pem()).unwrap();
-    (paths.0, paths.1, paths.2)
+    paths
 }
 
 /// The webhook secret of a [`TestForge`].
@@ -936,10 +943,7 @@ impl ForgejoServer {
             (container, port, String::new())
         } else {
             shared_forgejo();
-            // The random end of a UUIDv7: tests started in the same
-            // millisecond differ there.
-            let id = Uuid::now_v7().simple().to_string();
-            let suffix = format!("-{}", &id[id.len() - 8..]);
+            let suffix = format!("-{}", short_id());
             (FORGEJO_CONTAINER.to_string(), FORGEJO_PORT, suffix)
         };
         let url = format!("http://127.0.0.1:{port}");
