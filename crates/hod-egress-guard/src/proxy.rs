@@ -2,8 +2,7 @@
 //! name (TLS SNI or HTTP `Host`) and address checked, then spliced to
 //! where it was going.
 
-use std::net::{Ipv4Addr, SocketAddrV4};
-use std::os::fd::AsRawFd as _;
+use std::net::SocketAddrV4;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -100,23 +99,5 @@ async fn first_name(conn: &mut TcpStream, buf: &mut Vec<u8>, port: u16) -> Optio
 
 /// Where a redirected connection was going (`SO_ORIGINAL_DST`).
 fn original_dst(conn: &TcpStream) -> Option<SocketAddrV4> {
-    const SO_ORIGINAL_DST: libc::c_int = 80;
-    let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-    let mut len = libc::socklen_t::try_from(std::mem::size_of::<libc::sockaddr_in>()).ok()?;
-    // SAFETY: `addr` and `len` are valid for writes and sized as the
-    // option expects; the fd is the connection's, open while it lives.
-    let rc = unsafe {
-        libc::getsockopt(
-            conn.as_raw_fd(),
-            libc::SOL_IP,
-            SO_ORIGINAL_DST,
-            (&raw mut addr).cast(),
-            &raw mut len,
-        )
-    };
-    if rc != 0 {
-        return None;
-    }
-    let ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
-    Some(SocketAddrV4::new(ip, u16::from_be(addr.sin_port)))
+    rustix::net::sockopt::ip_original_dst(conn).ok()
 }
