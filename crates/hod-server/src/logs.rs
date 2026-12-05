@@ -57,10 +57,7 @@ pub fn blob_key(
     attempt: i32,
     service: Option<&str>,
 ) -> Result<String, crate::Error> {
-    match service {
-        None => Blobs::key(org, &format!("logs/{job}/{attempt}.log")),
-        Some(name) => Blobs::key(org, &format!("logs/{job}/{attempt}/services/{name}.log")),
-    }
+    log_key(org, job, attempt, service, "log")
 }
 
 /// The blob key of an attempt's log's rows (logs.md, section 6), or of its
@@ -71,9 +68,20 @@ pub fn rows_key(
     attempt: i32,
     service: Option<&str>,
 ) -> Result<String, crate::Error> {
+    log_key(org, job, attempt, service, "rows")
+}
+
+/// The blob key of an attempt's `ext` file, or of its service's.
+fn log_key(
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    service: Option<&str>,
+    ext: &str,
+) -> Result<String, crate::Error> {
     match service {
-        None => Blobs::key(org, &format!("logs/{job}/{attempt}.rows")),
-        Some(name) => Blobs::key(org, &format!("logs/{job}/{attempt}/services/{name}.rows")),
+        None => Blobs::key(org, &format!("logs/{job}/{attempt}.{ext}")),
+        Some(name) => Blobs::key(org, &format!("logs/{job}/{attempt}/services/{name}.{ext}")),
     }
 }
 
@@ -147,7 +155,9 @@ pub async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result
     if !state.stored {
         // Rows first: a model that fell behind catches up from the chunks.
         archive_rows(app, org, job, attempt, None, None).await?;
-        for s in app.store.job_services(org, job, attempt).await? {
+        // The attempt has ended: its services don't change any more.
+        let services = app.store.job_services(org, job, attempt).await?;
+        for s in &services {
             archive_rows(app, org, job, attempt, Some(&s.name), None).await?;
         }
         let log = app.store.read_log(org, job, attempt, 0).await?;
@@ -156,7 +166,7 @@ pub async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result
                 .put(&blob_key(org, job, attempt, None)?, log)
                 .await?;
         }
-        for s in app.store.job_services(org, job, attempt).await? {
+        for s in &services {
             let log = app
                 .store
                 .read_service_log(org, job, attempt, &s.name, 0)
