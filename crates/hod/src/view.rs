@@ -145,8 +145,6 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
             while changes.try_recv().is_ok() {}
             run = get_run(&api, &org, &run_ref)?;
             fetched = std::time::Instant::now();
-        } else if !live {
-            continue;
         }
     };
     let now = OffsetDateTime::now_utc();
