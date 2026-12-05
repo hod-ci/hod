@@ -435,6 +435,50 @@ impl LockedRun {
     }
 }
 
+/// The row [`RunTx::lock_run`] and [`RunTx::try_lock_run`] read: the
+/// same columns, so one mapping.
+pub(crate) struct LockedRunRow {
+    pub(crate) status: String,
+    pub(crate) result: Option<String>,
+    pub(crate) event: Vec<u8>,
+    pub(crate) pipeline_ir: Vec<u8>,
+    pub(crate) cancelled_at: Option<OffsetDateTime>,
+    pub(crate) started_at: Option<OffsetDateTime>,
+    pub(crate) project: String,
+    pub(crate) number: i64,
+    pub(crate) sha: String,
+    pub(crate) trigger: String,
+    pub(crate) forge: Option<String>,
+    pub(crate) forge_repo: Option<String>,
+    pub(crate) attempt: i32,
+    pub(crate) concurrency_group: Option<String>,
+    pub(crate) group_admitted_at: Option<OffsetDateTime>,
+    pub(crate) cancel_code: String,
+    pub(crate) cancel_reason: String,
+}
+
+impl LockedRunRow {
+    pub(crate) fn into_locked(self) -> Result<LockedRun> {
+        Ok(LockedRun {
+            status: parse(&self.status)?,
+            result: parse_opt(self.result.as_deref())?,
+            event: self.event,
+            pipeline_ir: self.pipeline_ir,
+            cancelled: self.cancelled_at.is_some(),
+            started: self.started_at.is_some(),
+            project: self.project,
+            number: self.number,
+            sha: self.sha,
+            trigger: self.trigger,
+            forge: self.forge.zip(self.forge_repo),
+            attempt: self.attempt,
+            group: self.concurrency_group,
+            group_admitted: self.group_admitted_at.is_some(),
+            cancel: Ending::new(parse(&self.cancel_code)?, self.cancel_reason),
+        })
+    }
+}
+
 /// How a job (or one attempt of it) ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ending {
@@ -965,7 +1009,8 @@ impl RunTx {
     /// Locks a run until the transaction ends, so changes to its jobs are
     /// decided one at a time. `None` if it doesn't exist in this org.
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            LockedRunRow,
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
                       p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
                       r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,
@@ -977,26 +1022,7 @@ impl RunTx {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        row.map(|r| {
-            Ok(LockedRun {
-                status: parse(&r.status)?,
-                result: parse_opt(r.result.as_deref())?,
-                event: r.event,
-                pipeline_ir: r.pipeline_ir,
-                cancelled: r.cancelled_at.is_some(),
-                started: r.started_at.is_some(),
-                project: r.project,
-                number: r.number,
-                sha: r.sha,
-                trigger: r.trigger,
-                forge: r.forge.zip(r.forge_repo),
-                attempt: r.attempt,
-                group: r.concurrency_group,
-                group_admitted: r.group_admitted_at.is_some(),
-                cancel: Ending::new(parse(&r.cancel_code)?, r.cancel_reason),
-            })
-        })
-        .transpose()
+        row.map(LockedRunRow::into_locked).transpose()
     }
 
     /// The server's time as this transaction sees it: `hod_now()`, which

@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::interval;
 use super::job_tokens::JobRef;
+use crate::runs::LockedRunRow;
 use crate::{Ending, LockedRun, OrgId, Result, RunTx, Store, parse, parse_opt};
 
 /// How many times a job may be assigned without starting in one run attempt
@@ -470,7 +471,8 @@ impl RunTx {
     /// another transaction holds it (or it doesn't exist), so dispatch can
     /// try another job.
     pub async fn try_lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            LockedRunRow,
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
                       p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
                       r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,
@@ -482,26 +484,7 @@ impl RunTx {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        row.map(|r| {
-            Ok(LockedRun {
-                status: parse(&r.status)?,
-                result: parse_opt(r.result.as_deref())?,
-                event: r.event,
-                pipeline_ir: r.pipeline_ir,
-                cancelled: r.cancelled_at.is_some(),
-                started: r.started_at.is_some(),
-                project: r.project,
-                number: r.number,
-                sha: r.sha,
-                trigger: r.trigger,
-                forge: r.forge.zip(r.forge_repo),
-                attempt: r.attempt,
-                group: r.concurrency_group,
-                group_admitted: r.group_admitted_at.is_some(),
-                cancel: Ending::new(parse(&r.cancel_code)?, r.cancel_reason),
-            })
-        })
-        .transpose()
+        row.map(LockedRunRow::into_locked).transpose()
     }
 
     /// What `runner` holds now, and whether it may get more (it is
