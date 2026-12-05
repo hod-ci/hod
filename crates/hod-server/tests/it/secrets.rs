@@ -67,30 +67,42 @@ const VALUES: [(&str, &str); 3] = [
     ("SLACK_TOKEN", "xoxb-1111-2222-abcdefgh"),
 ];
 
+/// Seals `value` as version 1 of `name`, for `project` or org-wide, and
+/// stores it as `admin` with `rule`: what the store says it did.
+pub(crate) async fn put_new(
+    store: &Store,
+    keys: &Keyring,
+    org: OrgId,
+    project: Option<Uuid>,
+    name: &str,
+    value: &[u8],
+    rule: Option<&str>,
+) -> PutOutcome {
+    let ctx = SecretContext {
+        org,
+        project,
+        name,
+        version: 1,
+    };
+    let sealed = keys.seal(ctx, value).await.unwrap();
+    let put = PutSecret {
+        project_id: project,
+        name: name.into(),
+        expected: None,
+        sealed,
+        rule: rule.map(Into::into),
+        components: None,
+        pins: None,
+        by: "admin".into(),
+    };
+    store.put_secret(org, put).await.unwrap()
+}
+
 async fn store_values(store: &Store, keys: &Keyring, org: OrgId, project: Uuid) {
     for (i, (name, value)) in VALUES.into_iter().enumerate() {
-        let project_id = (i != 2).then_some(project);
-        let ctx = SecretContext {
-            org,
-            project: project_id,
-            name,
-            version: 1,
-        };
-        let sealed = keys.seal(ctx, value.as_bytes()).await.unwrap();
-        let put = PutSecret {
-            project_id,
-            name: name.into(),
-            expected: None,
-            sealed,
-            rule: None,
-            components: None,
-            pins: None,
-            by: "admin".into(),
-        };
-        assert_eq!(
-            store.put_secret(org, put).await.unwrap(),
-            PutOutcome::Created
-        );
+        let project = (i != 2).then_some(project);
+        let out = put_new(store, keys, org, project, name, value.as_bytes(), None).await;
+        assert_eq!(out, PutOutcome::Created);
     }
 }
 
@@ -254,29 +266,8 @@ async fn a_value_moved_to_another_secret_does_not_open() {
     store_values(&store, &keys, org, app_project).await;
     // Someone who can write to the database copies app's NPM_TOKEN into a
     // secret of web's.
-    let ctx = SecretContext {
-        org,
-        project: Some(web),
-        name: "NPM_TOKEN",
-        version: 1,
-    };
-    let decoy = keys.seal(ctx, b"web-token-0123456789").await.unwrap();
-    store
-        .put_secret(
-            org,
-            PutSecret {
-                project_id: Some(web),
-                name: "NPM_TOKEN".into(),
-                expected: None,
-                sealed: decoy,
-                rule: None,
-                components: None,
-                pins: None,
-                by: "admin".into(),
-            },
-        )
-        .await
-        .unwrap();
+    let decoy = b"web-token-0123456789";
+    put_new(&store, &keys, org, Some(web), "NPM_TOKEN", decoy, None).await;
     sqlx::query(
         "UPDATE secrets AS dst
          SET wrapped_key = src.wrapped_key, ciphertext = src.ciphertext, kek_id = src.kek_id
@@ -295,6 +286,12 @@ async fn a_value_moved_to_another_secret_does_not_open() {
         .await
         .unwrap()
         .unwrap();
+    let ctx = SecretContext {
+        org,
+        project: Some(web),
+        name: "NPM_TOKEN",
+        version: 1,
+    };
     assert!(keys.open(ctx, &row.sealed).await.is_err());
     // Rotation reports it rather than rewrapping it, and goes on with the
     // rest.

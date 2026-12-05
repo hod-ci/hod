@@ -11,13 +11,13 @@ use hod_api::{JobResult, ReasonCode};
 use hod_forge::DiffBase;
 use hod_pipeline::ir;
 use hod_runner_proto::hod::runner::v1 as rp;
-use hod_server::secrets::SecretContext;
 use hod_server::testing::{GitRepo, TestServer};
 use hod_server::trigger::{self, Source, Started};
-use hod_store::secrets::{PutOutcome, PutSecret, Release};
+use hod_store::secrets::{PutOutcome, Release};
 use uuid::Uuid;
 
 use crate::runners::{Runner, job_name};
+use crate::secrets::put_new;
 
 /// The repository's default branch (GitRepo's).
 pub(crate) const MAIN: &str = "refs/heads/trunk";
@@ -47,27 +47,11 @@ impl Fixture {
 
     /// Stores `value` as `name`, for the project or org-wide, with `rule`.
     async fn set(&self, project: bool, name: &str, value: &str, rule: &str) {
-        let org = self.s.app.org;
-        let project_id = project.then_some(self.project);
-        let ctx = SecretContext {
-            org,
-            project: project_id,
-            name,
-            version: 1,
-        };
-        let keys = self.s.app.secrets.as_ref().unwrap();
-        let sealed = keys.seal(ctx, value.as_bytes()).await.unwrap();
-        let put = PutSecret {
-            project_id,
-            name: name.into(),
-            expected: None,
-            sealed,
-            rule: Some(rule.into()),
-            components: None,
-            pins: None,
-            by: "admin".into(),
-        };
-        let out = self.s.app.store.put_secret(org, put).await.unwrap();
+        let app = &self.s.app;
+        let keys = app.secrets.as_ref().unwrap();
+        let project = project.then_some(self.project);
+        let value = value.as_bytes();
+        let out = put_new(&app.store, keys, app.org, project, name, value, Some(rule)).await;
         assert_eq!(out, PutOutcome::Created);
     }
 
