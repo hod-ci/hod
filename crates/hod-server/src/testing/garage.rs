@@ -94,7 +94,7 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
         Container::Running => {}
         Container::Stopped => {
             if write_config() {
-                let _ = docker(&["start".into(), GARAGE_CONTAINER.into()]);
+                let _ = docker(["start", GARAGE_CONTAINER]);
             }
         }
         // Another test may create it at the same moment: then this fails
@@ -103,7 +103,12 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
             if !write_config() {
                 return;
             }
-            let args: Vec<String> = [
+            let label = format!("{GARAGE_IMAGE_LABEL}={GARAGE_IMAGE}");
+            let access_key = format!("GARAGE_DEFAULT_ACCESS_KEY={ACCESS_KEY}");
+            let secret_key = format!("GARAGE_DEFAULT_SECRET_KEY={SECRET_KEY}");
+            let bucket = format!("GARAGE_DEFAULT_BUCKET={GARAGE_BUCKET}");
+            let mount = format!("{}:/etc/garage.toml:ro", config.display());
+            let _ = docker([
                 "run",
                 "--detach",
                 "--name",
@@ -112,28 +117,22 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
                 "sh.hod.test=true",
                 "--network",
                 "host",
-            ]
-            .iter()
-            .map(|a| a.to_string())
-            .chain([
-                "--label".into(),
-                format!("{GARAGE_IMAGE_LABEL}={GARAGE_IMAGE}"),
-                "--env".into(),
-                format!("GARAGE_DEFAULT_ACCESS_KEY={ACCESS_KEY}"),
-                "--env".into(),
-                format!("GARAGE_DEFAULT_SECRET_KEY={SECRET_KEY}"),
-                "--env".into(),
-                format!("GARAGE_DEFAULT_BUCKET={GARAGE_BUCKET}"),
-                "-v".into(),
-                format!("{}:/etc/garage.toml:ro", config.display()),
-                GARAGE_IMAGE.into(),
-                "/garage".into(),
-                "server".into(),
-                "--single-node".into(),
-                "--default-bucket".into(),
-            ])
-            .collect();
-            let _ = docker(&args);
+                "--label",
+                &label,
+                "--env",
+                &access_key,
+                "--env",
+                &secret_key,
+                "--env",
+                &bucket,
+                "-v",
+                &mount,
+                GARAGE_IMAGE,
+                "/garage",
+                "server",
+                "--single-node",
+                "--default-bucket",
+            ]);
         }
     }
 }

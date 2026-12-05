@@ -53,11 +53,11 @@ impl GitLabServer {
             let lock =
                 std::fs::File::create(std::env::temp_dir().join("hod-test-gitlab.lock")).unwrap();
             lock.lock().unwrap();
-            let running = docker(&[
-                "inspect".into(),
-                "--format".into(),
-                "{{.State.Running}}".into(),
-                GITLAB_CONTAINER.into(),
+            let running = docker([
+                "inspect",
+                "--format",
+                "{{.State.Running}}",
+                GITLAB_CONTAINER,
             ])
             .is_ok_and(|r| r.trim() == "true");
             if !running {
@@ -337,14 +337,8 @@ async fn seed(http: &reqwest::Client, url: &str) {
                  scopes: [:api, :admin_mode, :sudo], expires_at: 365.days.from_now); \
              t.set_token('{ROOT_TOKEN}'); t.save!"
         );
-        docker(&[
-            "exec".into(),
-            GITLAB_CONTAINER.into(),
-            "gitlab-rails".into(),
-            "runner".into(),
-            ruby,
-        ])
-        .unwrap_or_else(|e| panic!("seeding GitLab's root token: {e}"));
+        docker(["exec", GITLAB_CONTAINER, "gitlab-rails", "runner", &ruby])
+            .unwrap_or_else(|e| panic!("seeding GitLab's root token: {e}"));
         get("/user")
             .await
             .unwrap_or_else(|e| panic!("GitLab's root token doesn't work: {e}"));

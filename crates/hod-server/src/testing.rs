@@ -984,8 +984,7 @@ impl ForgejoServer {
         if admin {
             args.push("--admin");
         }
-        let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let out = docker(&owned).unwrap_or_else(|e| panic!("creating user {login}: {e}"));
+        let out = docker(&args).unwrap_or_else(|e| panic!("creating user {login}: {e}"));
         self.users.lock().unwrap().push(login.clone());
         let token = out
             .lines()
@@ -1116,28 +1115,23 @@ impl ForgejoServer {
 impl Drop for ForgejoServer {
     fn drop(&mut self) {
         if self.fresh {
-            let _ = docker(&[
-                "rm".into(),
-                "--force".into(),
-                "--volumes".into(),
-                self.container.clone(),
-            ]);
+            let _ = docker(["rm", "--force", "--volumes", &self.container]);
             return;
         }
         // Newest first: a fork goes before the repository it came from.
         let users = std::mem::take(&mut *self.users.lock().unwrap());
         for user in users.iter().rev() {
-            let args = [
+            let username = format!("--username={user}");
+            let _ = docker([
                 "exec",
                 &self.container,
                 "forgejo",
                 "admin",
                 "user",
                 "delete",
-            ];
-            let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            args.extend(["--purge".into(), format!("--username={user}")]);
-            let _ = docker(&args);
+                "--purge",
+                &username,
+            ]);
         }
     }
 }
@@ -1190,23 +1184,13 @@ enum Container {
 /// was made from an image other than `image`, as its `label` says.
 fn shared_container(name: &str, image: &str, label: &str) -> Container {
     let inspect = |format: &str| {
-        docker(&[
-            "inspect".into(),
-            "--format".into(),
-            format.into(),
-            name.into(),
-        ])
-        .ok()
-        .map(|s| s.trim().to_string())
+        docker(["inspect", "--format", format, name])
+            .ok()
+            .map(|s| s.trim().to_string())
     };
     let made_from = inspect(&format!("{{{{index .Config.Labels \"{label}\"}}}}"));
     if made_from.as_deref().is_some_and(|i| i != image) {
-        let _ = docker(&[
-            "rm".into(),
-            "--force".into(),
-            "--volumes".into(),
-            name.into(),
-        ]);
+        let _ = docker(["rm", "--force", "--volumes", name]);
     }
     match inspect("{{.State.Running}}").as_deref() {
         Some("true") => Container::Running,
@@ -1221,7 +1205,7 @@ fn shared_forgejo() {
     match shared_container(FORGEJO_CONTAINER, FORGEJO_IMAGE, FORGEJO_IMAGE_LABEL) {
         Container::Running => {}
         Container::Stopped => {
-            let _ = docker(&["start".into(), FORGEJO_CONTAINER.into()]);
+            let _ = docker(["start", FORGEJO_CONTAINER]);
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
@@ -1248,7 +1232,11 @@ fn hod_executor_available() -> bool {
     false
 }
 
-fn docker(args: &[String]) -> Result<String, String> {
+fn docker<I, S>(args: I) -> Result<String, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
     let out = Command::new("docker")
         .args(args)
         .output()

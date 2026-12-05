@@ -137,12 +137,15 @@ fn shared_vault() {
     match shared_container(VAULT_CONTAINER, VAULT_IMAGE, VAULT_IMAGE_LABEL) {
         Container::Running => {}
         Container::Stopped => {
-            let _ = docker(&["start".into(), VAULT_CONTAINER.into()]);
+            let _ = docker(["start", VAULT_CONTAINER]);
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
         Container::Missing => {
-            let args = [
+            let token = format!("VAULT_DEV_ROOT_TOKEN_ID={ROOT_TOKEN}");
+            let listen = format!("VAULT_DEV_LISTEN_ADDRESS=127.0.0.1:{VAULT_PORT}");
+            let label = format!("{VAULT_IMAGE_LABEL}={VAULT_IMAGE}");
+            let _ = docker([
                 "run",
                 "--detach",
                 "--name",
@@ -154,17 +157,13 @@ fn shared_vault() {
                 "--cap-add",
                 "IPC_LOCK",
                 "--env",
-            ];
-            let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            args.extend([
-                format!("VAULT_DEV_ROOT_TOKEN_ID={ROOT_TOKEN}"),
-                "--env".into(),
-                format!("VAULT_DEV_LISTEN_ADDRESS=127.0.0.1:{VAULT_PORT}"),
-                "--label".into(),
-                format!("{VAULT_IMAGE_LABEL}={VAULT_IMAGE}"),
-                VAULT_IMAGE.into(),
+                &token,
+                "--env",
+                &listen,
+                "--label",
+                &label,
+                VAULT_IMAGE,
             ]);
-            let _ = docker(&args);
         }
     }
 }
