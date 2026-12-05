@@ -358,7 +358,9 @@ impl Compiler<'_> {
         (inputs, steps, info)
     }
 
-    fn missing_input(
+    /// `name`, which `origin` requires, isn't given: reported at the
+    /// `with:` mapping `n`, or at `at` without one.
+    pub(super) fn missing_input(
         &mut self,
         n: Option<&Node>,
         at: Pos,

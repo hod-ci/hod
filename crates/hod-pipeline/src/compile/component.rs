@@ -1295,13 +1295,7 @@ impl Compiler<'_> {
                 (Some(e), _) => self.input_value(&e.value, input, &what, scope),
                 (None, Some(d)) => Some(literal_template(d)),
                 (None, None) => {
-                    self.diags.add(
-                        n.map_or(at, |n| n.pos),
-                        format!(
-                            "{what}: missing input {:?} ({}), which {} requires",
-                            input.name, input.ty, m.ir.origin
-                        ),
-                    );
+                    self.missing_input(n, at, &what, &input.name, &input.ty, &m.ir.origin);
                     None
                 }
             };
