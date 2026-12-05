@@ -166,29 +166,37 @@ Status: done (01eb9a3).
 
 **E1. `start_daemon` uses `running()` and `last_lines()`** — medium, trivial. `crates/hod-executor/src/docker.rs:513-541`.
 Make `Docker::running` and `Docker::last_lines` in docker/gateway.rs:223-240 `pub(super)` and write the wait as `while self.output(&[.. "version"]).is_err() { if !self.running(..) || now >= deadline { return Err(..) } sleep(200ms) }`. Same commands, order and error text.
+Status: done (b07fb82).
 
 **E2. One teardown path in `Docker::start`** — medium, medium. `crates/hod-executor/src/docker.rs:631-771`, `1311-1315`.
 Now: five hand-written cleanup sequences, and `Container::finish` repeats the last one.
 Change: `fn remove_job(&self, name, res: &mut Resources)` (services, then `rm --force --volumes name`, then `res.remove`); move the fallible body into `start_in(...) -> Result<Container, Error>` that ends with `resources: std::mem::take(res)`. Don't build the result with `..parts` struct update: `Container` implements `Drop` (E0509).
 Safe because: `Services::remove` and `Resources::remove` are idempotent; on the early paths the only new effect is one ignored `docker rm` of a name `remove_leftovers` already removed.
+Status: done (4215b16). A fake docker (da59f6c) logged the commands of each failure path before and after: the same, but for one more `docker rm` of the job container when its network fails, a no-op on a missing name.
 
 **E3. `rm_containers_matching(filter)`** — medium (verifier: low), small. `crates/hod-executor/src/docker.rs:592-600`, `146-154`, `docker/services.rs:422-430`.
 One helper for `ps --all --quiet --filter` then `rm --force --volumes <ids>` (skipped when empty). Use it in `stop_step`, `remove_services_of`, `remove_own_containers`. Leave the single-name `rm` calls alone; keep `own_containers()` (used at 220).
+Status: done (1f76a9b), for `stop_step`, `remove_services_of` and `remove_own_containers`, each keeping its own filter.
 
 **E4. `write_0400` helper** — low, trivial. `crates/hod-executor/src/host.rs:192-208`, `233-250`.
 Same remove/create_new/mode 0400/write in `HostIdentity::write` and `WrittenSecrets::write`; cleanup and error mapping stay at the call sites.
+Status: done (b9ce471).
 
 **E5. `copy_in` uses the cached `user()`** — low, trivial. `crates/hod-executor/src/docker.rs:1249-1253`.
 Saves a `docker exec` per dependency-cache restore. Also drop the extra `.trim()`s in `user()` (826-827) and `base_path` (1225-1229): `output()` already trims.
+Status: done (f2a81a0).
 
 **E6. `remove_orphans` table holds list command and ID template** — low, trivial. `crates/hod-executor/src/docker.rs:173-191`.
 Replace the `kind` string `match` (whose `_` arm would run `volume ls` on a typo) with `(list, id, rm)` tuples.
+Status: done (6bf1593).
 
 **E7. `stream()` without boxed readers** — low, trivial. `crates/hod-executor/src/lib.rs:655-671`.
 A nested `fn read_into(r: impl Read + Send + 'static, mask, tx)` called for stdout and stderr; the original `tx` still moves into the wait thread.
+Status: done (527abda).
 
 **E8. Share `INTERRUPT_GRACE`** — low, trivial. `crates/hod-executor/src/docker.rs:604`, `host.rs:134`.
 Make it `pub(crate)` and use it in `stop_step` instead of `from_secs(10)`; host.rs:122-124 already says the host does it "as Docker does".
+Status: done (1b4d5f9).
 
 (The getuid/getgid `extern` block is in section 2.)
 
