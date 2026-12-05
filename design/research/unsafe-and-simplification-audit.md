@@ -479,34 +479,45 @@ Delete unused `root()`, make `posted`/`ids` private (keep `unreachable`, `failur
 ### hod-runner
 
 **R1. `fail_setup` for the two setup failures** — medium, small. `crates/hod-runner/src/assignment.rs:170-237`.
+Status: done (9d600dc).
 
 **R2. `StorageCtx::handle` builds one reply** — medium, small. `crates/hod-runner/src/assignment.rs:605-688`.
 Each arm returns `Result<storage_reply::Result, StorageError>`; the `put` flag and `unreachable!("answered above")` go away.
+Status: done (6d7c2be); the `put` list, which a new put request could have been left out of, goes.
 
 **R3. `during()` for the watch-leases-and-signals loop** — medium, medium. `crates/hod-runner/src/supervisor.rs:645-809`.
 Three copies of safety-relevant lease fencing (`renew` 656-666, `call` 705-715, `wait` 794-808). Use a free function over the five `&mut` fields first; a `Watch` sub-struct touches every other `self.jobs`/`self.stops`.
+Status: done (9403cbe). Tests check that a job whose lease ran out is stopped during a wait (failing without `fence`) and that a second stop gives up; the runner e2e tests pass as before.
 
 **R4. Control arm only records the request** — low, trivial. `crates/hod-runner/src/assignment.rs:447-465`.
 The check after the select already sends SIGTERM and arms `kill_at`; reword its comment at 461.
+Status: skipped (2 lines in signal handling; full equivalence needs the `kill_at.is_none()` gate kept).
 
 **R5. Merge the two `Err` arms** — low, trivial. `crates/hod-runner/src/assignment.rs:239-262`.
+Status: done (c15f7a1).
 
 **R6. `Pipe::request(impl Into<Request>)`** — low, trivial. `crates/hod-runner/src/pipe.rs:146` (finding cited 592; corrected), seven call sites in `job_process.rs`.
 The test at pipe.rs:268-274 must drop its `.into()` (E0283 otherwise). Skip the `found_dir` helper.
+Status: done (23b3c8a).
 
 **R7. `job_process` uses `assignment::grace`** — low, trivial. `crates/hod-runner/src/job_process.rs:90-95`.
 The job process must kill host steps before the supervisor's SIGKILL, so the "at least 1 s" rule should live once.
+Status: done (a96cc62).
 
 **R8. One `now_ms`** — low, trivial. `crates/hod-runner/src/assignment.rs:1040-1044`, `job_process.rs:572-576`.
 Put it in main.rs; trim the job_process.rs:18 import.
+Status: done (0a7aed7).
 
 **R9. `lifetime()` with `SystemTime`** — low, trivial. `crates/hod-runner/src/supervisor.rs:243-249`.
 Use `UNIX_EPOCH.checked_add(..)`: plain `+` would panic on Windows for a huge server-sent expiry.
+Status: dropped: `lifetime()` does saturating integer arithmetic, with no `SystemTime +`, and can't panic (listed in section 4).
 
 **R10. Reuse the stored TLS config** — low, trivial. `crates/hod-runner/src/supervisor.rs:521`.
 `hod_tls::http(TLS.get().cloned())?`, as `client()` already does at 191.
+Status: done (e808aed).
 
 **R11. Move log bytes instead of cloning** — low, trivial. `crates/hod-runner/src/job_process.rs:432-467`.
+Status: skipped (no lines saved; one allocation per log line).
 
 ### hod-runner-proto
 
@@ -636,6 +647,7 @@ Do not re-propose these without new evidence.
 - `crates/hod-auth/src/token.rs:62` (derive `Kind::name` from `prefix`): strings still appear in `PATTERN`, a test already ties all three, and byte slicing is less clear.
 - `crates/hod-api/src/lib.rs:1387` (`path_segment` without `format!` per byte): not simpler, negligible speed, and against the codebase's common idiom.
 - `crates/hod-tls/src/lib.rs:135` (shared builder for `http`/`blocking_http`): saves ~2 lines once the required `let` for the clippy allow is kept; the sketch didn't compile.
+- R9, `crates/hod-runner/src/supervisor.rs` `lifetime()` (`UNIX_EPOCH.checked_add`): it already does saturating u128 arithmetic with no `SystemTime +`, so it can't panic; the crate is Unix-only, so the Windows case doesn't arise (2026-12-05).
 - F3, `crates/hod-forge/src/{forgejo,gitlab,github}.rs` `convert_push` (one `push_hook`): the forges mark created and deleted pushes differently (GitLab only by an all-zeros `before`), and this code decides diff bases for `changed()`; the copies stay (2026-12-05).
 - `crates/hod-egress/src/lib.rs:332` (`note()` lock helper): two lock sites in one 20-line impl; the inline form matches the rest of the workspace.
 
