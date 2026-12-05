@@ -219,20 +219,18 @@ async fn check_upstream(
             "the server couldn't get a git credential for the repository",
         )
     })?;
-    let auth = match auth {
-        Some(a) => a,
+    let authorization = match auth {
+        // At a `/`: `…/acme` mustn't cover `…/acme-evil/…`.
+        Some(a) if !repo_url.starts_with(&format!("{}/", a.url.trim_end_matches('/'))) => {
+            return Err(Refused::new(
+                StatusCode::NOT_FOUND,
+                "the job's repository isn't on the server's forge: clone it directly",
+            ));
+        }
+        Some(a) => Some(a.authorization),
         // Such as a public repository the GitHub App isn't installed on:
         // read it as anyone can; pushing needs the credential.
-        None if service == Service::UploadPack => {
-            return Ok(Upstream {
-                org: t.org,
-                job,
-                project_repo_url: repo_url.clone(),
-                repo_url: repo_url.trim_end_matches('/').to_string(),
-                authorization: None,
-                push_refs: t.push.map(|(_, refs)| refs),
-            });
-        }
+        None if service == Service::UploadPack => None,
         None => {
             return Err(Refused::new(
                 StatusCode::NOT_FOUND,
@@ -240,19 +238,12 @@ async fn check_upstream(
             ));
         }
     };
-    // At a `/`: `…/acme` mustn't cover `…/acme-evil/…`.
-    if !repo_url.starts_with(&format!("{}/", auth.url.trim_end_matches('/'))) {
-        return Err(Refused::new(
-            StatusCode::NOT_FOUND,
-            "the job's repository isn't on the server's forge: clone it directly",
-        ));
-    }
     Ok(Upstream {
         org: t.org,
         job,
         project_repo_url: repo_url.clone(),
         repo_url: repo_url.trim_end_matches('/').to_string(),
-        authorization: Some(auth.authorization),
+        authorization,
         push_refs: t.push.map(|(_, refs)| refs),
     })
 }
@@ -315,15 +306,6 @@ impl IntoResponse for Refused {
         }
         r
     }
-}
-
-fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Response {
-    let e = e.into();
-    tracing::error!(error = %Chain(&*e), "git proxy");
-    refuse(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "internal error; see the server log",
-    )
 }
 
 /// The client for the forge. No overall timeout: big clones take a while.
@@ -404,7 +386,7 @@ async fn forward(req: reqwest::RequestBuilder, headers: &HeaderMap, want_type: &
         }
     }
     out.body(Body::from_stream(resp.bytes_stream()))
-        .unwrap_or_else(internal)
+        .unwrap_or_else(|e| Refused::internal(e).into_response())
 }
 
 #[derive(Deserialize)]
@@ -494,7 +476,7 @@ async fn service_post(app: &App, job: &str, request: Request, service: Service) 
                     .record_hod_push(up.org, &up.project_repo_url, git_ref, sha, up.job)
                     .await
                 {
-                    return internal(e);
+                    return Refused::internal(e).into_response();
                 }
             }
             body
