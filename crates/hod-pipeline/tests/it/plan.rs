@@ -411,7 +411,20 @@ fn outputs_reach_the_jobs_that_need_them() {
     );
     match decide_job(&p, job("report"), &ev, &vars, &failed) {
         Decision::Fail(r) => assert!(
-            r.contains("jobs.plan.outputs.publish: plan ended with failure, so it has no outputs"),
+            r.contains(
+                "jobs.plan.outputs.publish: plan ended with failure, so it has no outputs; read it only after checking jobs.plan.result == \"success\""
+            ),
+            "{r}"
+        ),
+        d => panic!("{d:?}"),
+    }
+    // A job that succeeded without writing an output: why it's missing.
+    let succeeded = HashMap::from([("plan".to_string(), with_outputs("success", &[]))]);
+    match decide_job(&p, job("report"), &ev, &vars, &succeeded) {
+        Decision::Fail(r) => assert!(
+            r.contains(
+                "jobs.plan.outputs.publish: plan has no value for it (the step that writes it was skipped by its `if:`, or failed and allow_failure let it through)"
+            ),
             "{r}"
         ),
         d => panic!("{d:?}"),
