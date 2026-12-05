@@ -335,27 +335,29 @@ impl Client {
     /// token names none), fetching the JWKS again once if it isn't there:
     /// the provider may have rotated its keys.
     async fn key(&self, d: &Discovery, kid: Option<&str>) -> Result<DecodingKey, Error> {
-        let mut jwks = self.jwks.lock().await;
-        for fresh in [false, true] {
-            if fresh || jwks.is_none() {
-                *jwks = Some(self.get_json(&d.jwks_uri).await?);
-            }
-            let set = jwks.as_ref().expect("just fetched");
-            let jwk = match kid {
-                Some(kid) => set.find(kid),
-                None if set.keys.len() == 1 => set.keys.first(),
-                None => None,
-            };
-            if let Some(jwk) = jwk {
-                return DecodingKey::from_jwk(jwk).map_err(|e| Error::Token(format!("key: {e}")));
-            }
-            if fresh {
-                break;
-            }
+        fn decode(jwk: &jsonwebtoken::jwk::Jwk) -> Result<DecodingKey, Error> {
+            DecodingKey::from_jwk(jwk).map_err(|e| Error::Token(format!("key: {e}")))
         }
-        Err(Error::Token(format!(
-            "no key {} in the provider's JWKS",
-            kid.unwrap_or("(none named)")
-        )))
+        let mut jwks = self.jwks.lock().await;
+        if let Some(jwk) = jwks.as_ref().and_then(|set| pick(set, kid)) {
+            return decode(jwk);
+        }
+        let set = jwks.insert(self.get_json(&d.jwks_uri).await?);
+        let jwk = pick(set, kid).ok_or_else(|| {
+            Error::Token(format!(
+                "no key {} in the provider's JWKS",
+                kid.unwrap_or("(none named)")
+            ))
+        })?;
+        decode(jwk)
+    }
+}
+
+/// The key `kid` names in `set`, or its only key if the token names none.
+fn pick<'a>(set: &'a JwkSet, kid: Option<&str>) -> Option<&'a jsonwebtoken::jwk::Jwk> {
+    match kid {
+        Some(kid) => set.find(kid),
+        None if set.keys.len() == 1 => set.keys.first(),
+        None => None,
     }
 }

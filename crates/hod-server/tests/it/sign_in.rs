@@ -359,6 +359,22 @@ async fn a_rotated_key_is_fetched() {
 }
 
 #[tokio::test]
+async fn an_unknown_key_fetches_the_jwks_once() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    idp.knobs(IdpKnobs {
+        unknown_key: true,
+        ..Default::default()
+    });
+    assert!(sign_in(&s, "idp").await.is_err());
+    assert_eq!(idp.jwks_fetches(), 1, "nothing was cached: one fetch");
+    assert!(sign_in(&s, "idp").await.is_err());
+    assert_eq!(idp.jwks_fetches(), 2, "not in the cached set: one more");
+}
+
+#[tokio::test]
 async fn the_role_rule_gives_roles_at_sign_in() {
     let idp = FakeIdp::start().await;
     let Some(s) = start(&idp, |_| {}).await else {
