@@ -822,60 +822,38 @@ fn yaml_text(y: &Yaml) -> String {
 
 /// What changed between two manifests that widens what a component can do.
 fn review(before: Option<&Yaml>, after: &Yaml) -> Vec<String> {
-    let list = |y: Option<&Yaml>, a: &str, b: &str| -> Vec<String> {
-        y.and_then(|y| y[a][b].as_vec())
+    // The lists of names a component asks for or gives out: what each is
+    // called in a message, where it is, and how to read a name from an item.
+    type Name = fn(&Yaml) -> Option<&str>;
+    let lists: [(&str, &str, &str, Name); 5] = [
+        ("secret", "needs", "secrets", Yaml::as_str),
+        ("identity", "needs", "identity", |i| {
+            i.as_str().or(i["name"].as_str())
+        }),
+        ("network host", "needs", "network", Yaml::as_str),
+        ("exported file", "exports", "files", |i| {
+            i["path"].as_str().or(i.as_str())
+        }),
+        ("exported variable", "exports", "env", Yaml::as_str),
+    ];
+    let names = |y: Option<&Yaml>, section: &str, key: &str, name: Name| -> Vec<String> {
+        y.and_then(|y| y[section][key].as_vec())
             .map(|v| {
                 v.iter()
-                    .filter_map(|i| i.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let identities = |y: Option<&Yaml>| -> Vec<String> {
-        y.and_then(|y| y["needs"]["identity"].as_vec())
-            .map(|v| {
-                v.iter()
-                    .filter_map(|i| {
-                        i.as_str()
-                            .map(str::to_owned)
-                            .or_else(|| i["name"].as_str().map(str::to_owned))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let files = |y: Option<&Yaml>| -> Vec<String> {
-        y.and_then(|y| y["exports"]["files"].as_vec())
-            .map(|v| {
-                v.iter()
-                    .filter_map(|i| i["path"].as_str().or(i.as_str()).map(str::to_owned))
+                    .filter_map(|i| name(i).map(str::to_owned))
                     .collect()
             })
             .unwrap_or_default()
     };
     let mut out = Vec::new();
-    let mut added = |what: &str, old: Vec<String>, new: Vec<String>| {
-        for n in new.iter().filter(|n| !old.contains(n)) {
-            out.push(format!("new {what}: {n}"));
+    for (what, section, key, name) in lists {
+        let old = names(before, section, key, name);
+        for n in names(Some(after), section, key, name) {
+            if !old.contains(&n) {
+                out.push(format!("new {what}: {n}"));
+            }
         }
-    };
-    added(
-        "secret",
-        list(before, "needs", "secrets"),
-        list(Some(after), "needs", "secrets"),
-    );
-    added("identity", identities(before), identities(Some(after)));
-    added(
-        "network host",
-        list(before, "needs", "network"),
-        list(Some(after), "needs", "network"),
-    );
-    added("exported file", files(before), files(Some(after)));
-    added(
-        "exported variable",
-        list(before, "exports", "env"),
-        list(Some(after), "exports", "env"),
-    );
+    }
     // Under the seal a destination input takes only the secret's pin or its
     // default: an input that stops being one, or a changed default, changes
     // where a sealed secret may go.
