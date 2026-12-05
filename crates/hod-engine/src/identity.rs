@@ -76,18 +76,18 @@ pub(crate) fn deliver(
         wake: Condvar::new(),
         warnings: Mutex::new(Vec::new()),
     });
+    let fetcher = Fetcher {
+        source,
+        files: files.clone(),
+        masker,
+        job: job.to_string(),
+        step,
+        shared: shared.clone(),
+    };
     let mut due = Vec::new();
     for g in grants {
         let fetched = Instant::now();
-        match fetch(
-            source.as_ref(),
-            files.as_ref(),
-            &masker,
-            job,
-            step,
-            g,
-            &shared,
-        ) {
+        match fetcher.fetch(g) {
             Ok(Fetched::Written(left)) => due.push(fetched + refresh_in(left)),
             Ok(Fetched::Stopped) => unreachable!("not stopped yet"),
             Err(e) => {
@@ -96,26 +96,10 @@ pub(crate) fn deliver(
             }
         }
     }
-    let (thread_shared, thread_files, grants, job) = (
-        shared.clone(),
-        files.clone(),
-        grants.to_vec(),
-        job.to_string(),
-    );
+    let grants = grants.to_vec();
     // Detached: the step's end doesn't wait for a fetch in flight, and
     // nothing is written once it has stopped.
-    std::thread::spawn(move || {
-        refresh(
-            source.as_ref(),
-            thread_files.as_ref(),
-            &masker,
-            &job,
-            step,
-            &grants,
-            due,
-            &thread_shared,
-        );
-    });
+    std::thread::spawn(move || fetcher.refresh(&grants, due));
     Ok(Delivery {
         shared,
         files,
@@ -184,29 +168,78 @@ enum Fetched {
     Stopped,
 }
 
-/// Fetches grant `g`'s token, then, unless the step has ended, masks it
-/// and writes it: masked before any process can read it.
-fn fetch(
-    source: &dyn Identities,
-    files: &dyn IdentityFiles,
-    masker: &Masker,
-    job: &str,
+/// What fetching a step's tokens needs: kept by the thread that keeps
+/// them fresh.
+struct Fetcher {
+    source: Arc<dyn Identities>,
+    files: Arc<dyn IdentityFiles>,
+    masker: Masker,
+    job: String,
     step: usize,
-    g: &ir::StepIdentity,
-    shared: &Shared,
-) -> Result<Fetched, String> {
-    let token = source
-        .token(job, step, g)
-        .map_err(|e| format!("OIDC token {}: {e}", g.name))?;
-    let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
-    if *stopped {
-        return Ok(Fetched::Stopped);
+    shared: Arc<Shared>,
+}
+
+impl Fetcher {
+    /// Fetches grant `g`'s token, then, unless the step has ended, masks
+    /// it and writes it: masked before any process can read it.
+    fn fetch(&self, g: &ir::StepIdentity) -> Result<Fetched, String> {
+        let token = self
+            .source
+            .token(&self.job, self.step, g)
+            .map_err(|e| format!("OIDC token {}: {e}", g.name))?;
+        let stopped = self
+            .shared
+            .stopped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *stopped {
+            return Ok(Fetched::Stopped);
+        }
+        self.masker.add(token.value.expose_secret());
+        self.files
+            .write(&g.name, token.value.expose_secret())
+            .map_err(|e| e.to_string())?;
+        Ok(Fetched::Written(token.expires_in))
     }
-    masker.add(token.value.expose_secret());
-    files
-        .write(&g.name, token.value.expose_secret())
-        .map_err(|e| e.to_string())?;
-    Ok(Fetched::Written(token.expires_in))
+
+    /// Fetches each of `grants`' tokens again when it is `due`, until the
+    /// step ends.
+    fn refresh(&self, grants: &[ir::StepIdentity], mut due: Vec<Instant>) {
+        let shared = &self.shared;
+        loop {
+            let next = due.iter().min().copied().unwrap_or_else(Instant::now);
+            let wait = next.saturating_duration_since(Instant::now());
+            {
+                let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
+                let (stopped, _) = shared
+                    .wake
+                    .wait_timeout_while(stopped, wait, |s| !*s)
+                    .unwrap_or_else(|e| e.into_inner());
+                if *stopped {
+                    return;
+                }
+            }
+            for (i, g) in grants.iter().enumerate() {
+                let now = Instant::now();
+                if due[i] > now {
+                    continue;
+                }
+                match self.fetch(g) {
+                    Ok(Fetched::Written(left)) => due[i] = now + refresh_in(left),
+                    Ok(Fetched::Stopped) => return,
+                    Err(e) => {
+                        let mut warnings =
+                            shared.warnings.lock().unwrap_or_else(|e| e.into_inner());
+                        match warnings.iter_mut().find(|(w, _)| *w == e) {
+                            Some((_, n)) => *n += 1,
+                            None => warnings.push((e, 1)),
+                        }
+                        due[i] = now + RETRY;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// When to fetch a token that has `left` again: at about 80% of it.
@@ -215,51 +248,6 @@ fn refresh_in(left: Option<Duration>) -> Duration {
         None => UNKNOWN_EXPIRY_REFRESH,
         Some(left) if left.is_zero() => RETRY,
         Some(left) => left.mul_f64(0.8).max(MIN_WAIT),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn refresh(
-    source: &dyn Identities,
-    files: &dyn IdentityFiles,
-    masker: &Masker,
-    job: &str,
-    step: usize,
-    grants: &[ir::StepIdentity],
-    mut due: Vec<Instant>,
-    shared: &Shared,
-) {
-    loop {
-        let next = due.iter().min().copied().unwrap_or_else(Instant::now);
-        let wait = next.saturating_duration_since(Instant::now());
-        {
-            let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
-            let (stopped, _) = shared
-                .wake
-                .wait_timeout_while(stopped, wait, |s| !*s)
-                .unwrap_or_else(|e| e.into_inner());
-            if *stopped {
-                return;
-            }
-        }
-        for (i, g) in grants.iter().enumerate() {
-            let now = Instant::now();
-            if due[i] > now {
-                continue;
-            }
-            match fetch(source, files, masker, job, step, g, shared) {
-                Ok(Fetched::Written(left)) => due[i] = now + refresh_in(left),
-                Ok(Fetched::Stopped) => return,
-                Err(e) => {
-                    let mut warnings = shared.warnings.lock().unwrap_or_else(|e| e.into_inner());
-                    match warnings.iter_mut().find(|(w, _)| *w == e) {
-                        Some((_, n)) => *n += 1,
-                        None => warnings.push((e, 1)),
-                    }
-                    due[i] = now + RETRY;
-                }
-            }
-        }
     }
 }
 
