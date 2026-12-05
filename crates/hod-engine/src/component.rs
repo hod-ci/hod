@@ -165,16 +165,40 @@ pub(crate) fn write_inputs(slot: &Slot, inputs: &[(String, String, String)]) -> 
     create_dir_all(root, &slot.step.join("inputs")).map_err(fail)?;
     create_dir_all(root, &slot.step.join("outputs")).map_err(fail)?;
     write(root, &slot.step.join("exports"), b"").map_err(fail)?;
-    let mut json = serde_json::Map::new();
-    for (name, ty, value) in inputs {
+    for (name, _, value) in inputs {
         write(root, &slot.step.join("inputs").join(name), value.as_bytes()).map_err(fail)?;
-        let v = hod_pipeline::outputs::parse(ty, value.as_bytes())
-            .map(|v| hod_pipeline::outputs::to_json(&v))
-            .unwrap_or_else(|_| serde_json::Value::String(value.clone()));
-        json.insert(name.clone(), v);
     }
-    let text = serde_json::Value::Object(json).to_string();
+    let text = inputs_json(inputs);
     write(root, &slot.step.join("inputs.json"), text.as_bytes()).map_err(fail)
+}
+
+/// A component's inputs (name, type, value) as `inputs.json`: each one
+/// typed as declared, or a string if it doesn't read as its type. Guards
+/// get theirs the same way.
+pub(crate) fn inputs_json(inputs: &[(String, String, String)]) -> String {
+    let json: serde_json::Map<String, serde_json::Value> = inputs
+        .iter()
+        .map(|(name, ty, value)| {
+            let v = hod_pipeline::outputs::parse(ty, value.as_bytes())
+                .map(|v| hod_pipeline::outputs::to_json(&v))
+                .unwrap_or_else(|_| serde_json::Value::String(value.clone()));
+            (name.clone(), v)
+        })
+        .collect();
+    serde_json::Value::Object(json).to_string()
+}
+
+/// A component's inputs as `HOD_INPUT_<NAME>` variables, for components
+/// and guards alike.
+pub(crate) fn input_vars(
+    inputs: &[(String, String, String)],
+) -> impl Iterator<Item = (String, String)> + '_ {
+    inputs.iter().map(|(name, _, value)| {
+        (
+            format!("HOD_INPUT_{}", name.to_ascii_uppercase()),
+            value.clone(),
+        )
+    })
 }
 
 /// The variables a component step gets besides the job's and its own.
@@ -185,12 +209,7 @@ pub(crate) fn env(slot: &Slot, inputs: &[(String, String, String)]) -> Vec<(Stri
         ("HOD_EXPORTS".into(), format!("{}/exports", slot.step_in)),
         ("HOD_OUTPUTS".into(), format!("{}/outputs", slot.step_in)),
     ];
-    for (name, _, value) in inputs {
-        env.push((
-            format!("HOD_INPUT_{}", name.to_ascii_uppercase()),
-            value.clone(),
-        ));
-    }
+    env.extend(input_vars(inputs));
     env
 }
 

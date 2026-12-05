@@ -44,7 +44,6 @@ const MAX_HOSTS: usize = 2000;
 pub(crate) fn prepare(g: &GuardWork, dir: &Path) -> std::io::Result<hod_executor::GuardSpec> {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir.join("inputs"))?;
-    let mut json = serde_json::Map::new();
     let mut env = vec![
         ("HOD_GUARD_DIR".to_string(), hod_executor::GUARD.to_string()),
         (
@@ -56,20 +55,13 @@ pub(crate) fn prepare(g: &GuardWork, dir: &Path) -> std::io::Result<hod_executor
             format!("{}/hosts.json", hod_executor::GUARD),
         ),
     ];
-    for (name, ty, value) in &g.inputs {
+    for (name, _, value) in &g.inputs {
         fs::write(dir.join("inputs").join(name), value)?;
-        let v = hod_pipeline::outputs::parse(ty, value.as_bytes())
-            .map(|v| hod_pipeline::outputs::to_json(&v))
-            .unwrap_or_else(|_| serde_json::Value::String(value.clone()));
-        json.insert(name.clone(), v);
-        env.push((
-            format!("HOD_INPUT_{}", name.to_ascii_uppercase()),
-            value.clone(),
-        ));
     }
+    env.extend(crate::component::input_vars(&g.inputs));
     fs::write(
         dir.join("inputs.json"),
-        serde_json::Value::Object(json).to_string(),
+        crate::component::inputs_json(&g.inputs),
     )?;
     let hosts: Vec<serde_json::Value> = g
         .hosts
