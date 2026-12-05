@@ -126,9 +126,7 @@ impl Blobs {
     /// A signed URL to `GET` `key`. It can be used any number of times
     /// until it expires, after `ttl`.
     pub async fn get_url(&self, key: &str, ttl: Duration) -> Result<String, Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
+        checked("key", key)?;
         match &self.signing {
             Signing::Local {
                 key: secret,
@@ -155,9 +153,7 @@ impl Blobs {
         size: u64,
         sha256: &str,
     ) -> Result<SignedPut, Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
+        checked("key", key)?;
         // Lowercase only: the server's own URLs compare it with the
         // received bytes' hash as written.
         if !crate::cache::hex64(sha256) {
@@ -198,23 +194,18 @@ impl Blobs {
 
     /// Stores `data` at `key`, replacing what was there.
     pub async fn put(&self, key: &str, data: Vec<u8>) -> Result<(), Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
+        checked("key", key)?;
         self.store.put(&self.path(key), data.into()).await?;
         Ok(())
     }
 
     /// The blob at `key`, or `None` if there is none.
     pub async fn read(&self, key: &str) -> Result<Option<bytes::Bytes>, Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
-        match self.store.get(&self.path(key)).await {
-            Ok(found) => Ok(Some(found.bytes().await?)),
-            Err(object_store::Error::NotFound { .. }) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        checked("key", key)?;
+        let Some(blob) = found(self.store.get(&self.path(key)).await)? else {
+            return Ok(None);
+        };
+        Ok(Some(blob.bytes().await?))
     }
 
     /// Bytes `range` of the blob at `key`, or `None` if there is none.
@@ -223,33 +214,19 @@ impl Blobs {
         key: &str,
         range: std::ops::Range<u64>,
     ) -> Result<Option<bytes::Bytes>, Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
-        match self.store.get_range(&self.path(key), range).await {
-            Ok(b) => Ok(Some(b)),
-            Err(object_store::Error::NotFound { .. }) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        checked("key", key)?;
+        found(self.store.get_range(&self.path(key), range).await)
     }
 
     /// The size of the blob at `key`, or `None` if there is none.
     pub async fn size(&self, key: &str) -> Result<Option<u64>, Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
-        match self.store.head(&self.path(key)).await {
-            Ok(meta) => Ok(Some(meta.size)),
-            Err(object_store::Error::NotFound { .. }) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        checked("key", key)?;
+        Ok(found(self.store.head(&self.path(key)).await)?.map(|meta| meta.size))
     }
 
     /// Deletes the blob at `key`; a missing blob is not an error.
     pub async fn delete(&self, key: &str) -> Result<(), Error> {
-        if !valid_key(key) {
-            return Err(format!("invalid blob key {key:?}").into());
-        }
+        checked("key", key)?;
         match self.store.delete(&self.path(key)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
             Err(e) => Err(e.into()),
@@ -259,9 +236,7 @@ impl Blobs {
     /// The blobs whose keys start with `prefix` (whole segments, such as
     /// `<org>/cache`), with when each was last written.
     pub async fn list(&self, prefix: &str) -> Result<Vec<(String, SystemTime)>, Error> {
-        if !valid_key(prefix) {
-            return Err(format!("invalid blob prefix {prefix:?}").into());
-        }
+        checked("prefix", prefix)?;
         let strip = if self.prefix.is_empty() {
             String::new()
         } else {
@@ -285,9 +260,7 @@ impl Blobs {
     /// The total size of the blobs whose keys start with `prefix` (whole
     /// segments, such as `<org>/files/<job>`).
     pub async fn total_size(&self, prefix: &str) -> Result<u64, Error> {
-        if !valid_key(prefix) {
-            return Err(format!("invalid blob prefix {prefix:?}").into());
-        }
+        checked("prefix", prefix)?;
         let mut total = 0;
         let mut items = self.store.list(Some(&self.path(prefix)));
         while let Some(item) = items.next().await {
@@ -330,6 +303,25 @@ impl Blobs {
             return false;
         }
         want(secret).as_bytes().ct_eq(sig.as_bytes()).into()
+    }
+}
+
+/// Refuses `s` unless it is a valid blob key; `what` names it in the
+/// error: `key` or `prefix`.
+fn checked(what: &str, s: &str) -> Result<(), Error> {
+    if valid_key(s) {
+        Ok(())
+    } else {
+        Err(format!("invalid blob {what} {s:?}").into())
+    }
+}
+
+/// What an object store call returned, or `None` if there is no such blob.
+fn found<T>(r: object_store::Result<T>) -> Result<Option<T>, Error> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(object_store::Error::NotFound { .. }) => Ok(None),
+        Err(e) => Err(e.into()),
     }
 }
 
