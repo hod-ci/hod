@@ -197,29 +197,38 @@ Make it `pub(crate)` and use it in `stop_step` instead of `from_secs(10)`; host.
 **N1. `run_step` becomes a `JobRun` method** — medium, small. `crates/hod-engine/src/job.rs:1477-1496`.
 Now: 17 parameters with `#[allow(clippy::too_many_arguments)]`; both callers (steps() 877-895, posts() 1026-1044) pass the same nine JobRun fields.
 Change: `fn run_step(&self, i, index, step_env, inputs, post, collected, env, deps)`, borrowing `exports`/`files` inside with `.borrow()`. Drop the allow. `index` stays a parameter (posts number from `steps.len()+k+1`).
+Status: done (5f851b0), from 17 parameters to 9; the `too_many_arguments` allow stays, with a reason, since dropping it would mean rewriting 14 early returns.
 
 **N2. Drop `JobRun`'s RefCells and the `started` vector** — medium, small. `crates/hod-engine/src/job.rs:821-833`.
 `run` is a single-threaded local; `started[i]` is only ever set beside `gated[i] = Some(..)`. `steps()`/`read_outputs()` take `&mut self`; `posts()` matches `&self.gated[i]` directly (no clone); `store_files()` filters on `gated[i].is_some()`.
+Status: done (5f851b0); nothing in job.rs awaits, so `&mut self` replaces the RefCells.
 
 **N3. One `own_outputs` helper** — medium, small. `crates/hod-engine/src/job.rs:1084-1094`, `1566-1576`.
 `read_outputs` and `run_step` must agree on where a step's outputs are (the cache stores what `read_outputs` reads back). Return `(Beneath, declared, Option<exports dir>)` from one function; name it so the local in `run_step` doesn't shadow it.
+Status: done (45d8a71) as `step_outputs`, doc fix 7867545; a second `hod local run` hit the step cache.
 
 **N4. Shared `inputs_json` / `input_vars`** — medium, small. `crates/hod-engine/src/guard.rs:59-73` (finding cited 237; corrected), `component.rs:168-193`.
 Guards get inputs "as a component's" (guard.rs:5), so build both from one place. Use `&[(String, String, String)]` (the `StepInput` alias is private to job.rs). serde_json has no `preserve_order` anywhere, so key order is unchanged.
+Status: done (6cf692b).
 
 **N5. `Fetcher` struct for `fetch`/`refresh`** — low, small. `crates/hod-engine/src/identity.rs:189-264`.
 Bundle source, files, masker, job, step, shared; drop the tuple at 99-104 and the lint allow at 221. `source` and `masker` move in; only `files` and `shared` are Arc-cloned.
+Status: done (048d838); its allow goes.
 
 **N6. Collect exported files with `collect::<Result<..>>()`** — low, trivial. `crates/hod-engine/src/job.rs:1776-1797`.
 `collected` always arrives as `Ok(vec![])`, so assigning the collected result is equivalent; same early stop.
+Status: done (16d0152).
 
 **N7. `Placement::Host if let Some(s) = ...find(..)`** — low, trivial. `crates/hod-engine/src/job.rs:93-111`.
 One search instead of two, no unreachable `unwrap_or_default`.
+Status: done (15a5180).
 
 **N8. `hex::encode` for the three hand-rolled hex encoders** — low, trivial. `crates/hod-engine/src/dep_caches.rs:311-313`, `component.rs:85`, `job.rs:1955`.
 Add `hex.workspace = true`. Lowercase two-digit output, so cache keys stay byte-identical.
+Status: done (05ab40d); a temporary test matched the old encoders, and cache keys are unchanged.
 
 **N9. Stray doc comments** — low, trivial. `crates/hod-engine/src/lib.rs:600` (leftover line in public `JobRequest`'s rustdoc), `job.rs:531` (second doc on `type Log`), `job.rs:1385-1387` (belongs on `fn gate`).
+Status: done (539db45).
 
 ### hod-pipeline
 
