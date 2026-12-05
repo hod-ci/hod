@@ -117,6 +117,14 @@ pub(crate) fn job_state(j: &Job) -> String {
     }
 }
 
+/// Why a job is where it is: its reason, and its reason code if it has one.
+pub(crate) fn job_why(j: &Job) -> String {
+    match j.reason_code {
+        Some(code) => format!("{} ({code})", j.reason),
+        None => j.reason.clone(),
+    }
+}
+
 /// The exit code for a run that ended: success only if the run did.
 pub(crate) fn run_exit(r: &Run) -> ExitCode {
     if r.result == Some(RunResult::Success) {

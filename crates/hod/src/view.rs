@@ -20,7 +20,7 @@ use crate::Result;
 use crate::api::{Api, ServerArgs};
 use crate::context::{self, Checkout, RunRef, short_ref};
 use crate::output::OutputArg;
-use crate::output::{duration, job_state, print_out, run_exit, run_state, table};
+use crate::output::{duration, job_state, job_why, print_out, run_exit, run_state, table};
 use crate::runs::RunArg;
 
 /// How long `hod watch` waits for the run of HEAD to appear.
@@ -348,10 +348,7 @@ fn jobs(run: &Run, now: OffsetDateTime, marks: bool) -> String {
                 (Some(s), None) => duration(now - s),
                 _ => "-".into(),
             };
-            let why = match j.reason_code {
-                Some(code) => format!("{} ({code})", j.reason),
-                None => j.reason.clone(),
-            };
+            let why = job_why(j);
             let name = if marks {
                 format!("{} {}", mark(j), j.name)
             } else {

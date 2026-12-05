@@ -11,7 +11,7 @@ use crate::api::{Api, ServerArgs};
 use crate::context::Checkout;
 use crate::logs::{LogsArgs, logs};
 use crate::output::OutputArg;
-use crate::output::{duration, job_state, run_state, table};
+use crate::output::{duration, job_state, job_why, run_state, table};
 use crate::{Result, context};
 
 /// `hod run`'s commands.
@@ -303,10 +303,7 @@ pub(crate) fn show_run(run: &Run) -> String {
     );
     let width = run.jobs.iter().map(|j| j.name.len()).max().unwrap_or(0);
     for j in &run.jobs {
-        let why = match j.reason_code {
-            Some(code) => format!("{} ({code})", j.reason),
-            None => j.reason.clone(),
-        };
+        let why = job_why(j);
         let line = format!("  {:width$}  {:9} {}", j.name, job_state(j), why.trim());
         out.push_str(line.trim_end());
         out.push('\n');
