@@ -242,21 +242,20 @@ impl Docker {
         let on_host = format!("label={}", host_label());
         let (own, scoped) = (pid_namespace(), SCOPE.get().is_some());
         let mut removed = 0;
-        for (kind, rm) in [
-            ("container", &["rm", "--force", "--volumes"][..]),
-            ("network", &["network", "rm"][..]),
-            ("volume", &["volume", "rm", "--force"][..]),
+        // How to list each kind, what names one, and how to remove it.
+        for (list, id, rm) in [
+            (
+                &["ps", "--all"][..],
+                "{{.ID}}",
+                &["rm", "--force", "--volumes"][..],
+            ),
+            (&["network", "ls"][..], "{{.ID}}", &["network", "rm"][..]),
+            (
+                &["volume", "ls"][..],
+                "{{.Name}}",
+                &["volume", "rm", "--force"][..],
+            ),
         ] {
-            let list: &[&str] = match kind {
-                "container" => &["ps", "--all"],
-                "network" => &["network", "ls"],
-                _ => &["volume", "ls"],
-            };
-            let id = if kind == "volume" {
-                "{{.Name}}"
-            } else {
-                "{{.ID}}"
-            };
             // The namespace before the pid: it may be empty, the pid not.
             let format =
                 format!("{id} {{{{.Label \"sh.hod.pidns\"}}}} {{{{.Label \"sh.hod.pid\"}}}}");
