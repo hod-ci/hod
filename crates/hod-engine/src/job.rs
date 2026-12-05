@@ -1332,26 +1332,18 @@ impl JobRun<'_> {
             && !post
         {
             if matches!(&ran, Ok(e) if e.code == 0 && !e.timed_out) {
-                let mut got = Vec::new();
-                for f in &x.files {
-                    match env.take_export_file(&f.name) {
-                        Ok(Some(v)) => got.push((f.clone(), v)),
-                        Ok(None) => {
-                            *collected = Err(format!(
-                                "the component declares the file {} in exports: files, but didn't write $HOD_EXPORT_FILES/{}",
-                                f.name, f.name
-                            ));
-                            break;
-                        }
-                        Err(e) => {
-                            *collected = Err(format!("exported file {}: {}", f.name, Chain(&e)));
-                            break;
-                        }
-                    }
-                }
-                if collected.is_ok() {
-                    *collected = Ok(got);
-                }
+                *collected = x
+                    .files
+                    .iter()
+                    .map(|f| match env.take_export_file(&f.name) {
+                        Ok(Some(v)) => Ok((f.clone(), v)),
+                        Ok(None) => Err(format!(
+                            "the component declares the file {} in exports: files, but didn't write $HOD_EXPORT_FILES/{}",
+                            f.name, f.name
+                        )),
+                        Err(e) => Err(format!("exported file {}: {}", f.name, Chain(&e))),
+                    })
+                    .collect();
             }
             env.clear_export_files();
         }
