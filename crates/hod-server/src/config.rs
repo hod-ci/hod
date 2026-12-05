@@ -424,20 +424,7 @@ impl Config {
         ) {
             (None, None, None) => None,
             (Some(url), Some(token), Some(webhook_secret)) => {
-                let url = url.trim_end_matches('/').to_string();
-                let parsed =
-                    url::Url::parse(&url).map_err(|e| format!("HOD_FORGEJO_URL={url}: {e}"))?;
-                if !matches!(parsed.scheme(), "http" | "https") {
-                    return Err(format!("HOD_FORGEJO_URL={url}: want an http or https URL"));
-                }
-                if !git_protocols.iter().any(|p| p == parsed.scheme()) {
-                    return Err(format!(
-                        "HOD_FORGEJO_URL is {}, but HOD_GIT_PROTOCOLS doesn't allow {:?}: \
-                         the server couldn't fetch its repositories",
-                        url,
-                        parsed.scheme()
-                    ));
-                }
+                let url = forge_url("HOD_FORGEJO_URL", &url, &git_protocols)?;
                 if webhook_secret.len() < 32 {
                     return Err("the Forgejo webhook secret must be at least 32 characters".into());
                 }
@@ -741,6 +728,25 @@ const PROXY_VARS: [&str; 6] = [
     "all_proxy",
 ];
 
+/// A forge's URL from setting `var`, without trailing slashes: an http or
+/// https URL whose scheme `HOD_GIT_PROTOCOLS` allows, or the server
+/// couldn't fetch the forge's repositories.
+fn forge_url(var: &str, url: &str, git_protocols: &[String]) -> Result<String, String> {
+    let url = url.trim_end_matches('/');
+    let parsed = url::Url::parse(url).map_err(|e| format!("{var}={url}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("{var}={url}: want an http or https URL"));
+    }
+    if !git_protocols.iter().any(|p| p == parsed.scheme()) {
+        return Err(format!(
+            "{var} is {url}, but HOD_GIT_PROTOCOLS doesn't allow {:?}: \
+             the server couldn't fetch its repositories",
+            parsed.scheme()
+        ));
+    }
+    Ok(url.to_string())
+}
+
 /// The items of a comma-separated setting, trimmed, without empty ones.
 fn comma_list<T: for<'a> From<&'a str>>(v: &str) -> Vec<T> {
     v.split(',')
@@ -844,18 +850,7 @@ fn gitlab(
                 .into());
         }
     };
-    let url = url.trim_end_matches('/').to_string();
-    let parsed = url::Url::parse(&url).map_err(|e| format!("HOD_GITLAB_URL={url}: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("HOD_GITLAB_URL={url}: want an http or https URL"));
-    }
-    if !git_protocols.iter().any(|p| p == parsed.scheme()) {
-        return Err(format!(
-            "HOD_GITLAB_URL is {url}, but HOD_GIT_PROTOCOLS doesn't allow {:?}: \
-             the server couldn't fetch its repositories",
-            parsed.scheme()
-        ));
-    }
+    let url = forge_url("HOD_GITLAB_URL", &url, git_protocols)?;
     if secret.as_ref().is_some_and(|s| s.len() < 32) {
         return Err("the GitLab webhook secret must be at least 32 characters".into());
     }
@@ -954,20 +949,8 @@ fn github_app(
     }
     let url = env("HOD_GITHUB_URL")
         .or(gf.url)
-        .unwrap_or_else(|| "https://github.com".into())
-        .trim_end_matches('/')
-        .to_string();
-    let parsed = url::Url::parse(&url).map_err(|e| format!("HOD_GITHUB_URL={url}: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("HOD_GITHUB_URL={url}: want an http or https URL"));
-    }
-    if !git_protocols.iter().any(|p| p == parsed.scheme()) {
-        return Err(format!(
-            "HOD_GITHUB_URL is {url}, but HOD_GIT_PROTOCOLS doesn't allow {:?}: \
-             the server couldn't fetch its repositories",
-            parsed.scheme()
-        ));
-    }
+        .unwrap_or_else(|| "https://github.com".into());
+    let url = forge_url("HOD_GITHUB_URL", &url, git_protocols)?;
     Ok(Some(hod_forge::GitHubApp {
         app_id,
         client_id,

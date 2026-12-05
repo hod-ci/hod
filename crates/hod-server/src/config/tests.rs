@@ -498,6 +498,33 @@ fn github() {
     ])
     .unwrap_err();
     assert!(e.contains("at least 20"), "{e}");
+    let c = with(&[
+        ("HOD_GITHUB_APP_ID", "123"),
+        ("HOD_GITHUB_CLIENT_ID", "Iv1.abc"),
+        ("HOD_GITHUB_PRIVATE_KEY_FILE", key),
+        ("HOD_GITHUB_WEBHOOK_SECRET", SECRET),
+        ("HOD_GITHUB_URL", "https://ghe.test/"),
+    ])
+    .unwrap();
+    assert_eq!(c.github.unwrap().url.as_str(), "https://ghe.test");
+}
+
+#[test]
+fn forge_urls_are_http_and_a_git_protocol() {
+    let https = ["https".to_string()];
+    let url = forge_url("HOD_X_URL", "https://forge.test//", &https).unwrap();
+    assert_eq!(url, "https://forge.test");
+    let e = forge_url("HOD_X_URL", "not a url", &https).unwrap_err();
+    assert!(e.starts_with("HOD_X_URL=not a url: "), "{e}");
+    let e = forge_url("HOD_X_URL", "ftp://forge.test", &https).unwrap_err();
+    assert_eq!(e, "HOD_X_URL=ftp://forge.test: want an http or https URL");
+    let e = forge_url("HOD_X_URL", "http://forge.test", &https).unwrap_err();
+    assert!(
+        e.starts_with(
+            "HOD_X_URL is http://forge.test, but HOD_GIT_PROTOCOLS doesn't allow \"http\""
+        ),
+        "{e}"
+    );
 }
 
 #[test]
