@@ -953,6 +953,10 @@ fn capabilities(allow_docker: bool) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Signals reach the whole process: under `cargo test` (one process),
+    /// tests that send or watch SIGUSR1/SIGUSR2 take turns.
+    static SIGNALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn running(deadline: Instant) -> (Running, watch::Receiver<Control>) {
         let (control, rx) = watch::channel(Control::Run);
         let job = Running {
@@ -969,6 +973,7 @@ mod tests {
     /// whose lease holds is left alone, and the call's answer comes back.
     #[tokio::test]
     async fn waiting_still_fences_jobs_whose_lease_ran_out() {
+        let _one_at_a_time = SIGNALS.lock().await;
         let mut watchdog = tokio::time::interval(Duration::from_millis(10));
         let (late, _late_rx) = running(Instant::now() - Duration::from_secs(1));
         let (fine, _fine_rx) = running(Instant::now() + Duration::from_secs(3600));
@@ -1003,6 +1008,7 @@ mod tests {
                 self.0.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         }
+        let _one_at_a_time = SIGNALS.lock().await;
         let mut watchdog = tokio::time::interval(Duration::from_secs(3600));
         let mut jobs = HashMap::new();
         let mut sigint = signal(SignalKind::user_defined1()).unwrap();
@@ -1014,14 +1020,11 @@ mod tests {
             let _guard = guard;
             std::future::pending::<()>().await;
         };
+        // Two different signals: two of one kind can merge into one stop.
         tokio::spawn(async {
-            for _ in 0..2 {
+            for sig in [rustix::process::Signal::USR1, rustix::process::Signal::USR2] {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                rustix::process::kill_process(
-                    rustix::process::getpid(),
-                    rustix::process::Signal::USR1,
-                )
-                .unwrap();
+                rustix::process::kill_process(rustix::process::getpid(), sig).unwrap();
             }
         });
         let r = during(
