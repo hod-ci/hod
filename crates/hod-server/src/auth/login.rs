@@ -494,7 +494,7 @@ async fn callback_inner(
 /// The identity in an ID token's (and userinfo's) claims.
 fn oidc_who(issuer: &str, subject: String, mut claims: Map<String, Value>) -> Who {
     // An address the provider says it didn't verify is anyone's to type:
-    // a role rule never sees it.
+    // a role rule never sees it, and it isn't shown as theirs.
     if claims.get("email_verified") == Some(&Value::Bool(false)) {
         claims.remove("email");
     }
@@ -505,8 +505,7 @@ fn oidc_who(issuer: &str, subject: String, mut claims: Map<String, Value>) -> Wh
             .filter(|s| !s.is_empty())
             .map(String::from)
     };
-    // An address the provider says it didn't verify isn't shown as theirs.
-    let email = text("email").filter(|_| claims.get("email_verified") != Some(&Value::Bool(false)));
+    let email = text("email");
     let login = text("preferred_username")
         .or_else(|| email.clone())
         .unwrap_or_else(|| subject.clone());
