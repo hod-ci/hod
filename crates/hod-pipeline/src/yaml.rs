@@ -78,10 +78,7 @@ pub(crate) fn parse(src: &str) -> Result<Node, YamlError> {
     Parser::new_from_str(src)
         .load(&mut b, true)
         .map_err(|e| YamlError {
-            pos: Pos {
-                line: line_or_column(e.marker().line()),
-                column: line_or_column(e.marker().col() + 1),
-            },
+            pos: marker_pos(*e.marker()),
             message: e.info().to_string(),
         })?;
     let mut docs = b.docs.into_iter();
@@ -105,17 +102,31 @@ fn line_starts(src: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Converts a 1-based line and column (in characters) to a byte offset.
-#[cfg(test)]
-pub(crate) fn byte_offset(src: &str, pos: Pos) -> Option<usize> {
-    let start = *line_starts(src).get(pos.line.checked_sub(1)? as usize)?;
+/// The byte offset of 1-based `line` and 0-based character `col` in
+/// `src`, whose line starts are `lines`.
+fn offset_at(src: &str, lines: &[usize], line: usize, col: usize) -> Option<usize> {
+    let start = *lines.get(line.checked_sub(1)?)?;
     let line = &src[start..];
-    let col = pos.column.checked_sub(1)? as usize;
     line.char_indices()
         .map(|(i, _)| i)
         .chain(std::iter::once(line.len()))
         .nth(col)
         .map(|i| start + i)
+}
+
+/// Converts a 1-based line and column (in characters) to a byte offset.
+#[cfg(test)]
+pub(crate) fn byte_offset(src: &str, pos: Pos) -> Option<usize> {
+    let col = pos.column.checked_sub(1)? as usize;
+    offset_at(src, &line_starts(src), pos.line as usize, col)
+}
+
+/// Where a parser marker is, as a 1-based line and column.
+fn marker_pos(m: Marker) -> Pos {
+    Pos {
+        line: line_or_column(m.line()),
+        column: line_or_column(m.col() + 1),
+    }
 }
 
 /// Converts a byte offset to a 1-based line and column (in characters).
@@ -147,21 +158,8 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn pos(&self, m: Marker) -> Pos {
-        Pos {
-            line: line_or_column(m.line()),
-            column: line_or_column(m.col() + 1),
-        }
-    }
-
     fn byte_at(&self, m: Marker) -> Option<usize> {
-        let start = *self.lines.get(m.line().checked_sub(1)?)?;
-        let line = &self.src[start..];
-        line.char_indices()
-            .map(|(i, _)| i)
-            .chain(std::iter::once(line.len()))
-            .nth(m.col())
-            .map(|i| start + i)
+        offset_at(self.src, &self.lines, m.line(), m.col())
     }
 
     fn push(&mut self, node: Node) {
@@ -193,7 +191,7 @@ impl MarkedEventReceiver for Builder<'_> {
                         .filter(|&b| self.src[b..].starts_with(value.as_str())),
                     _ => None,
                 };
-                let pos = self.pos(mark);
+                let pos = marker_pos(mark);
                 self.push(Node {
                     kind: Kind::Scalar(Scalar {
                         value,
@@ -204,16 +202,16 @@ impl MarkedEventReceiver for Builder<'_> {
                 });
             }
             Event::Alias(_) => {
-                let pos = self.pos(mark);
+                let pos = marker_pos(mark);
                 self.push(Node {
                     kind: Kind::Alias,
                     pos,
                 });
             }
-            Event::SequenceStart(..) => self.stack.push(Frame::Seq(self.pos(mark), Vec::new())),
+            Event::SequenceStart(..) => self.stack.push(Frame::Seq(marker_pos(mark), Vec::new())),
             Event::MappingStart(..) => {
                 self.stack
-                    .push(Frame::Map(self.pos(mark), Vec::new(), None))
+                    .push(Frame::Map(marker_pos(mark), Vec::new(), None))
             }
             Event::SequenceEnd | Event::MappingEnd => {
                 let node = match self.stack.pop() {
