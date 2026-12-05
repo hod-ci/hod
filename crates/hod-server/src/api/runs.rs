@@ -183,10 +183,7 @@ async fn slowest_jobs(
         let best = totals
             .into_iter()
             .map(|(name, (sum, n))| (name, sum / n))
-            .fold(None::<(&str, i64)>, |best, (name, mean)| match best {
-                Some((_, m)) if m >= mean => best,
-                _ => Some((name, mean)),
-            });
+            .max_by_key(|&(name, mean)| (mean, std::cmp::Reverse(name)));
         if let Some((name, seconds)) = best {
             out.insert(
                 *project,
