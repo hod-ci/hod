@@ -104,17 +104,6 @@ impl Caller<'_> {
     }
 }
 
-/// The node of a job's `uses:`, if it has one.
-fn uses_node(job: &Node) -> Option<&Node> {
-    let Kind::Map(pairs) = &job.kind else {
-        return None;
-    };
-    pairs.iter().find_map(|(k, v)| match &k.kind {
-        Kind::Scalar(s) if s.value == "uses" => Some(v),
-        _ => None,
-    })
-}
-
 /// The steps input a template's step places (`- steps: ${{ inputs.x }}`):
 /// `Some(Ok(name))`, `Some(Err(()))` if written wrong, `None` if the step
 /// isn't a placeholder.
@@ -146,7 +135,7 @@ impl Compiler<'_> {
     /// records the jobs it makes and their outputs, for the jobs that need
     /// them. False if the job doesn't use one.
     pub(super) fn template_names(&mut self, e: &Entry) -> bool {
-        let Some(uses) = uses_node(&e.value) else {
+        let Some(uses) = e.value.get("uses") else {
             return false;
         };
         let what = format!("job {}", e.key);
@@ -439,7 +428,7 @@ impl Compiler<'_> {
             }
         }
         for name in &t.secrets {
-            if !out.contains_key(name) && f.is_none_or(|f| !self.mapping_has(&f.value, name)) {
+            if !out.contains_key(name) && f.is_none_or(|f| f.value.get(name).is_none()) {
                 self.diags.add(
                     f.map_or(at, |f| f.key_pos),
                     format!(
@@ -449,11 +438,6 @@ impl Compiler<'_> {
             }
         }
         out
-    }
-
-    /// Whether mapping `n` has `key`, without reporting anything.
-    fn mapping_has(&self, n: &Node, key: &str) -> bool {
-        matches!(&n.kind, Kind::Map(pairs) if pairs.iter().any(|(k, _)| matches!(&k.kind, Kind::Scalar(s) if s.value == key)))
     }
 
     /// A template's own grants, renamed to the caller's secrets. The file

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::diag::Pos;
 use crate::files::FileKind;
-use crate::yaml::{self, Kind, Node};
+use crate::yaml::{self, Kind};
 
 /// Most group files one pipeline may use.
 pub const MAX_GROUP_FILES: usize = 64;
@@ -53,17 +53,6 @@ impl Group {
             .map(|(_, e, full)| (e.key.clone(), full.clone()))
             .collect()
     }
-}
-
-/// The node of `key` in the mapping `job`, if it has one.
-pub(super) fn field<'a>(job: &'a Node, key: &str) -> Option<&'a Node> {
-    let Kind::Map(pairs) = &job.kind else {
-        return None;
-    };
-    pairs.iter().find_map(|(k, v)| match &k.kind {
-        Kind::Scalar(s) if s.value == key => Some(v),
-        _ => None,
-    })
 }
 
 /// Why a `from:` path can't name a group file.
@@ -131,7 +120,7 @@ impl Compiler<'_> {
     /// jobs it makes and their outputs, for the jobs that need them. False
     /// if the job has no `from:`.
     pub(super) fn group_names(&mut self, e: &Entry) -> bool {
-        let Some(from) = field(&e.value, "from") else {
+        let Some(from) = e.value.get("from") else {
             return false;
         };
         let what = format!("job {}", e.key);
@@ -139,7 +128,7 @@ impl Compiler<'_> {
             files: Vec::new(),
             jobs: Vec::new(),
         };
-        if let Some(uses) = field(&e.value, "uses") {
+        if let Some(uses) = e.value.get("uses") {
             self.diags.add(
                 uses.pos,
                 format!(

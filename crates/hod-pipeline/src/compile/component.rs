@@ -52,23 +52,16 @@ pub fn group_refs(src: &str) -> Vec<String> {
     let Ok(root) = yaml::parse(src) else {
         return out;
     };
-    let Some(Node {
-        kind: Kind::Map(jobs),
-        ..
-    }) = field(&root, "jobs")
-    else {
-        return out;
-    };
-    for (_, job) in &jobs {
-        let paths: Vec<Node> = match field(job, "from") {
+    for (_, job) in pairs(root.get("jobs")) {
+        let paths = match job.get("from") {
             Some(Node {
                 kind: Kind::Seq(items),
                 ..
-            }) => items,
-            Some(n) => vec![n],
-            None => Vec::new(),
+            }) => items.as_slice(),
+            Some(n) => std::slice::from_ref(n),
+            None => &[],
         };
-        for p in &paths {
+        for p in paths {
             if let Kind::Scalar(s) = &p.kind
                 && let Ok(path) = super::group::group_path(&s.value)
                 && !out.contains(&path)
@@ -124,15 +117,28 @@ pub fn published_refs_with(src: &str, files: &dyn crate::files::Files) -> Vec<St
     out
 }
 
-/// The node of `key` in the mapping `n`, if it has one.
-fn field(n: &Node, key: &str) -> Option<Node> {
-    let Kind::Map(pairs) = &n.kind else {
-        return None;
-    };
-    pairs.iter().find_map(|(k, v)| match &k.kind {
-        Kind::Scalar(s) if s.value == key => Some(v.clone()),
+/// The pairs of the mapping `n`; none if it isn't one.
+fn pairs(n: Option<&Node>) -> &[(Node, Node)] {
+    match n.map(|n| &n.kind) {
+        Some(Kind::Map(pairs)) => pairs,
+        _ => &[],
+    }
+}
+
+/// The items of the sequence `n`; none if it isn't one.
+fn items(n: Option<&Node>) -> &[Node] {
+    match n.map(|n| &n.kind) {
+        Some(Kind::Seq(items)) => items,
+        _ => &[],
+    }
+}
+
+/// The text of the scalar `n`, if it is one.
+fn scalar(n: Option<&Node>) -> Option<&str> {
+    match n.map(|n| &n.kind) {
+        Some(Kind::Scalar(s)) => Some(&s.value),
         _ => None,
-    })
+    }
 }
 
 /// Every job's, guard's and step's `uses:` value. A template's
@@ -143,52 +149,14 @@ fn uses_values(src: &str) -> Vec<String> {
     let Ok(root) = yaml::parse(src) else {
         return out;
     };
-    let Some(Node {
-        kind: Kind::Map(jobs),
-        ..
-    }) = field(&root, "jobs")
-    else {
-        return out;
-    };
-    for (_, job) in &jobs {
-        if let Some(Node {
-            kind: Kind::Scalar(s),
-            ..
-        }) = field(job, "uses")
-        {
-            out.push(s.value.clone());
-        }
-        if let Some(Node {
-            kind: Kind::Seq(guards),
-            ..
-        }) = field(job, "guards")
-        {
-            for guard in &guards {
-                if let Some(Node {
-                    kind: Kind::Scalar(s),
-                    ..
-                }) = field(guard, "uses")
-                {
-                    out.push(s.value.clone());
-                }
-            }
-        }
-        let Some(Node {
-            kind: Kind::Seq(steps),
-            ..
-        }) = field(job, "steps")
-        else {
-            continue;
-        };
-        for step in &steps {
-            if let Some(Node {
-                kind: Kind::Scalar(s),
-                ..
-            }) = field(step, "uses")
-            {
-                out.push(s.value.clone());
-            }
-        }
+    for (_, job) in pairs(root.get("jobs")) {
+        let guards = items(job.get("guards")).iter();
+        let steps = items(job.get("steps")).iter();
+        let uses = std::iter::once(job).chain(guards).chain(steps);
+        out.extend(
+            uses.filter_map(|n| scalar(n.get("uses")))
+                .map(str::to_string),
+        );
     }
     out
 }

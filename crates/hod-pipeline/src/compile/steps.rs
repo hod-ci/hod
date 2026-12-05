@@ -13,23 +13,12 @@ use crate::yaml::{Kind, Node};
 /// the ones with a valid name and type, for the jobs that need it. The
 /// job's own compilation reports the rest.
 pub(super) fn declared_outputs(job: &Node) -> Vec<(String, String)> {
-    fn field<'a>(m: &'a [(Node, Node)], key: &str) -> Option<&'a Node> {
-        m.iter()
-            .find(|(k, _)| matches!(&k.kind, Kind::Scalar(s) if s.value == key))
-            .map(|(_, v)| v)
-    }
-    let Kind::Map(fields) = &job.kind else {
-        return Vec::new();
-    };
-    let Some(Kind::Seq(steps)) = field(fields, "steps").map(|n| &n.kind) else {
+    let Some(Kind::Seq(steps)) = job.get("steps").map(|n| &n.kind) else {
         return Vec::new();
     };
     let mut out: Vec<(String, String)> = Vec::new();
     for step in steps {
-        let Kind::Map(step) = &step.kind else {
-            continue;
-        };
-        let Some(Kind::Map(decls)) = field(step, "outputs").map(|n| &n.kind) else {
+        let Some(Kind::Map(decls)) = step.get("outputs").map(|n| &n.kind) else {
             continue;
         };
         for (k, v) in decls {

@@ -46,6 +46,18 @@ impl Node {
             _ => false,
         }
     }
+
+    /// The value of `key` in this mapping: the first one, as the compiler
+    /// keeps the first of duplicate keys. `None` if this isn't a mapping.
+    pub fn get(&self, key: &str) -> Option<&Node> {
+        let Kind::Map(pairs) = &self.kind else {
+            return None;
+        };
+        pairs.iter().find_map(|(k, v)| match &k.kind {
+            Kind::Scalar(s) if s.value == key => Some(v),
+            _ => None,
+        })
+    }
 }
 
 /// A YAML syntax error.
