@@ -366,9 +366,11 @@ Status: done (4906eb4) but the tokens.rs:262 clone, skipped (no lines saved). Th
 
 **V1. SSE plumbing shared by log_stream, rows_stream and events** — medium (verifier lowered from high), small. `crates/hod-server/src/log_stream.rs:80-257`, `rows_stream.rs:81-205`, `events.rs:264-325`.
 Same `Stop` enum, `From` impl, `run()`, `emit`, attempt-result lookup, `Sse` + keep-alive construction and `KEEP_ALIVE`; each follower writes its `select!` twice to omit one branch. Put `Stop`, `finish`, `emit`, `sse`, `recv_live` (pending when the channel is gone) and `attempt_result` in `crate::stream_gate` or a new `sse` module; carry the comments over. A `None` channel never completes, which equals leaving the branch out.
+Status: done, narrowed (cd2df5e): `src/sse.rs` holds `KEEP_ALIVE`, `sse()`, `Stop`, `outcome`, `emit`, `recv_live` (pending without a channel, so each log follower has one `select!`) and `end_event`. events.rs never had `Stop`, `run()` or an end event: it shares only `sse()` and `emit`. Each follower keeps its own `Lagged`/`Closed` handling and logging. New tests: keep-alive under paused time (fails without the keep-alive) and `recv_live`.
 
 **V2. Log handlers: `log_bytes`, `last_event_id`, `sse_response`** — medium (verifier lowered from high), small. `crates/hod-server/src/api/logs.rs:57-351`, `rows.rs:202-226`, `events.rs:95-106`.
 `get_log`/`get_service_log` differ only in `service`; the Last-Event-ID parse and the `x-accel-buffering: no` response are copied 3-4 times; `app.clone()` on a last use (logs.rs:170, 335, events.rs:94). events.rs adds `Cache-Control: no-store` on the returned response. Also move the stray `read_log` doc at logs.rs:87-90.
+Status: done (3adee2d): `sse::last_event_id`, `sse::response` and `log_response`; `app` by value on last use. The events stream keeps its explicit `Cache-Control: no-store`: it isn't redundant, as axum's `Sse` sets `no-cache` and the /api middleware only fills a missing header. So the log and rows streams go out with `no-cache` (unchanged).
 
 **V3. `forge_url` for Forgejo, GitLab and GitHub URLs** — medium, small. `crates/hod-server/src/config.rs:427-440`, `853-864`, `966-976`.
 Same trim/parse/scheme/git-protocol checks; messages identical with the variable name as a parameter.
@@ -378,6 +380,7 @@ Same trim/parse/scheme/git-protocol checks; messages identical with the variable
 
 **V5. `stream_end` reuses `ended()` and a new `revoked()`** — medium, trivial. `crates/hod-server/src/auth/caller.rs:331-350`.
 `match (self.session, self.token)`; rename the local `ended` at line 326 (it shadows `fn ended()`, so the draft didn't compile).
+Status: done (dfcb19f), with a `revoked()` for the two copies of the token message.
 
 **V6. `session_cookie` / `login_cookie`** — medium, small. `crates/hod-server/src/auth/admin.rs:103-122`.
 The cookie name always comes with the same SameSite (Strict / Lax) at five call sites; make `set_cookie` private. `onward()` still needs `session_name` for the fixation lookup (login.rs:457-458).
@@ -431,6 +434,7 @@ Both also silently drop `limits`, `stream_caps` and `sign_in` that `start_opts` 
 Leave sign_in.rs:623 (cookie auth).
 
 **V24. `rows::stream` is not async** — low, trivial. `crates/hod-server/src/api/rows.rs:202`; `.await`s at 316, 422.
+Status: skipped (no lines saved, no trap).
 
 **V25. `tokens::new` error mapping and `NOT_MEMBER`** — low, trivial. `crates/hod-server/src/api/tokens.rs:141-161`, plus sessions.rs, invites.rs, runners.rs.
 `new_secret(kind)` in api.rs (6 copies), `not_member` for the two store calls and `check_asked` (line 95).
@@ -439,6 +443,7 @@ Leave sign_in.rs:623 (cookie auth).
 Leave the `find_user(&user.id.to_string())` re-read: inlining it is longer and copies the 404 text.
 
 **V27. Misplaced doc and flatter let-else in `read_log`** — low, trivial. `crates/hod-server/src/api/logs.rs:87-90, 380-389`.
+Status: done (c06763c).
 
 **V28. `slowest_jobs` argmax with `max_by_key`; `transpose`** — low, trivial. `crates/hod-server/src/api/runs.rs:183-189, 225-238, 463-469`.
 `max_by_key(|&(name, mean)| (mean, Reverse(name)))` picks the same entry (BTreeMap order, earlier name on ties).
@@ -467,10 +472,13 @@ A `size` closure and a `set_number<T: FromStr>`; rename its `env` parameter. Lea
 **V37. `plan_slots` with `slots.last()`** — low, trivial. `crates/hod-server/src/schedules.rs:239-254`.
 
 **V38. `logs.rs`: one key builder; list services once** — low, trivial. `crates/hod-server/src/logs.rs:54-78, 154, 163`.
+Status: done (90841c6).
 
 **V39. `styles_for` in rows_stream** — low, trivial. `crates/hod-server/src/rows_stream.rs:144-168`. Pass `&[&*rows]`; import `BTreeMap`, `LogStyle`.
+Status: done (0eb7b26).
 
 **V40. One poison-tolerant `lock`** — low, trivial. Copies at `crates/hod-server/src/events.rs:218`, `logs.rs:80`, `stream_gate.rs:155`, plus 14 inline sites in limits*, runners.rs, forges.rs.
+Status: done (60812df): 3 helpers and 13 inline sites (not 14) go through `crate::lock`.
 
 **V41. `complete_job` alias and `plan_changes` double search** — low, trivial. `crates/hod-server/src/advance.rs:410-424, 645-646`.
 
