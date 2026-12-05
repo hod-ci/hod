@@ -73,12 +73,15 @@ pub fn decide_job(
             "if: {} depends on values that aren't known",
             cond.map_or("", |c| c.source.as_str())
         )),
-        Ok(Tri::False) => Decision::Skip(
-            Skip::Condition,
-            format!("if: {} is false", cond.map_or("", |c| c.source.as_str())),
-        ),
+        Ok(Tri::False) => Decision::Skip(Skip::Condition, if_false(cond)),
         Err(e) => Decision::Fail(format!("if: {e}")),
     }
+}
+
+/// Why a job or step whose `if:` is false doesn't run: the same in a
+/// plan and in a run.
+pub(crate) fn if_false(cond: Option<&ir::Expr>) -> String {
+    format!("if: {} is false", cond.map_or("", |c| c.source.as_str()))
 }
 
 /// Whether an `if:` reads a job's result (or the whole job): such a job

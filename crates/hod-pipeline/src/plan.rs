@@ -248,23 +248,10 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         }
         if jp.status != Status::Skip {
             let what = format!("job {}: if", job.name);
-            let cond = job.condition.as_option();
-            match pipeline
-                .condition(cond, &ctx)
-                .map_err(|error| PlanError { what, error })?
+            if let Some((status, reason)) =
+                cond_status(pipeline, job.condition.as_option(), &ctx, what)?
             {
-                Tri::False => {
-                    jp.status = Status::Skip;
-                    jp.reason = format!("if: {} is false", cond.map_or("", |c| c.source.as_str()));
-                }
-                Tri::Unknown => {
-                    jp.status = Status::Runtime;
-                    jp.reason = format!(
-                        "if: {} depends on job results",
-                        cond.map_or("", |c| c.source.as_str())
-                    );
-                }
-                Tri::True => {}
+                (jp.status, jp.reason) = (status, reason);
             }
         }
         if jp.status != Status::Skip {
@@ -295,24 +282,10 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                         && step.location.as_option().is_some_and(|l| l.file.is_empty()),
                 };
                 let what = format!("job {}: step {}: if", job.name, i + 1);
-                let cond = step.condition.as_option();
-                match pipeline
-                    .condition(cond, &ctx)
-                    .map_err(|error| PlanError { what, error })?
+                if let Some((status, reason)) =
+                    cond_status(pipeline, step.condition.as_option(), &ctx, what)?
                 {
-                    Tri::False => {
-                        sp.status = Status::Skip;
-                        sp.reason =
-                            format!("if: {} is false", cond.map_or("", |c| c.source.as_str()));
-                    }
-                    Tri::Unknown => {
-                        sp.status = Status::Runtime;
-                        sp.reason = format!(
-                            "if: {} depends on job results",
-                            cond.map_or("", |c| c.source.as_str())
-                        );
-                    }
-                    Tri::True => {}
+                    (sp.status, sp.reason) = (status, reason);
                 }
                 jp.steps.push(sp);
             }
@@ -320,6 +293,30 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         plan.jobs.push(jp);
     }
     Ok(plan)
+}
+
+/// What a job's or step's `if:` makes of it in a plan: skipped if it is
+/// false, decided when it runs if it reads job results; `None` if it runs.
+fn cond_status(
+    pipeline: &Pipeline,
+    cond: Option<&ir::Expr>,
+    ctx: &crate::eval::Context,
+    what: String,
+) -> Result<Option<(Status, String)>, PlanError> {
+    let tri = pipeline
+        .condition(cond, ctx)
+        .map_err(|error| PlanError { what, error })?;
+    Ok(match tri {
+        Tri::False => Some((Status::Skip, crate::decide::if_false(cond))),
+        Tri::Unknown => Some((
+            Status::Runtime,
+            format!(
+                "if: {} depends on job results",
+                cond.map_or("", |c| c.source.as_str())
+            ),
+        )),
+        Tri::True => None,
+    })
 }
 
 /// Whether the pipeline's `on:` triggers fire for an event, and why: the
