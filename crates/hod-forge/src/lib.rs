@@ -397,7 +397,10 @@ pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
-    let mut t: String = s.chars().take(max - 1).collect();
+    let Some(keep) = max.checked_sub(1) else {
+        return String::new();
+    };
+    let mut t: String = s.chars().take(keep).collect();
     t.push('…');
     t
 }
@@ -463,5 +466,7 @@ mod tests {
     fn truncates_on_characters() {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("ééééé", 3), "éé…");
+        assert_eq!(truncate("abc", 1), "…");
+        assert_eq!(truncate("abc", 0), "");
     }
 }
