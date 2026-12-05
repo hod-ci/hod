@@ -227,7 +227,7 @@ fn load_module_in(engine: &Engine, dir: Option<&Path>) -> Result<Module, Error> 
     let module = Module::new(engine, MODULE).map_err(wasm_err)?;
     if let Ok(bytes) = module.serialize() {
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        if write_private(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
             prune(dir, &name, SystemTime::now() - PRUNE_AFTER);
         }
     }
@@ -240,24 +240,65 @@ fn load_module_in(engine: &Engine, dir: Option<&Path>) -> Result<Module, Error> 
 /// development build at once), so old ones go by age, not all at once.
 const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// Writes `bytes` to a new file at `path` that only this user can read
+/// (on unix), and flushes it to disk.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    // A leftover of a process that had this one's id.
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
 /// The module saved at `path`, marked as used, if there is a usable one.
 #[allow(
     unsafe_code,
     reason = "wasmtime has no safe way to load a precompiled module"
 )]
 fn load_cached(engine: &Engine, path: &Path) -> Option<Module> {
-    if !path.exists() {
-        return None;
-    }
-    // SAFETY: the file was written by `Module::serialize` in `load_module_in`
-    // for this module and engine configuration (the name hashes both), and
-    // deserialize checks the wasmtime version and settings. It lives in the
-    // user's own cache directory.
-    let m = unsafe { Module::deserialize_file(engine, path) }.ok()?;
-    if let Ok(f) = std::fs::File::options().write(true).open(path) {
-        let _ = f.set_modified(SystemTime::now());
-    }
-    Some(m)
+    let file = open_cached(path)?;
+    let _ = file.set_modified(SystemTime::now());
+    // SAFETY: loading runs the file as machine code, so it must be what
+    // `Module::serialize` wrote in `load_module_in`. `open_cached` opened it
+    // without following links and checked it, through the same open file,
+    // is a regular file of this user's that others can't write, so only
+    // this user (or root) can have written it. Its name hashes the module
+    // and the engine configuration, and deserialize checks the wasmtime
+    // version and settings.
+    unsafe { Module::deserialize_open_file(engine, file) }.ok()
+}
+
+/// `path`, opened, if it is a saved module this process may load: not a
+/// link, a regular file, owned by this user and not writable by others.
+/// Group write is allowed: with umask 002 a user's files are 0664.
+#[cfg(unix)]
+fn open_cached(path: &Path) -> Option<std::fs::File> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::MetadataExt as _;
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = std::fs::File::from(rustix::fs::open(path, flags, Mode::empty()).ok()?);
+    let meta = file.metadata().ok()?;
+    let ours = meta.is_file()
+        && meta.uid() == rustix::process::geteuid().as_raw()
+        && meta.mode() & 0o002 == 0;
+    ours.then_some(file)
+}
+
+/// `path`, opened, if it is a saved module: write access, as marking it
+/// used needs it here.
+#[cfg(not(unix))]
+fn open_cached(path: &Path) -> Option<std::fs::File> {
+    std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .ok()
+        .filter(|f| f.metadata().is_ok_and(|m| m.is_file()))
 }
 
 /// Deletes the compiled modules in `dir` last used before `before`, with
@@ -339,6 +380,38 @@ mod tests {
             .filter(|n| n.ends_with(".cwasm") || n.contains(".tmp"))
             .collect();
         assert_eq!(saved.len(), 1, "{saved:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A saved module is this user's alone, and one that others could have
+    /// written, or a link, isn't loaded.
+    #[cfg(unix)]
+    #[test]
+    fn a_cached_module_is_loaded_only_if_it_is_ours() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = temp_dir("trust");
+        let engine = Engine::default();
+        load_module_in(&engine, Some(&dir)).unwrap();
+        let path = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|x| x == "cwasm"))
+            .unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let chmod = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        assert_eq!(mode(&path), 0o600);
+        assert!(load_cached(&engine, &path).is_some());
+
+        chmod(&path, 0o666);
+        assert!(load_cached(&engine, &path).is_none(), "world-writable");
+        chmod(&path, 0o664);
+        assert!(load_cached(&engine, &path).is_some(), "group-writable");
+
+        let link = dir.join("link.cwasm");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(load_cached(&engine, &link).is_none(), "a link");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

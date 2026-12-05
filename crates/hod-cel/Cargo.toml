@@ -12,7 +12,7 @@ default = ["check"]
 # Type checking with cel-go's checker in wasmtime (`Checker`): for code that
 # compiles pipelines (the CLI and the server). Evaluation needs no feature,
 # so the runner leaves it off and links no wasmtime.
-check = ["dep:wasmtime", "dep:wasmtime-wasi"]
+check = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:rustix"]
 
 [dependencies]
 base64.workspace = true
@@ -24,6 +24,10 @@ serde_json.workspace = true
 wasmtime = { workspace = true, optional = true }
 wasmtime-wasi = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# The compiled checker module is opened without following links, and loaded
+# only if this user owns it (check.rs, `open_cached`).
+rustix = { workspace = true, optional = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 hod-proto.workspace = true
