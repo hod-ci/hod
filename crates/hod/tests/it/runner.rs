@@ -782,6 +782,8 @@ async fn a_branch_run_restores_the_default_branchs_dependency_cache() {
     assert!(first.contains("nothing to restore yet"), "{first}");
     assert!(first.contains("saved ("), "{first}");
 
+    // Another branch's jobs run only on an unprotected runner (KIL-198).
+    let _unprotected = Runner::start_unprotected(&s, "deps-unprotected");
     let sha = repo.git(&["rev-parse", "HEAD"]);
     let r = hod_tls::client()
         .post(format!("{}/api/v1/orgs/acme/runs", s.url))
