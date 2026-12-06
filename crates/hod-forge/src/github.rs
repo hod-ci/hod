@@ -22,15 +22,18 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::{
-    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, GitAuth, HeaderMap, Hook, HookRun,
-    RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError, checked_delivery_id,
-    header, hmac_sha256, is_zero_sha, retryable, truncate,
+    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, GitAuth, HeaderMap, Hook,
+    HookRun, RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError,
+    checked_delivery_id, header, hmac_sha256, is_zero_sha, retryable, truncate,
 };
 
 /// The REST API version Hod is written against.
 pub(crate) const API_VERSION: &str = "2022-11-28";
 /// How long a repository's installation ID is remembered.
 const INSTALLATION_TTL: Duration = Duration::from_secs(3600);
+/// How long a repository looked up stays known. Lookups without the App
+/// installed are unauthenticated, and GitHub allows 60 of those an hour.
+const REPO_TTL: Duration = Duration::from_secs(600);
 /// A token this close to expiring is replaced.
 const TOKEN_MARGIN: time::Duration = time::Duration::minutes(5);
 /// GitHub's limit on a check run's summary, in characters.
@@ -75,6 +78,9 @@ pub struct GitHub {
     installations: Mutex<HashMap<RepoRef, (u64, Instant)>>,
     /// Installation → its current token.
     tokens: Mutex<HashMap<u64, Token>>,
+    /// Repositories looked up ([`Forge::repository`]), by ID or lowercased
+    /// name, and when.
+    repos: Mutex<HashMap<String, (ForgeRepo, Instant)>>,
 }
 
 /// The API URL for a GitHub web URL.
@@ -114,6 +120,7 @@ impl GitHub {
             http: crate::http_client(),
             installations: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
+            repos: Mutex::new(HashMap::new()),
         })
     }
 
@@ -500,6 +507,56 @@ impl Forge for GitHub {
         RepoRef::parse(crate::repo_path(&self.url, url)?)
     }
 
+    /// With the App's installation token where it is installed, else
+    /// without credentials: public repositories, within GitHub's 60
+    /// unauthenticated calls an hour, so answers are kept for a while.
+    fn repository<'a>(
+        &'a self,
+        name: &'a RepoRef,
+        id: Option<i64>,
+    ) -> BoxFuture<'a, Result<Option<ForgeRepo>, StatusError>> {
+        Box::pin(async move {
+            let key = match id {
+                Some(id) => format!("id:{id}"),
+                None => format!("name:{}", name.to_string().to_ascii_lowercase()),
+            };
+            if let Some((repo, at)) = lock(&self.repos).get(&key)
+                && at.elapsed() < REPO_TTL
+            {
+                return Ok(Some(repo.clone()));
+            }
+            // Not in GitHub's REST reference, but stable for years: the only
+            // way to find a repository by its ID.
+            let path = match id {
+                Some(id) => format!("/repositories/{id}"),
+                None => format!("/repos/{}/{}", name.owner, name.name),
+            };
+            let mut req = self
+                .http
+                .get(format!("{}{path}", self.api))
+                .header("accept", "application/vnd.github+json")
+                .header("x-github-api-version", API_VERSION);
+            if self.find_installation(name).await?.is_some() {
+                req = req.header(
+                    "authorization",
+                    format!("Bearer {}", self.token(name).await?),
+                );
+            }
+            let r = req.send().await.map_err(|e| network(&self.api, e))?;
+            if r.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            let found: Repository = ok(r, &format!("reading {name} on GitHub"))
+                .await?
+                .json()
+                .await
+                .map_err(|e| bad_answer("a repository", e))?;
+            let repo = forge_repo(&found).map_err(|e| bad_answer("a repository", e))?;
+            lock(&self.repos).insert(key, (repo.clone(), Instant::now()));
+            Ok(Some(repo))
+        })
+    }
+
     fn proxies_git(&self) -> bool {
         true
     }
@@ -598,6 +655,7 @@ struct PayloadCommit {
 
 #[derive(Deserialize)]
 struct Repository {
+    id: i64,
     full_name: String,
     #[serde(default)]
     default_branch: String,
@@ -688,12 +746,18 @@ fn repository(r: &Repository) -> ir::Repository {
     }
 }
 
-fn repo_ref(r: &Repository) -> Result<RepoRef, WebhookError> {
-    RepoRef::parse(&r.full_name).ok_or_else(|| {
+fn forge_repo(r: &Repository) -> Result<ForgeRepo, WebhookError> {
+    let name = RepoRef::parse(&r.full_name).ok_or_else(|| {
         WebhookError::Invalid(format!(
             "repository name {:?} isn't owner/name",
             r.full_name
         ))
+    })?;
+    Ok(ForgeRepo {
+        id: r.id,
+        name,
+        clone_url: r.clone_url.clone(),
+        default_branch: r.default_branch.clone(),
     })
 }
 
@@ -727,7 +791,7 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
         };
         return Ok(Hook::Run(Box::new(HookRun {
             event,
-            clone_url: p.repository.clone_url,
+            repo: forge_repo(&p.repository)?,
             diff: DiffBase::None,
             // An annotated tag's ref names the tag object.
             peel_tag: true,
@@ -759,7 +823,7 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
     };
     Ok(Hook::Run(Box::new(HookRun {
         event,
-        clone_url: p.repository.clone_url,
+        repo: forge_repo(&p.repository)?,
         diff: if new_branch {
             DiffBase::NewBranch
         } else {
@@ -810,7 +874,7 @@ fn convert_pull_request(p: PullRequestPayload) -> Result<Hook, WebhookError> {
     };
     Ok(Hook::Run(Box::new(HookRun {
         event,
-        clone_url: p.repository.clone_url.clone(),
+        repo: forge_repo(&p.repository)?,
         // The payload has no merge base: the base branch's head stands in
         // (forges.md section 8), as on a Forgejo that doesn't send one.
         diff: DiffBase::Before(pr.base.sha.clone()),
@@ -837,7 +901,7 @@ fn convert_check_run(p: CheckRunPayload) -> Result<Hook, WebhookError> {
         )));
     };
     Ok(Hook::Rerun(Rerun {
-        repo: repo_ref(&p.repository)?,
+        repo: forge_repo(&p.repository)?,
         target: RerunTarget::Job {
             run: run.into(),
             job: job.into(),
@@ -854,7 +918,7 @@ fn convert_check_suite(p: CheckSuitePayload) -> Result<Hook, WebhookError> {
         )));
     }
     Ok(Hook::Rerun(Rerun {
-        repo: repo_ref(&p.repository)?,
+        repo: forge_repo(&p.repository)?,
         target: RerunTarget::Commit {
             sha: p.check_suite.head_sha,
         },

@@ -198,6 +198,68 @@ async fn a_repository_without_the_app_is_read_without_a_credential() {
     );
 }
 
+fn repository_answer(id: i64, full_name: &str) -> Value {
+    json!({
+        "id": id,
+        "full_name": full_name,
+        "default_branch": "main",
+        "clone_url": format!("https://github.com/{full_name}.git"),
+    })
+}
+
+/// Where the App is installed, the lookup uses its token; by ID, it finds a
+/// renamed repository; the answer is kept for a while.
+#[tokio::test]
+async fn repositories_are_looked_up_with_the_apps_token() {
+    let server = github(time::Duration::hours(1), 1).await;
+    Mock::given(method("GET"))
+        .and(path("/repositories/7"))
+        .and(header("authorization", "Bearer ghs_test"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(repository_answer(7, "acme/renamed")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    for _ in 0..2 {
+        let r = f.repository(&repo(), Some(7)).await.unwrap().unwrap();
+        assert_eq!((r.id, r.name.to_string()), (7, "acme/renamed".into()));
+        assert_eq!(r.clone_url, "https://github.com/acme/renamed.git");
+        assert_eq!(r.default_branch, "main");
+    }
+}
+
+/// Without the App, the lookup goes without a credential, as anyone can
+/// read a public repository; a repository GitHub doesn't show is `None`.
+#[tokio::test]
+async fn a_repository_without_the_app_is_looked_up_without_a_credential() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/installation"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app"))
+        .respond_with(|r: &Request| {
+            assert!(!r.headers.contains_key("authorization"), "{:?}", r.headers);
+            ResponseTemplate::new(200).set_body_json(repository_answer(9, "acme/app"))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/gone"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    let r = f.repository(&repo(), None).await.unwrap().unwrap();
+    assert_eq!((r.id, r.name.to_string()), (9, "acme/app".into()));
+    let gone = RepoRef::parse("acme/gone").unwrap();
+    assert_eq!(f.repository(&gone, None).await.unwrap(), None);
+}
+
 #[tokio::test]
 async fn a_reinstalled_app_is_found_again() {
     let server = MockServer::start().await;
@@ -551,7 +613,7 @@ fn rerunning_one_of_hods_check_runs() {
     let Hook::Rerun(r) = parse("check_run", &p) else {
         panic!("not a rerun")
     };
-    assert_eq!(r.repo.to_string(), "github/hello-world");
+    assert_eq!(r.repo.name.to_string(), "github/hello-world");
     assert_eq!(
         r.target,
         RerunTarget::Job {

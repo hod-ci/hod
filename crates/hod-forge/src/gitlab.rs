@@ -17,9 +17,9 @@ use serde::Deserialize;
 use subtle::ConstantTimeEq;
 
 use crate::{
-    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256, is_zero_sha,
-    retryable, short_sha, truncate,
+    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, HeaderMap, Hook, HookRun,
+    RepoRef, StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256,
+    is_zero_sha, retryable, short_sha, truncate,
 };
 
 /// GitLab's limit on a commit status's description.
@@ -258,6 +258,51 @@ impl Forge for GitLab {
         RepoRef::parse_nested(crate::repo_path(&self.url, url)?)
     }
 
+    fn repository<'a>(
+        &'a self,
+        name: &'a RepoRef,
+        id: Option<i64>,
+    ) -> BoxFuture<'a, Result<Option<ForgeRepo>, StatusError>> {
+        Box::pin(async move {
+            let project = match id {
+                Some(id) => id.to_string(),
+                None => project_id(name),
+            };
+            let r = self
+                .http
+                .get(self.api(&format!("projects/{project}")))
+                .header("private-token", self.token.expose_secret())
+                .send()
+                .await
+                .map_err(|e| StatusError {
+                    retryable: true,
+                    message: format!("reading {name} on {}: {}", self.url, Chain(&e)),
+                })?;
+            let code = r.status();
+            if code == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            if !code.is_success() {
+                let text = r.text().await.unwrap_or_default();
+                return Err(StatusError {
+                    retryable: retryable(code),
+                    message: format!(
+                        "{} {} reading {name}: {}",
+                        code.as_u16(),
+                        code.canonical_reason().unwrap_or(""),
+                        truncate(text.trim(), 200)
+                    ),
+                });
+            }
+            let bad = |e: &dyn std::fmt::Display| StatusError {
+                retryable: false,
+                message: format!("GitLab's answer isn't a project: {e}"),
+            };
+            let found: Project = r.json().await.map_err(|e| bad(&e))?;
+            forge_repo(&found).map(Some).map_err(|e| bad(&e))
+        })
+    }
+
     fn set_status<'a>(
         &'a self,
         repo: &'a RepoRef,
@@ -400,12 +445,15 @@ struct PayloadCommit {
     message: String,
 }
 
+/// A project, in webhooks and in the API (which names its clone URL
+/// `http_url_to_repo`).
 #[derive(Deserialize)]
 struct Project {
     id: i64,
     path_with_namespace: String,
     #[serde(default)]
     default_branch: String,
+    #[serde(alias = "http_url_to_repo")]
     git_http_url: String,
 }
 
@@ -455,6 +503,21 @@ struct Label {
     title: String,
 }
 
+fn forge_repo(p: &Project) -> Result<ForgeRepo, WebhookError> {
+    let name = RepoRef::parse_nested(&p.path_with_namespace).ok_or_else(|| {
+        WebhookError::Invalid(format!(
+            "project path {:?} isn't namespace/name",
+            p.path_with_namespace
+        ))
+    })?;
+    Ok(ForgeRepo {
+        id: p.id,
+        name,
+        clone_url: p.git_http_url.clone(),
+        default_branch: p.default_branch.clone(),
+    })
+}
+
 fn repository(p: &Project) -> ir::Repository {
     ir::Repository {
         full_name: p.path_with_namespace.clone(),
@@ -493,7 +556,7 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
         };
         return Ok(Hook::Run(Box::new(HookRun {
             event,
-            clone_url: p.project.git_http_url,
+            repo: forge_repo(&p.project)?,
             diff: DiffBase::None,
             peel_tag: true,
         })));
@@ -522,10 +585,9 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
         actor: MessageField::some(actor),
         ..Default::default()
     };
-    let _ = p.project.id;
     Ok(Hook::Run(Box::new(HookRun {
         event,
-        clone_url: p.project.git_http_url,
+        repo: forge_repo(&p.project)?,
         diff: if new_branch {
             DiffBase::NewBranch
         } else {
@@ -582,7 +644,7 @@ fn convert_merge_request(p: MergeRequestPayload) -> Result<Hook, WebhookError> {
     };
     Ok(Hook::Run(Box::new(HookRun {
         event,
-        clone_url: p.project.git_http_url,
+        repo: forge_repo(&p.project)?,
         // GitLab sends no base commit: compare with the target branch.
         diff: DiffBase::Branch(mr.target_branch.clone()),
         peel_tag: false,

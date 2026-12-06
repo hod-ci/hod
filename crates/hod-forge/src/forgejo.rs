@@ -12,9 +12,9 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use crate::{
-    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, HeaderMap, Hook, HookRun, RepoRef,
-    StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256, is_zero_sha,
-    retryable, short_sha, truncate,
+    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, HeaderMap, Hook, HookRun,
+    RepoRef, StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256,
+    is_zero_sha, retryable, short_sha, truncate,
 };
 
 /// The longest commit status description Hod sends.
@@ -131,6 +131,54 @@ impl Forge for Forgejo {
 
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
         RepoRef::parse(crate::repo_path(&self.url, url)?)
+    }
+
+    fn repository<'a>(
+        &'a self,
+        name: &'a RepoRef,
+        id: Option<i64>,
+    ) -> BoxFuture<'a, Result<Option<ForgeRepo>, StatusError>> {
+        Box::pin(async move {
+            let path = match id {
+                Some(id) => format!("repositories/{id}"),
+                None => format!("repos/{}/{}", name.owner, name.name),
+            };
+            let r = self
+                .http
+                .get(format!("{}/api/v1/{path}", self.url))
+                .header(
+                    "authorization",
+                    format!("token {}", self.token.expose_secret()),
+                )
+                .send()
+                .await
+                .map_err(|e| StatusError {
+                    retryable: true,
+                    message: format!("reading {name} on {}: {}", self.url, Chain(&e)),
+                })?;
+            let code = r.status();
+            if code == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            if !code.is_success() {
+                let text = r.text().await.unwrap_or_default();
+                return Err(StatusError {
+                    retryable: retryable(code),
+                    message: format!(
+                        "{} {} reading {name}: {}",
+                        code.as_u16(),
+                        code.canonical_reason().unwrap_or(""),
+                        truncate(text.trim(), 200)
+                    ),
+                });
+            }
+            let bad = |e: &dyn std::fmt::Display| StatusError {
+                retryable: false,
+                message: format!("Forgejo's answer isn't a repository: {e}"),
+            };
+            let found: Repository = r.json().await.map_err(|e| bad(&e))?;
+            forge_repo(&found).map(Some).map_err(|e| bad(&e))
+        })
     }
 
     fn set_status<'a>(
@@ -285,6 +333,7 @@ struct PayloadCommit {
 
 #[derive(Deserialize)]
 struct Repository {
+    id: i64,
     full_name: String,
     #[serde(default)]
     default_branch: String,
@@ -335,6 +384,21 @@ struct Branch {
     repo_id: i64,
 }
 
+fn forge_repo(r: &Repository) -> Result<ForgeRepo, WebhookError> {
+    let name = RepoRef::parse(&r.full_name).ok_or_else(|| {
+        WebhookError::Invalid(format!(
+            "repository name {:?} isn't owner/name",
+            r.full_name
+        ))
+    })?;
+    Ok(ForgeRepo {
+        id: r.id,
+        name,
+        clone_url: r.clone_url.clone(),
+        default_branch: r.default_branch.clone(),
+    })
+}
+
 fn repository(r: &Repository) -> ir::Repository {
     ir::Repository {
         full_name: r.full_name.clone(),
@@ -373,7 +437,7 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
         };
         return Ok(Hook::Run(Box::new(HookRun {
             event,
-            clone_url: p.repository.clone_url,
+            repo: forge_repo(&p.repository)?,
             diff: DiffBase::None,
             peel_tag: true,
         })));
@@ -405,7 +469,7 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
     };
     Ok(Hook::Run(Box::new(HookRun {
         event,
-        clone_url: p.repository.clone_url,
+        repo: forge_repo(&p.repository)?,
         diff: if new_branch {
             DiffBase::NewBranch
         } else {
@@ -457,7 +521,7 @@ fn convert_pull_request(p: PullRequestPayload) -> Result<Hook, WebhookError> {
     };
     Ok(Hook::Run(Box::new(HookRun {
         event,
-        clone_url: p.repository.clone_url,
+        repo: forge_repo(&p.repository)?,
         diff,
         peel_tag: false,
     })))

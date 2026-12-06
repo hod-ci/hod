@@ -776,6 +776,14 @@ impl Forge for TestForge {
         self.forgejo.repo_for_url(url)
     }
 
+    fn repository<'a>(
+        &'a self,
+        _name: &'a RepoRef,
+        _id: Option<i64>,
+    ) -> BoxFuture<'a, Result<Option<hod_forge::ForgeRepo>, StatusError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn proxies_git(&self) -> bool {
         self.forgejo.proxies_git()
     }

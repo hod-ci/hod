@@ -35,6 +35,7 @@ fn parse(event: &str, payload: Value) -> Hook {
 
 fn repo() -> Value {
     json!({
+        "id": 1,
         "full_name": "hod/hod",
         "default_branch": "master",
         "clone_url": "http://forge.test/hod/hod.git"
@@ -128,7 +129,7 @@ fn a_push_to_a_branch() {
     ));
     assert_eq!(r.diff, DiffBase::Before(A.into()));
     assert!(!r.peel_tag);
-    assert_eq!(r.clone_url, "http://forge.test/hod/hod.git");
+    assert_eq!(r.repo.clone_url, "http://forge.test/hod/hod.git");
     insta::assert_json_snapshot!(r.event, @r#"
     {
       "type": "push",

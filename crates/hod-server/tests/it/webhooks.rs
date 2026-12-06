@@ -74,6 +74,7 @@ impl Fixture {
 
     fn repository(&self) -> Value {
         json!({
+            "id": 1,
             "full_name": "hod/app",
             "default_branch": "trunk",
             "clone_url": self.forge.clone_url("hod", "app"),

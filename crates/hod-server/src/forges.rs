@@ -171,7 +171,12 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
     // Hod's own pushes, through the git proxy, start no runs (ADR-0014).
     if hook.event.r#type != "pull_request"
         && let Some(job) = store
-            .hod_push(d.org, &hook.clone_url, &hook.event.r#ref, &hook.event.sha)
+            .hod_push(
+                d.org,
+                &hook.repo.clone_url,
+                &hook.event.r#ref,
+                &hook.event.sha,
+            )
             .await?
     {
         let why = format!("pushed by Hod job {job}: Hod's own pushes don't start runs");
@@ -180,11 +185,11 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
             .await?;
         return Ok(());
     }
-    let repo = forge.repo_for_url(&hook.clone_url);
+    let repo = forge.repo_for_url(&hook.repo.clone_url);
     let sha = hook.event.sha.clone();
     let trigger_type = hook.event.r#type.clone();
     let src = Source {
-        repo_url: hook.clone_url.clone(),
+        repo_url: hook.repo.clone_url.clone(),
         event: hook.event,
         diff: hook.diff,
         peel_tag: hook.peel_tag,
@@ -280,7 +285,7 @@ async fn rerun(
 ) -> Result<(Option<Uuid>, String), hod_store::Error> {
     use crate::advance::{self, Error as SchedError, Rerun};
     use hod_forge::RerunTarget;
-    let repo = r.repo.to_string();
+    let repo = r.repo.name.to_string();
     let (runs, which) = match &r.target {
         RerunTarget::Job { run, job } => {
             let Ok(id) = run.parse::<Uuid>() else {

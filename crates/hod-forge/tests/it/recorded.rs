@@ -46,15 +46,30 @@ fn summary(name: &str, hook: &Hook) -> String {
         Hook::Discard(why) => format!("{name}: discarded: {why}"),
         Hook::Rerun(r) => match &r.target {
             RerunTarget::Job { run, job } => {
-                format!("{name}: rerun {} job {job} of run {run}", r.repo)
+                format!(
+                    "{name}: rerun {}#{} job {job} of run {run}",
+                    r.repo.name, r.repo.id
+                )
             }
             RerunTarget::Commit { sha } => {
-                format!("{name}: rerun {} failed jobs @{}", r.repo, short(sha))
+                format!(
+                    "{name}: rerun {}#{} failed jobs @{}",
+                    r.repo.name,
+                    r.repo.id,
+                    short(sha)
+                )
             }
         },
         Hook::Run(r) => {
             let e = &r.event;
-            let mut s = format!("{name}: {} {} @{}", e.r#type, e.r#ref, short(&e.sha));
+            let mut s = format!(
+                "{name}: {}#{} {} {} @{}",
+                r.repo.name,
+                r.repo.id,
+                e.r#type,
+                e.r#ref,
+                short(&e.sha)
+            );
             if !e.branch.is_empty() {
                 write!(s, " branch={}", e.branch).unwrap();
             }
@@ -109,9 +124,9 @@ fn recorded_payloads() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         if let Hook::Run(r) = &hook {
             assert!(
-                r.clone_url.ends_with("/hod/app.git"),
+                r.repo.clone_url.ends_with("/hod/app.git"),
                 "{name}: {}",
-                r.clone_url
+                r.repo.clone_url
             );
             assert_eq!(r.event.sha.len(), 40, "{name}");
         }
@@ -127,15 +142,15 @@ fn recorded_payloads() {
     insta::assert_snapshot!(text, @r#"
     pull-request-closed: ignored: pull request action "closed" doesn't start runs
     pull-request-from-fork: ignored: pull requests from forks don't run yet: they need approval, which Hod doesn't have
-    pull-request-opened: pull_request refs/pull/1/head @17c05f5 pr=#1 trunk<-change fork=false draft=false diff=merge base f857554 repo=hod/app(trunk, forgejo) actor=hod
-    pull-request-synchronized: pull_request refs/pull/1/head @fa3fb26 pr=#1 trunk<-change fork=false draft=false diff=merge base f857554 repo=hod/app(trunk, forgejo) actor=hod
-    push: push refs/heads/trunk @f857554 branch=trunk diff=before d8cb494 messages=["first change", "second change"] repo=hod/app(trunk, forgejo) actor=hod
-    push-annotated-tag: tag refs/tags/v1.0.0 @d624f67 tag=v1.0.0 diff=none peel repo=hod/app(trunk, forgejo) actor=hod
-    push-branch-for-pr: push refs/heads/change @17c05f5 branch=change diff=default branch messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
-    push-branch-not-in-on: push refs/heads/docs @f857554 branch=docs diff=default branch repo=hod/app(trunk, forgejo) actor=hod
-    push-branch-with-pr: push refs/heads/change @fa3fb26 branch=change diff=before 17c05f5 messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
-    push-new-branch: push refs/heads/feature/fail @d1fcfd0 branch=feature/fail diff=default branch messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
-    push-new-default-branch: push refs/heads/trunk @d8cb494 branch=trunk diff=default branch messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
+    pull-request-opened: hod/app#1 pull_request refs/pull/1/head @17c05f5 pr=#1 trunk<-change fork=false draft=false diff=merge base f857554 repo=hod/app(trunk, forgejo) actor=hod
+    pull-request-synchronized: hod/app#1 pull_request refs/pull/1/head @fa3fb26 pr=#1 trunk<-change fork=false draft=false diff=merge base f857554 repo=hod/app(trunk, forgejo) actor=hod
+    push: hod/app#1 push refs/heads/trunk @f857554 branch=trunk diff=before d8cb494 messages=["first change", "second change"] repo=hod/app(trunk, forgejo) actor=hod
+    push-annotated-tag: hod/app#1 tag refs/tags/v1.0.0 @d624f67 tag=v1.0.0 diff=none peel repo=hod/app(trunk, forgejo) actor=hod
+    push-branch-for-pr: hod/app#1 push refs/heads/change @17c05f5 branch=change diff=default branch messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
+    push-branch-not-in-on: hod/app#1 push refs/heads/docs @f857554 branch=docs diff=default branch repo=hod/app(trunk, forgejo) actor=hod
+    push-branch-with-pr: hod/app#1 push refs/heads/change @fa3fb26 branch=change diff=before 17c05f5 messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
+    push-new-branch: hod/app#1 push refs/heads/feature/fail @d1fcfd0 branch=feature/fail diff=default branch messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
+    push-new-default-branch: hod/app#1 push refs/heads/trunk @d8cb494 branch=trunk diff=default branch messages=["commit"] repo=hod/app(trunk, forgejo) actor=hod
     "#);
 }
 
@@ -167,9 +182,9 @@ fn github_example_payloads() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         if let Hook::Run(r) = &hook {
             assert!(
-                f.repo_for_url(&r.clone_url).is_some(),
+                f.repo_for_url(&r.repo.clone_url).is_some(),
                 "{name}: {}",
-                r.clone_url
+                r.repo.clone_url
             );
             assert_eq!(r.event.sha.len(), 40, "{name}");
         }
@@ -180,16 +195,16 @@ fn github_example_payloads() {
     check-run-completed: discarded: check run action "completed" needs nothing from Hod
     check-run-rerequested: ignored: check run "randscape" isn't one of Hod's jobs
     check-suite-requested: discarded: check suite action "requested" needs nothing from Hod
-    check-suite-rerequested: rerun Codertocat/Hello-World failed jobs @ec26c3e
+    check-suite-rerequested: rerun Codertocat/Hello-World#186853002 failed jobs @ec26c3e
     installation-created: ignored: installation events need nothing from Hod: it finds installations when it needs them
     ping: ignored: ping: the webhook reaches Hod
     pull-request-closed: ignored: pull request action "closed" doesn't start runs
     pull-request-labeled: ignored: pull request action "labeled" doesn't start runs
-    pull-request-opened: pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
-    pull-request-reopened: pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
-    pull-request-synchronize: pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    pull-request-opened: Codertocat/Hello-World#186853002 pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    pull-request-reopened: Codertocat/Hello-World#186853002 pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    pull-request-synchronize: Codertocat/Hello-World#186853002 pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
     push: ignored: refs/tags/simple-tag was deleted
-    push-new-branch: push refs/heads/master @6113728 branch=master diff=default branch messages=["Initial commit"] repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    push-new-branch: Codertocat/Hello-World#186853002 push refs/heads/master @6113728 branch=master diff=default branch messages=["Initial commit"] repo=Codertocat/Hello-World(master, github) actor=Codertocat
     push-with-installation: ignored: refs/tags/simple-tag was deleted
     "#);
 }
@@ -222,9 +237,9 @@ fn recorded_gitlab_payloads() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         if let Hook::Run(r) = &hook {
             assert!(
-                f.repo_for_url(&r.clone_url).is_some(),
+                f.repo_for_url(&r.repo.clone_url).is_some(),
                 "{name}: {}",
-                r.clone_url
+                r.repo.clone_url
             );
             assert_eq!(r.event.sha.len(), 40, "{name}");
         }
@@ -243,16 +258,16 @@ fn recorded_gitlab_payloads() {
     insta::assert_snapshot!(text, @r#"
     merge-request-closed: ignored: merge request action "close" doesn't start runs
     merge-request-from-fork: ignored: merge requests from forks don't run yet: they need approval, which Hod doesn't have
-    merge-request-opened: pull_request refs/merge-requests/1/head @435cb88 pr=#1 trunk<-change fork=false draft=false diff=branch trunk repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    merge-request-updated: pull_request refs/merge-requests/1/head @fa066bd pr=#1 trunk<-change fork=false draft=false diff=branch trunk repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    push: push refs/heads/trunk @f3148f7 branch=trunk diff=before 65e5ffe messages=["first change", "second change"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    merge-request-opened: hod-[ID]/app#26 pull_request refs/merge-requests/1/head @435cb88 pr=#1 trunk<-change fork=false draft=false diff=branch trunk repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    merge-request-updated: hod-[ID]/app#26 pull_request refs/merge-requests/1/head @fa066bd pr=#1 trunk<-change fork=false draft=false diff=branch trunk repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    push: hod-[ID]/app#27 push refs/heads/trunk @f3148f7 branch=trunk diff=before 65e5ffe messages=["first change", "second change"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
     push-branch-deleted: ignored: refs/heads/docs was deleted
-    push-branch-for-mr: push refs/heads/change @435cb88 branch=change diff=default branch messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    push-branch-not-in-on: push refs/heads/docs @f3148f7 branch=docs diff=default branch repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    push-branch-with-mr: push refs/heads/change @fa066bd branch=change diff=before 435cb88 messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    push-new-branch: push refs/heads/feature/fail @2aadaef branch=feature/fail diff=default branch messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    push-new-default-branch: push refs/heads/trunk @65e5ffe branch=trunk diff=default branch messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
-    tag-push-annotated: tag refs/tags/v1.0.0 @dc3816c tag=v1.0.0 diff=none peel repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    push-branch-for-mr: hod-[ID]/app#26 push refs/heads/change @435cb88 branch=change diff=default branch messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    push-branch-not-in-on: hod-[ID]/app#27 push refs/heads/docs @f3148f7 branch=docs diff=default branch repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    push-branch-with-mr: hod-[ID]/app#26 push refs/heads/change @fa066bd branch=change diff=before 435cb88 messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    push-new-branch: hod-[ID]/app#27 push refs/heads/feature/fail @2aadaef branch=feature/fail diff=default branch messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    push-new-default-branch: hod-[ID]/app#27 push refs/heads/trunk @65e5ffe branch=trunk diff=default branch messages=["commit"] repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
+    tag-push-annotated: hod-[ID]/app#27 tag refs/tags/v1.0.0 @dc3816c tag=v1.0.0 diff=none peel repo=hod-[ID]/app(trunk, gitlab) actor=hod-[ID]
     merge-request-updated-no-code: ignored: an update without new commits doesn't start runs
     "#);
 }

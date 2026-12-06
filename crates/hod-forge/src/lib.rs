@@ -58,6 +58,16 @@ pub trait Forge: Send + Sync {
     /// The repository a clone URL names, if it is on this forge.
     fn repo_for_url(&self, url: &str) -> Option<RepoRef>;
 
+    /// The repository as the forge knows it now: by `id` when it is known,
+    /// so a renamed or moved repository is still found and a new one under
+    /// an old name isn't, else by `name`. `name` also picks the credentials.
+    /// `Ok(None)`: there is no such repository, or none Hod can see.
+    fn repository<'a>(
+        &'a self,
+        name: &'a RepoRef,
+        id: Option<i64>,
+    ) -> BoxFuture<'a, Result<Option<ForgeRepo>, StatusError>>;
+
     /// Posts a job's result: a commit status, or a check run. `prev` is the
     /// ID a previous post for the same job attempt returned, so the forge can
     /// update what it made instead of making another. Returns the forge's ID
@@ -207,7 +217,7 @@ pub enum Hook {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rerun {
     /// The repository it came from.
-    pub repo: RepoRef,
+    pub repo: ForgeRepo,
     /// Which jobs.
     pub target: RerunTarget,
 }
@@ -237,8 +247,8 @@ pub struct HookRun {
     /// The event, without `changed_files`: the server computes them with git
     /// (forges cap or omit file lists in payloads).
     pub event: ir::Event,
-    /// Where to fetch the commit from.
-    pub clone_url: String,
+    /// The repository, and where to fetch the commit from.
+    pub repo: ForgeRepo,
     /// What to compare the commit with for `changed_files`.
     pub diff: DiffBase,
     /// `event.sha` may be an annotated tag object: the server peels it to
@@ -263,7 +273,23 @@ pub enum DiffBase {
     None,
 }
 
-/// A repository on a forge.
+/// A repository as its forge knows it at one moment. Its ID never changes;
+/// its name and clone URL follow renames and transfers, and a new
+/// repository may take a name another had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeRepo {
+    /// The forge's ID for it: GitHub's and Forgejo's repository ID,
+    /// GitLab's project ID.
+    pub id: i64,
+    /// Its name now.
+    pub name: RepoRef,
+    /// Where to clone it from now.
+    pub clone_url: String,
+    /// Its default branch.
+    pub default_branch: String,
+}
+
+/// A repository on a forge, by name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RepoRef {
     /// Owner (user or organization).
