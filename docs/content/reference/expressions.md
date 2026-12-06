@@ -44,7 +44,7 @@ In expressions the event is `event`, and in every step's environment Hod sets th
 | `event.before_sha` | the commit before a push | |
 | `event.changed_files` | `["src/app.ts"]` | |
 | `event.commit_messages` | the pushed commits' messages | |
-| `event.repository` | `full_name`, `default_branch`, `forge` | |
+| `event.repository` | `full_name`, `default_branch`, `forge`, `id` | `id` is the forge's ID for the repository: it stays when the repository is renamed or moved, while `full_name` changes and may later name another repository. Match on `id` where that matters. `forge` and `id` are empty for a repository on no configured forge |
 | `event.actor` | `login` | |
 | `event.pull_request` | set for pull requests: `number`, `title`, `base_branch`, `head_branch`, `from_fork`, `draft`, `labels` | `HOD_BASE_BRANCH` (`base_branch`) |
 

@@ -18,12 +18,13 @@ export function rerun(
   )
 }
 
-/** Starts a run of `repoUrl` at the head of `branch`; the server reads it. */
-export function runPipeline(org: string, repoUrl: string, branch: string) {
+/** Starts a run of project `project` at the head of `branch`; the server
+ * reads it from the project's repository, wherever it is now. */
+export function runPipeline(org: string, project: string, branch: string) {
   return call(
     api.POST('/api/v1/orgs/{org}/runs', {
       params: { path: { org } },
-      body: { repo_url: repoUrl, ref: branch },
+      body: { project, ref: branch },
     }),
   )
 }

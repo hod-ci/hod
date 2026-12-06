@@ -367,8 +367,9 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         repository.default_branch = fetched.default_branch.clone();
     }
     repository.full_name = src.repo.name.clone();
-    if let Some((f, _)) = &src.repo.forge {
+    if let Some((f, r)) = &src.repo.forge {
         repository.forge = f.kind().to_string();
+        repository.id = r.id.to_string();
     }
     let full_name = repository.full_name.clone();
     hod_pipeline::event::derive(&mut event);

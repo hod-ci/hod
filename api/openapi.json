@@ -8587,6 +8587,17 @@
             "type": "string",
             "description": "The repository's default branch."
           },
+          "forge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectForge",
+                "description": "The forge its repository is on, if any: the project is that\nrepository, whatever it is called (ADR-0023)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "history": {
             "type": [
               "array",
@@ -8610,7 +8621,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Project name, unique in its org."
+            "description": "Project name, unique in its org. It stays when the repository is\nrenamed."
           },
           "public": {
             "type": "boolean",
@@ -8618,7 +8629,7 @@
           },
           "repo_url": {
             "type": "string",
-            "description": "Repository URL the project builds."
+            "description": "Repository URL the project builds: for a forge's repository, the\nforge's clone URL as last seen."
           },
           "slowest_job": {
             "oneOf": [
@@ -8630,6 +8641,29 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "ProjectForge": {
+        "type": "object",
+        "description": "A project's repository on its forge.",
+        "required": [
+          "kind",
+          "repo",
+          "repo_id"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The forge: `github`, `forgejo` or `gitlab`."
+          },
+          "repo": {
+            "type": "string",
+            "description": "The repository's `owner/name` there, as last seen."
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "The forge's ID for the repository, which never changes."
           }
         }
       },
@@ -9952,17 +9986,18 @@
       "TriggerRun": {
         "type": "object",
         "description": "`POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a\ncommit. The project is created on the first trigger for a repository URL.",
-        "required": [
-          "repo_url"
-        ],
         "properties": {
+          "project": {
+            "type": "string",
+            "description": "The project whose repository to run, wherever it is now: a project\non a forge follows its repository through renames (ADR-0023). Give\nthis or `repo_url`, not both."
+          },
           "ref": {
             "type": "string",
             "description": "Branch or tag the run is for: `main`, `refs/heads/main` or\n`refs/tags/v1.0`. Empty or absent means the repository's default\nbranch."
           },
           "repo_url": {
             "type": "string",
-            "description": "Repository URL to fetch, for example `https://github.com/acme/app`.\nThe server only accepts the URL schemes it is configured for (https\nby default)."
+            "description": "Repository URL to fetch, for example `https://github.com/acme/app`.\nThe server only accepts the URL schemes it is configured for (https\nby default). Give this or `project`, not both."
           },
           "sha": {
             "type": "string",

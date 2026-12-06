@@ -62,7 +62,7 @@ function ProjectPage() {
   const start = useMutation({
     mutationFn: () => {
       if (!project) throw new Error('no such project')
-      return runPipeline(org, project.repo_url, project.default_branch)
+      return runPipeline(org, project.name, project.default_branch)
     },
     onSuccess: (run) =>
       navigate({

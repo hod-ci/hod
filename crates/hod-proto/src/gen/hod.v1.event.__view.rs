@@ -1243,11 +1243,17 @@ pub struct RepositoryView<'a> {
     ///
     /// Field 2: `default_branch`
     pub default_branch: &'a str,
-    /// The forge that sent the event: "forgejo" (also Gitea); later "github",
-    /// "gitlab". Empty for manual runs and `hod local run`.
+    /// The forge the repository is on: "forgejo" (also Gitea), "github",
+    /// "gitlab". Empty for a repository on none, and in `hod local run`.
     ///
     /// Field 3: `forge`
     pub forge: &'a str,
+    /// The forge's ID for the repository (GitLab's project ID), which stays
+    /// when it is renamed or moved, while full_name changes and may later name
+    /// another repository. Empty when forge is.
+    ///
+    /// Field 4: `id`
+    pub id: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for RepositoryView<'a> {
@@ -1301,6 +1307,13 @@ impl<'a> ::buffa::MessageView<'a> for RepositoryView<'a> {
                 )?;
                 view.forge = ::buffa::types::borrow_str(&mut cur)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.id = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1326,6 +1339,7 @@ impl<'a> ::buffa::MessageView<'a> for RepositoryView<'a> {
             full_name: self.full_name.to_string(),
             default_branch: self.default_branch.to_string(),
             forge: self.forge.to_string(),
+            id: self.id.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1348,6 +1362,9 @@ impl<'a> ::buffa::ViewEncode<'a> for RepositoryView<'a> {
         if !self.forge.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.forge) as u64;
         }
+        if !self.id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1367,6 +1384,9 @@ impl<'a> ::buffa::ViewEncode<'a> for RepositoryView<'a> {
         }
         if !self.forge.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.forge, buf);
+        }
+        if !self.id.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1397,6 +1417,9 @@ impl<'__a> ::serde::Serialize for RepositoryView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.forge) {
             __map.serialize_entry("forge", self.forge)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.id) {
+            __map.serialize_entry("id", self.id)?;
         }
         __map.end()
     }
@@ -1503,13 +1526,22 @@ impl RepositoryOwnedView {
     pub fn default_branch(&self) -> &'_ str {
         self.0.reborrow().default_branch
     }
-    /// The forge that sent the event: "forgejo" (also Gitea); later "github",
-    /// "gitlab". Empty for manual runs and `hod local run`.
+    /// The forge the repository is on: "forgejo" (also Gitea), "github",
+    /// "gitlab". Empty for a repository on none, and in `hod local run`.
     ///
     /// Field 3: `forge`
     #[must_use]
     pub fn forge(&self) -> &'_ str {
         self.0.reborrow().forge
+    }
+    /// The forge's ID for the repository (GitLab's project ID), which stays
+    /// when it is renamed or moved, while full_name changes and may later name
+    /// another repository. Empty when forge is.
+    ///
+    /// Field 4: `id`
+    #[must_use]
+    pub fn id(&self) -> &'_ str {
+        self.0.reborrow().id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<RepositoryView<'static>>>

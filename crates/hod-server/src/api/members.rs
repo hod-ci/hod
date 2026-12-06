@@ -94,6 +94,14 @@ pub(super) fn project_to_api(
         repo_url: p.repo_url,
         default_branch: p.default_branch,
         public: p.public,
+        forge: match (p.forge, p.forge_repo, p.forge_repo_id) {
+            (Some(kind), Some(repo), Some(id)) => Some(hod_api::ProjectForge {
+                kind,
+                repo,
+                repo_id: id.to_string(),
+            }),
+            _ => None,
+        },
         history: None,
         slowest_job: None,
         my_role: my_role.map(project_role_to_api),

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use clap_complete::engine::ArgValueCandidates;
-use hod_api::{RerunJobs, RerunRequest, Run, RunPage, TriggerRun};
+use hod_api::{ProjectList, RerunJobs, RerunRequest, Run, RunPage, TriggerRun};
 use time::OffsetDateTime;
 
 use crate::api::{Api, ServerArgs};
@@ -83,8 +83,12 @@ pub(crate) struct TriggerArgs {
 }
 
 /// Starts a manual run and prints it. In a checkout, the repository,
-/// commit and branch come from git.
+/// commit and branch come from git: the run is of the remote's project, by
+/// name, so it follows the repository through renames (ADR-0023); a
+/// repository's first run names it by URL.
 pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org()?;
     let (repo_url, sha, git_ref) = match (args.repo, args.sha) {
         // The server takes the ref's tip for an empty SHA.
         (Some(repo), sha) => (
@@ -126,10 +130,17 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
             (repo, sha, git_ref)
         }
     };
-    let api = Api::new(server)?;
-    let org = api.org()?;
+    let list: ProjectList = api.send(
+        api.get(&format!("/orgs/{org}/projects"))
+            .query(&[("repo", &repo_url)]),
+    )?;
+    let (repo_url, project) = match list.projects.into_iter().next() {
+        Some(p) => (String::new(), p.name),
+        None => (repo_url, String::new()),
+    };
     let run: Run = api.send(api.post(&format!("/orgs/{org}/runs")).json(&TriggerRun {
         repo_url,
+        project,
         sha,
         git_ref,
     }))?;

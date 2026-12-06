@@ -2529,19 +2529,35 @@ export interface components {
     Project: {
       /** @description The repository's default branch. */
       default_branch: string
+      forge?: components['schemas']['ProjectForge'] | null
       /**
        * @description With `history=N`: its last N runs on the default branch, newest
        *     first.
        */
       history?: components['schemas']['HistoryRun'][] | null
       my_role?: components['schemas']['ProjectRole'] | null
-      /** @description Project name, unique in its org. */
+      /**
+       * @description Project name, unique in its org. It stays when the repository is
+       *     renamed.
+       */
       name: string
       /** @description Anyone, signed in or not, may read its runs, logs and files. */
       public?: boolean
-      /** @description Repository URL the project builds. */
+      /**
+       * @description Repository URL the project builds: for a forge's repository, the
+       *     forge's clone URL as last seen.
+       */
       repo_url: string
       slowest_job?: components['schemas']['SlowJob'] | null
+    }
+    /** @description A project's repository on its forge. */
+    ProjectForge: {
+      /** @description The forge: `github`, `forgejo` or `gitlab`. */
+      kind: string
+      /** @description The repository's `owner/name` there, as last seen. */
+      repo: string
+      /** @description The forge's ID for the repository, which never changes. */
+      repo_id: string
     }
     /** @description `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name. */
     ProjectList: {
@@ -3240,6 +3256,12 @@ export interface components {
      */
     TriggerRun: {
       /**
+       * @description The project whose repository to run, wherever it is now: a project
+       *     on a forge follows its repository through renames (ADR-0023). Give
+       *     this or `repo_url`, not both.
+       */
+      project?: string
+      /**
        * @description Branch or tag the run is for: `main`, `refs/heads/main` or
        *     `refs/tags/v1.0`. Empty or absent means the repository's default
        *     branch.
@@ -3248,9 +3270,9 @@ export interface components {
       /**
        * @description Repository URL to fetch, for example `https://github.com/acme/app`.
        *     The server only accepts the URL schemes it is configured for (https
-       *     by default).
+       *     by default). Give this or `project`, not both.
        */
-      repo_url: string
+      repo_url?: string
       /**
        * @description Full commit SHA (40 lowercase hex characters). SHA-256 repositories
        *     aren't supported yet. It must be the commit `ref` points to now, or

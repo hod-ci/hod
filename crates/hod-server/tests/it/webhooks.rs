@@ -1347,6 +1347,23 @@ async fn a_renamed_repository_keeps_its_project() {
     assert_eq!(run["project"], "app");
     let (code, body) = trigger_url(&f, &f.forge.clone_url("hod", "app")).await;
     assert_eq!(code, 400, "{body}");
+    // By the project's name: its repository, wherever it is now.
+    let by_project = |body: Value| {
+        f.http
+            .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&body)
+            .send()
+    };
+    let r = by_project(json!({"project": "app", "ref": "trunk"}))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let run: Value = r.json().await.unwrap();
+    assert_eq!(run["sha"], second.as_str());
+    let both = json!({"project": "app", "repo_url": f.forge.clone_url("hod", "api")});
+    assert_eq!(by_project(both).await.unwrap().status(), 400);
+    assert_eq!(by_project(json!({})).await.unwrap().status(), 400);
 }
 
 /// A new repository under a deleted one's name is another project: it gets

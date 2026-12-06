@@ -56,14 +56,29 @@ pub(super) async fn trigger_run(
     ApiJson(req): ApiJson<TriggerRun>,
 ) -> Result<Response, ApiError> {
     let (repo_url, sha, git_ref) = (req.repo_url.trim(), req.sha.trim(), req.git_ref.trim());
+    let project = req.project.trim();
+    if repo_url.is_empty() == project.is_empty() {
+        return Err(ApiError::bad_request(
+            "give repo_url or project: the repository to run",
+        ));
+    }
     let browse = caller.org(&app, &org, Action::OrgBrowse).await?;
     let org_id = browse.org();
     let actor = caller.actor_name(&app).await?;
     // The repository as its forge has it now, so the project checked is
     // the one the run goes to (ADR-0023).
-    let repo = trigger::resolve(&app, trigger::Target::Url(repo_url))
+    let named = match project {
+        "" => None,
+        name => Some(caller.project(&app, &org, name, Action::RunTrigger).await?),
+    };
+    let target = match &named {
+        Some(p) => trigger::Target::Project(p.project()),
+        None => trigger::Target::Url(repo_url),
+    };
+    let repo = trigger::resolve(&app, target)
         .await
         .map_err(trigger_error)?;
+    let repo_url = repo.repo_url.clone();
     let trigger = async |new_project_only| {
         trigger::trigger(
             &app,

@@ -840,8 +840,8 @@ pub struct Repository {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub default_branch: ::buffa::alloc::string::String,
-    /// The forge that sent the event: "forgejo" (also Gitea); later "github",
-    /// "gitlab". Empty for manual runs and `hod local run`.
+    /// The forge the repository is on: "forgejo" (also Gitea), "github",
+    /// "gitlab". Empty for a repository on none, and in `hod local run`.
     ///
     /// Field 3: `forge`
     #[serde(
@@ -850,6 +850,17 @@ pub struct Repository {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub forge: ::buffa::alloc::string::String,
+    /// The forge's ID for the repository (GitLab's project ID), which stays
+    /// when it is renamed or moved, while full_name changes and may later name
+    /// another repository. Empty when forge is.
+    ///
+    /// Field 4: `id`
+    #[serde(
+        rename = "id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub id: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -860,6 +871,7 @@ impl ::core::fmt::Debug for Repository {
             .field("full_name", &self.full_name)
             .field("default_branch", &self.default_branch)
             .field("forge", &self.forge)
+            .field("id", &self.id)
             .finish()
     }
 }
@@ -901,6 +913,9 @@ impl ::buffa::Message for Repository {
         if !self.forge.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.forge) as u64;
         }
+        if !self.id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -919,6 +934,9 @@ impl ::buffa::Message for Repository {
         }
         if !self.forge.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.forge, buf);
+        }
+        if !self.id.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -954,6 +972,13 @@ impl ::buffa::Message for Repository {
                 )?;
                 ::buffa::types::merge_string(&mut self.forge, buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -965,6 +990,7 @@ impl ::buffa::Message for Repository {
         self.full_name.clear();
         self.default_branch.clear();
         self.forge.clear();
+        self.id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

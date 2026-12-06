@@ -140,7 +140,7 @@ function Palette({ org, close }: { org: string; close: () => void }) {
         detail: project.name,
         kbd: 'N',
         act: () =>
-          runPipeline(org, project.repo_url, project.default_branch).then((run) =>
+          runPipeline(org, project.name, project.default_branch).then((run) =>
             navigate({
               to: '/$org/$project/runs/$number',
               params: { org, project: run.project, number: run.number },
