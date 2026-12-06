@@ -487,5 +487,18 @@ mod tests {
         assert!(f.repo_for_url("http://other/hod/hod.git").is_none());
         assert!(f.repo_for_url("http://localhost:3000/a/b/c.git").is_none());
         assert!(f.repo_for_url("http://localhost:3000/../x.git").is_none());
+        // Other URLs of the same repository: another case, an ssh remote, a
+        // trailing slash. The path keeps the URL's case.
+        for url in [
+            "http://LocalHost:3000/Hod/Hod/",
+            "git@localhost:Hod/Hod.git",
+            "ssh://git@localhost:2222/Hod/Hod.git",
+        ] {
+            assert_eq!(
+                f.repo_for_url(url).map(|r| r.to_string()).as_deref(),
+                Some("Hod/Hod"),
+                "{url}"
+            );
+        }
     }
 }

@@ -303,11 +303,37 @@ fn segment_ok(s: &str) -> bool {
         && s != ".."
 }
 
-/// The repository path in `url`, a repository's URL on the forge at `base`
-/// (no trailing slash): what follows `base/`, without `.git`.
+/// The repository path in `url`, a repository's URL on the forge at `base`:
+/// what follows the forge's own path, without `.git` and outer slashes, in
+/// `url`'s case. Any URL of the forge's host matches: an ssh remote
+/// (`git@forge.test:acme/app.git`), another case, a trailing slash. A web URL
+/// must also reach the forge's port, so two forges on one host stay apart;
+/// an ssh URL's port says nothing about that.
 pub(crate) fn repo_path<'a>(base: &str, url: &'a str) -> Option<&'a str> {
-    let rest = url.strip_prefix(base)?.strip_prefix('/')?;
-    Some(rest.strip_suffix(".git").unwrap_or(rest))
+    let base = hod_api::RepoUrl::parse(base)?;
+    let u = hod_api::RepoUrl::parse(url)?;
+    if !u.host.eq_ignore_ascii_case(base.host) || u.folds_case() != base.folds_case() {
+        return None;
+    }
+    if let (Some(a), Some(b)) = (u.web_port(), base.web_port())
+        && a != b
+    {
+        return None;
+    }
+    let mut rest = u.path;
+    for want in base.path.split('/').filter(|s| !s.is_empty()) {
+        let (seg, tail) = rest.split_once('/')?;
+        let same = if u.folds_case() {
+            seg.eq_ignore_ascii_case(want)
+        } else {
+            seg == want
+        };
+        if !same {
+            return None;
+        }
+        rest = tail;
+    }
+    Some(rest).filter(|r| !r.is_empty())
 }
 
 impl fmt::Display for RepoRef {
@@ -453,6 +479,43 @@ pub(crate) fn is_zero_sha(sha: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_paths() {
+        let gh = "https://github.com";
+        for url in [
+            "https://github.com/acme/app",
+            "https://github.com/acme/app.git",
+            "https://GitHub.com/acme/app/",
+            "https://github.com:443/acme/app",
+            "git@github.com:acme/app.git",
+            "ssh://git@github.com:22/acme/app",
+        ] {
+            assert_eq!(repo_path(gh, url), Some("acme/app"), "{url}");
+        }
+        for url in [
+            "http://github.com/acme/app",
+            "https://github.com:8443/acme/app",
+            "https://gitlab.com/acme/app",
+            "https://github.com",
+            "app",
+        ] {
+            assert_eq!(repo_path(gh, url), None, "{url}");
+        }
+        // A forge under a path: its segments come first, in any case.
+        let sub = "https://forge.test/git/";
+        assert_eq!(
+            repo_path(sub, "https://forge.test/Git/acme/app"),
+            Some("acme/app")
+        );
+        assert_eq!(repo_path(sub, "https://forge.test/acme/app"), None);
+        assert_eq!(repo_path(sub, "https://forge.test/git"), None);
+        // file:// paths keep their case, and only match file:// forges.
+        let local = "file:///tmp/Forge";
+        assert_eq!(repo_path(local, "file:///tmp/Forge/a/b.git"), Some("a/b"));
+        assert_eq!(repo_path(local, "file:///tmp/forge/a/b"), None);
+        assert_eq!(repo_path(gh, "file:///github.com/a/b"), None);
+    }
 
     #[test]
     fn short_shas() {

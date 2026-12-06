@@ -1551,6 +1551,91 @@ pub fn is_valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// A repository URL taken apart: `https://user@Forge.test:3000/Acme/App.git/`
+/// is scheme `https`, host `Forge.test`, port `3000` and path `Acme/App`.
+/// Parts keep the URL's case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepoUrl<'a> {
+    /// The scheme; empty for an scp-like `[user@]host:path`.
+    pub scheme: &'a str,
+    /// The host, without user or port; empty in `file:///path`.
+    pub host: &'a str,
+    /// The port, if the URL has one.
+    pub port: Option<&'a str>,
+    /// The path, without outer slashes and `.git`; may be empty.
+    pub path: &'a str,
+}
+
+impl<'a> RepoUrl<'a> {
+    /// `url` taken apart, or `None` if it isn't a URL or an scp-like
+    /// `host:path`.
+    pub fn parse(url: &'a str) -> Option<RepoUrl<'a>> {
+        let url = url.trim();
+        let (scheme, authority, path) = match url.split_once("://") {
+            Some((scheme, rest)) => {
+                if scheme.is_empty()
+                    || !scheme
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'+')
+                {
+                    return None;
+                }
+                let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+                (scheme, authority, path)
+            }
+            None => {
+                // scp-like: [user@]host:path, with no slash before the colon.
+                let (authority, path) = url.split_once(':')?;
+                if authority.is_empty() || authority.contains('/') {
+                    return None;
+                }
+                ("", authority, path)
+            }
+        };
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let (host, port) = match host.rsplit_once(':') {
+            // In `[::1]:8080` the port follows the bracket; in `[::1]` the
+            // last colon is inside it.
+            Some((h, port))
+                if (!h.starts_with('[') || h.ends_with(']'))
+                    && port.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                (h, Some(port).filter(|p| !p.is_empty()))
+            }
+            _ => (host, None),
+        };
+        let path = path.trim_matches('/');
+        let path = path
+            .strip_suffix(".git")
+            .unwrap_or(path)
+            .trim_end_matches('/');
+        Some(RepoUrl {
+            scheme,
+            host,
+            port,
+            path,
+        })
+    }
+
+    /// Whether paths compare without case, as GitHub, GitLab and Forgejo
+    /// do: all but `file://` paths.
+    pub fn folds_case(&self) -> bool {
+        !self.scheme.eq_ignore_ascii_case("file")
+    }
+
+    /// The port a web URL reaches: its own, or the scheme's default. `None`
+    /// for other schemes, such as ssh, whose port says nothing about the
+    /// forge's web address.
+    pub fn web_port(&self) -> Option<&'a str> {
+        let default = match self.scheme.to_ascii_lowercase().as_str() {
+            "http" => "80",
+            "https" => "443",
+            _ => return None,
+        };
+        Some(self.port.unwrap_or(default))
+    }
+}
+
 /// What identifies a repository whatever URL names it: the host, lowercased
 /// and without user or port, and the path without `.git` and outer slashes,
 /// so `git@github.com:Acme/App.git`, `ssh://git@github.com:22/acme/app` and
@@ -1558,54 +1643,16 @@ pub fn is_valid_name(s: &str) -> bool {
 /// as GitHub, GitLab and Forgejo do, except in `file://` URLs. `None` for
 /// what isn't a URL or an scp-like `host:path`.
 pub fn repo_key(url: &str) -> Option<String> {
-    let url = url.trim();
-    let (host, path, fold_case) = match url.split_once("://") {
-        Some((scheme, rest)) => {
-            if scheme.is_empty()
-                || !scheme
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'+')
-            {
-                return None;
-            }
-            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-            (authority, path, !scheme.eq_ignore_ascii_case("file"))
-        }
-        None => {
-            // scp-like: [user@]host:path, with no slash before the colon.
-            let (authority, path) = url.split_once(':')?;
-            if authority.is_empty() || authority.contains('/') {
-                return None;
-            }
-            (authority, path, true)
-        }
-    };
-    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-    let host = match host.rsplit_once(':') {
-        // In `[::1]:8080` the port follows the bracket; in `[::1]` the last
-        // colon is inside it.
-        Some((h, port))
-            if (!h.starts_with('[') || h.ends_with(']'))
-                && port.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            h
-        }
-        _ => host,
-    };
-    let path = path.trim_matches('/');
-    let path = path
-        .strip_suffix(".git")
-        .unwrap_or(path)
-        .trim_end_matches('/');
-    if path.is_empty() {
+    let u = RepoUrl::parse(url)?;
+    if u.path.is_empty() {
         return None;
     }
-    let path = if fold_case {
-        path.to_ascii_lowercase()
+    let path = if u.folds_case() {
+        u.path.to_ascii_lowercase()
     } else {
-        path.to_string()
+        u.path.to_string()
     };
-    Some(format!("{}/{path}", host.to_ascii_lowercase()))
+    Some(format!("{}/{path}", u.host.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
