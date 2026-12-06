@@ -1,4 +1,4 @@
-// What the job graph and list say about a job.
+// What the job graph says about a job.
 import type { Schemas } from '~/api/client'
 import { between, duration } from '~/lib/duration'
 

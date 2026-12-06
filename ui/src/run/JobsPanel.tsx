@@ -3,21 +3,10 @@
 // run is live, Follow keeps the job shown on the one running (or failed).
 import { useNavigate } from '@tanstack/react-router'
 import { LocateFixed } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { Schemas } from '~/api/client'
 import { cn } from '~/lib/cn'
 import { JobGraph } from './graph/JobGraph'
-import { JobList } from './JobList'
-
-type View = 'graph' | 'list'
-const VIEW_KEY = 'hod.jobs.view'
-const savedView = (): View => {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'graph'
-  } catch {
-    return 'graph'
-  }
-}
 
 type Run = Schemas['Run']
 
@@ -44,21 +33,14 @@ export function JobsPanel({
       },
       replace: true,
     })
-  const [view, setView] = useState<View>(savedView)
-  const pick = (v: View) => {
-    try {
-      localStorage.setItem(VIEW_KEY, v)
-    } catch {}
-    setView(v)
-  }
   const sel = selected ? { selected } : {}
   return (
     <section
       aria-label="Jobs"
       className="relative overflow-hidden rounded-xl border border-subtle bg-canvas"
     >
-      <div className="absolute top-2 right-2 z-10 flex items-center gap-2 text-[12px]">
-        {live && (
+      {live && (
+        <div className="absolute top-2 right-2 z-10 text-[12px]">
           <button
             type="button"
             aria-pressed={follow}
@@ -72,32 +54,9 @@ export function JobsPanel({
             <LocateFixed size={12} aria-hidden />
             Follow
           </button>
-        )}
-        <fieldset className="flex rounded-md border border-subtle bg-surface p-0.5">
-          <legend className="sr-only">Show jobs as</legend>
-          {(['graph', 'list'] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={view === v}
-              onClick={() => pick(v)}
-              className={cn(
-                'rounded px-2 py-0.5 text-secondary capitalize hover:text-primary',
-                view === v && 'bg-raised text-primary',
-              )}
-            >
-              {v}
-            </button>
-          ))}
-        </fieldset>
-      </div>
-      {view === 'graph' ? (
-        <JobGraph org={org} run={run} {...sel} />
-      ) : (
-        <div className={cn('p-2', live ? 'pr-48' : 'pr-28')}>
-          <JobList org={org} run={run} {...sel} />
         </div>
       )}
+      <JobGraph org={org} run={run} {...sel} />
     </section>
   )
 }

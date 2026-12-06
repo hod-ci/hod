@@ -1,5 +1,5 @@
 // The run page end to end, on the demo run the ui_e2e server triggers and
-// its fake runner plays: the graph, the job list, follow mode, the log viewer (opening
+// its fake runner plays: the graph, follow mode, the log viewer (opening
 // at the first error, #L links, find, live following, a 200,000-row log),
 // the first screen's data in the page, and link previews.
 import { readFileSync } from 'node:fs'
@@ -155,15 +155,10 @@ test('the graph collapses a big matrix, and keys move between jobs', async ({ pa
   await page.getByRole('button', { name: /^test/, expanded: true }).click()
   await expect(page.getByRole('link', { name: /^test \(1\): / })).toHaveCount(0)
 
-  // The list view, remembered, and j/k from anywhere.
-  await page.getByRole('button', { name: 'list' }).click()
-  await expect(page.getByRole('list', { name: 'Jobs' })).toBeVisible()
+  // j/k from anywhere.
   await page.locator('body').click({ position: { x: 5, y: 5 } })
   await page.keyboard.press('j')
   await expect(page).toHaveURL(/\/jobs\/publish$/)
-  await page.reload()
-  await expect(page.getByRole('list', { name: 'Jobs' })).toBeVisible()
-  await page.getByRole('button', { name: 'graph' }).click()
 })
 
 test('a run page carries its data, so it shows even when the API fails', async ({
