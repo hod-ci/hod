@@ -9,6 +9,7 @@
 //! that is why it isn't in the job's namespace.
 
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use super::{Docker, job_labels, services};
@@ -16,6 +17,18 @@ use crate::{Error, GUARD, GuardSpec, JobSpec};
 
 /// How long a guard may take to be ready.
 const GUARD_START: Duration = Duration::from_secs(60);
+
+/// Whether iptables filters frames crossing a bridge, in a network
+/// namespace: there only when `br_netfilter` is loaded, and then 1 in every
+/// new namespace.
+const BRIDGE_NF: &str = "/proc/sys/net/bridge/bridge-nf-call-iptables";
+
+/// Whether `br_netfilter` is loaded, so a container can be given its own
+/// [`BRIDGE_NF`]. Modules are the kernel's, so this machine's answer is the
+/// Docker daemon's too.
+pub(super) fn bridge_nf_loaded() -> bool {
+    std::path::Path::new(BRIDGE_NF).exists()
+}
 
 /// A started gateway, removed with the job.
 #[derive(Debug)]
@@ -46,6 +59,37 @@ impl Docker {
         ]
     }
 
+    /// Whether iptables filters bridged frames where the Docker daemon's
+    /// bridges are. Then Docker's rule for an internal network drops the
+    /// job's packets to the guard, since they are addressed past it
+    /// (KIL-262). Read in the daemon's own network namespace, which a runner
+    /// in a container doesn't share, through the dind image's `cat`; once
+    /// per process.
+    fn daemon_bridges_filtered(&self, log: &mut dyn FnMut(&str)) -> Result<bool, Error> {
+        static FILTERED: OnceLock<bool> = OnceLock::new();
+        if let Some(f) = FILTERED.get() {
+            return Ok(*f);
+        }
+        if !bridge_nf_loaded() {
+            return Ok(*FILTERED.get_or_init(|| false));
+        }
+        self.image_id(&self.dind_image, log)?;
+        let mut args: Vec<String> = vec!["run".into(), "--rm".into()];
+        args.extend(job_labels());
+        args.extend([
+            "--network".into(),
+            "host".into(),
+            "--entrypoint".into(),
+            "cat".into(),
+            self.dind_image.clone(),
+            BRIDGE_NF.into(),
+        ]);
+        let value = self
+            .output(&args)
+            .map_err(|e| e.context("reading the Docker host's bridge filtering"))?;
+        Ok(*FILTERED.get_or_init(|| value.trim() == "1"))
+    }
+
     /// Starts the job's gateway guard and waits until it's ready. On an
     /// error, what was made is in `slot` for the caller to remove.
     pub(super) fn start_gateway(
@@ -55,6 +99,15 @@ impl Docker {
         slot: &mut Option<Gateway>,
         log: &mut dyn FnMut(&str),
     ) -> Result<(), Error> {
+        if self.daemon_bridges_filtered(log)? {
+            return Err(Error::infra(
+                "gateway guards don't work on this machine: iptables filters bridged traffic \
+                 (br_netfilter, net.bridge.bridge-nf-call-iptables = 1), so Docker drops the \
+                 job's packets before they reach the guard. Turn it off with \
+                 `sysctl -w net.bridge.bridge-nf-call-iptables=0` (to keep it off after a \
+                 reboot, see Hod's self-hosting docs, Runners)",
+            ));
+        }
         let [guard, internal, out] = Docker::gateway_names(&job.name);
         let mut create = vec!["network".to_string(), "create".into(), "--internal".into()];
         // No address on this machine: the job can't reach it through its

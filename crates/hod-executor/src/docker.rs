@@ -559,6 +559,15 @@ impl Docker {
         // in its /etc/hosts, which the job and the services share.
         args.extend(services::add_hosts(job));
         args.extend(["--network".into(), network]);
+        // The daemon's bridges are in this namespace: unfiltered, so gateway
+        // guards work for what the job starts through it (KIL-262). The
+        // setting is the namespace's own, and exists only with br_netfilter.
+        if gateway::bridge_nf_loaded() {
+            args.extend([
+                "--sysctl".into(),
+                "net.bridge.bridge-nf-call-iptables=0".into(),
+            ]);
+        }
         // Its containers ask the guard too, not dockerd's fallback
         // resolvers.
         let dns: Vec<String> = res
