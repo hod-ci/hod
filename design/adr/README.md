@@ -28,6 +28,7 @@ One file per decision, numbered. Longer reasoning lives in [`design/`](../).
 | [0020](0020-users-and-roles.md) | Users sign in through their provider, and Hod's own roles decide access | Accepted | 2026-11-30 |
 | [0021](0021-rspress-docs-site.md) | The docs site is built with Rspress, from this repository | Accepted | 2026-11-30 |
 | [0022](0022-job-groups.md) | A pipeline splits into job groups with `from:` | Accepted | 2026-12-02 |
+| [0023](0023-repository-identity.md) | A project is its forge repository's ID, not a URL | Accepted | 2026-12-07 |
 
 ## Template
 

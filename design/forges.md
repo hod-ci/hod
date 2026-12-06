@@ -20,7 +20,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 - the secret above;
 - the push and pull request events.
 
-`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository URL, as for `hod run trigger`. Creating webhooks from Hod, per-repository secrets and several forges come with the org config repo.
+`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository, as for `hod run trigger`, and are the forge's repository by its ID: they follow it through renames ([ADR-0023](adr/0023-repository-identity.md)). Creating webhooks from Hod, per-repository secrets and several forges come with the org config repo.
 
 **Later: forge connections per org** (KIL-44, [ADR-0011](adr/0011-multi-org.md#self-hosted-and-saas)). A connection is a forge's URL, Hod's credential on it and its webhook secret. Today they come only from the server's config, one per forge kind, shared by every org. Connections will be declared per org in the org config repo, with their secrets in the secrets store (milestone 3). The server keeps the applied copy in Postgres and looks connections up by connection, not by kind, and a webhook URL names its connection. The server's config keeps working: it creates one connection in the default org at startup, as Grafana provisions data sources from files. A new forge kind then needs only its adapter.
 
@@ -32,8 +32,9 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 |---|---|
 | `verify(headers, body)` | Checks the signature against the raw body |
 | `delivery_id(headers)`, `event_name(headers)` | The forge's ID for the delivery and the event (`push`, `pull_request`) |
-| `parse(event, body)` | `Hook::Run(HookRun)`: an event, the clone URL, what to diff, whether to peel a tag. `Hook::Rerun`: a run, or a commit's runs, to rerun (GitHub's "Re-run"). Or `Hook::Ignore(reason)`. It needs only the event name and the body, so a stored delivery can be parsed again |
-| `repo_for_url(url)` | `owner/name` when a clone URL is on this forge |
+| `parse(event, body)` | `Hook::Run(HookRun)`: an event, the repository (`ForgeRepo`: its ID, `owner/name`, clone URL and default branch), what to diff, whether to peel a tag. `Hook::Rerun`: a run, or a commit's runs, of a repository to rerun (GitHub's "Re-run"). Or `Hook::Ignore(reason)`. It needs only the event name and the body, so a stored delivery can be parsed again |
+| `repo_for_url(url)` | `owner/name` when a URL of a repository is on this forge: https, ssh or scp-like, in any case, with or without `.git` |
+| `repository(name, id)` | The repository as the forge has it now, by ID when known, else by name ([ADR-0023](adr/0023-repository-identity.md)). GitHub's is unauthenticated where the App isn't installed, and kept 10 minutes |
 | `set_status(repo, sha, status, prev)` | Posts a job's result: a commit status, or a check run, created or updated (`prev` is the ID returned by the attempt's previous post). Returns the forge's ID for it, if any. Errors say whether retrying may help |
 | `git_auth(repo)` | The credential for git over HTTP to a repository: a fixed token, or an installation token minted on demand |
 | `probe()` | The forge's version and the token's user |
