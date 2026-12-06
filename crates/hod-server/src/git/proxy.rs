@@ -207,21 +207,22 @@ async fn check_upstream(
         .map_err(Refused::internal)?
         .ok_or_else(|| Refused::new(StatusCode::NOT_FOUND, "no such job"))?;
     // The project's forge repository, by its name now: the run's trigger
-    // looked it up on the forge (ADR-0023).
-    let on_forge = project.forge.as_deref().zip(project.forge_repo.as_deref());
-    let (forge, repo) = on_forge
-        .and_then(|(kind, name)| {
-            Some((
-                app.forges.by_kind(kind)?,
-                hod_forge::RepoRef::parse_nested(name)?,
-            ))
-        })
-        .ok_or_else(|| {
-            Refused::new(
-                StatusCode::NOT_FOUND,
-                "the job's repository isn't on any of the server's forges: clone it directly",
-            )
-        })?;
+    // looked it up on the forge (ADR-0023). A project from before that no
+    // event has given its forge ID yet is on the forge its URL names.
+    let on_forge = match (project.forge.as_deref(), project.forge_repo.as_deref()) {
+        (Some(kind), Some(name)) => app
+            .forges
+            .by_kind(kind)
+            .zip(hod_forge::RepoRef::parse_nested(name)),
+        (None, _) => app.forges.for_url(&project.repo_url),
+        (Some(_), None) => None,
+    };
+    let (forge, repo) = on_forge.ok_or_else(|| {
+        Refused::new(
+            StatusCode::NOT_FOUND,
+            "the job's repository isn't on any of the server's forges: clone it directly",
+        )
+    })?;
     let repo_url = project.repo_url;
     let auth = forge.git_auth(&repo).await.map_err(|e| {
         tracing::warn!(repo = %repo, error = %Chain(&e), "no git credential for a proxied clone");

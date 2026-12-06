@@ -48,7 +48,7 @@ BEGIN
             authority := rest;
             path := '';
         END IF;
-        fold := lower(scheme) <> 'file';
+        fold := translate(scheme, 'FILE', 'file') <> 'file';
     ELSE
         -- scp-like: [user@]host:path, with no slash before the colon.
         i := strpos(u, ':');
@@ -82,9 +82,9 @@ BEGIN
         RETURN NULL;
     END IF;
     IF fold THEN
-        path := lower(path);
+        path := translate(path, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
     END IF;
-    RETURN lower(host) || '/' || path;
+    RETURN translate(host, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') || '/' || path;
 END
 $$;
 

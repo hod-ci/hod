@@ -1340,13 +1340,16 @@ async fn a_renamed_repository_keeps_its_project() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // A manual run by the new name's URL, without `.git`, is the same
-    // project's too; the old name's URL finds nothing on the forge.
-    let (code, run) =
-        trigger_url(&f, f.forge.clone_url("hod", "api").trim_end_matches(".git")).await;
-    assert_eq!(code, 201, "{run}");
-    assert_eq!(run["project"], "app");
-    let (code, body) = trigger_url(&f, &f.forge.clone_url("hod", "app")).await;
-    assert_eq!(code, 400, "{body}");
+    // project's too; so is one by the old name's, which the forge
+    // redirects until another repository takes the name.
+    for url in [
+        f.forge.clone_url("hod", "api").trim_end_matches(".git"),
+        &f.forge.clone_url("hod", "app"),
+    ] {
+        let (code, run) = trigger_url(&f, url).await;
+        assert_eq!(code, 201, "{url}: {run}");
+        assert_eq!(run["project"], "app", "{url}");
+    }
     // By the project's name: its repository, wherever it is now.
     let by_project = |body: Value| {
         f.http
@@ -1457,4 +1460,48 @@ async fn a_manual_run_of_a_repository_the_forge_doesnt_have_is_refused() {
         .await
         .unwrap();
     assert_eq!(listed["projects"], json!([]), "{listed}");
+}
+
+/// A project from before its forge knew it, whose repository was renamed
+/// since: running the project finds the repository by its old name (the
+/// forge redirects it), and the project adopts its ID, though its URL key
+/// is the old name's (ADR-0023).
+#[tokio::test]
+async fn running_a_project_adopts_its_renamed_repository() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    f.s.app
+        .store
+        .ensure_project(
+            f.s.app.org,
+            hod_store::RepoIdentity::Url(&f.forge.clone_url("hod", "app")),
+            "app",
+            "trunk",
+        )
+        .await
+        .unwrap();
+    f.forge.rename("hod", "app", "hod", "api");
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"project": "app", "ref": "trunk"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let run: Value = r.json().await.unwrap();
+    assert_eq!(run["project"], "app", "{run}");
+    let p =
+        f.s.app
+            .store
+            .project(f.s.app.org, "app")
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        (p.forge_repo_id, p.forge_repo.as_deref()),
+        (Some(1), Some("hod/api"))
+    );
 }

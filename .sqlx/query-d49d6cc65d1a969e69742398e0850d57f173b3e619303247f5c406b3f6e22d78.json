@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH n AS (\n                   SELECT org_id, id FROM schedule_fires\n                   WHERE status = 'pending' AND next_attempt_at <= $1\n                   ORDER BY next_attempt_at, id LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               ), f AS (\n                   UPDATE schedule_fires f\n                   SET attempts = f.attempts + 1,\n                       next_attempt_at = $1 + make_interval(secs => $2)\n                   FROM n WHERE f.org_id = n.org_id AND f.id = n.id\n                   RETURNING f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id\n               )\n               SELECT f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id,\n                      s.name AS schedule, s.branch, s.overlap, s.catch_up_secs,\n                      s.only_if_changed, s.paused_at IS NOT NULL AS \"paused!\",\n                      p.name AS project, p.repo_url, p.default_branch\n               FROM f\n               JOIN schedules s ON s.org_id = f.org_id AND s.id = f.schedule_id\n               JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id",
+  "query": "WITH n AS (\n                   SELECT org_id, id FROM schedule_fires\n                   WHERE status = 'pending' AND next_attempt_at <= $1\n                   ORDER BY next_attempt_at, id LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               ), f AS (\n                   UPDATE schedule_fires f\n                   SET attempts = f.attempts + 1,\n                       next_attempt_at = $1 + make_interval(secs => $2)\n                   FROM n WHERE f.org_id = n.org_id AND f.id = n.id\n                   RETURNING f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id\n               )\n               SELECT f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id,\n                      s.name AS schedule, s.branch, s.overlap, s.catch_up_secs,\n                      s.only_if_changed, s.paused_at IS NOT NULL AS \"paused!\",\n                      p.name AS project, p.default_branch\n               FROM f\n               JOIN schedules s ON s.org_id = f.org_id AND s.id = f.schedule_id\n               JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id",
   "describe": {
     "columns": [
       {
@@ -143,17 +143,6 @@
       },
       {
         "ordinal": 13,
-        "name": "repo_url",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "projects",
-            "name": "repo_url"
-          }
-        }
-      },
-      {
-        "ordinal": 14,
         "name": "default_branch",
         "type_info": "Text",
         "origin": {
@@ -184,9 +173,8 @@
       false,
       null,
       false,
-      false,
       false
     ]
   },
-  "hash": "6a58f88088aa8c679c3777008c3456dd50652e737ce877bf07dc44efb5fb4d00"
+  "hash": "d49d6cc65d1a969e69742398e0850d57f173b3e619303247f5c406b3f6e22d78"
 }

@@ -172,6 +172,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
         repo_url: hook.repo.clone_url.clone(),
         name: hook.repo.name.to_string(),
         forge: Some((forge.clone(), hook.repo.clone())),
+        project: None,
     };
     // Hod's own pushes, through the git proxy, start no runs (ADR-0014).
     if hook.event.r#type != "pull_request"
@@ -290,6 +291,7 @@ async fn rerun(
         id: r.repo.id,
         name: &repo,
         clone_url: &r.repo.clone_url,
+        project: None,
     };
     let Some(project) = app.store.project_for(org, identity).await? else {
         return Ok((None, format!("{repo} has no project")));

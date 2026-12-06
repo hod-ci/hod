@@ -45,6 +45,10 @@ pub enum RepoIdentity<'a> {
         name: &'a str,
         /// Its clone URL now.
         clone_url: &'a str,
+        /// The project it is known to be, when it was found through one:
+        /// one with no forge ID yet adopts it whatever the repository is
+        /// called now.
+        project: Option<Uuid>,
     },
     /// Any other repository, by its URL.
     Url(&'a str),
@@ -560,6 +564,7 @@ async fn ensure_project_in(
         id,
         name: forge_repo,
         clone_url,
+        project,
     } = repo
     else {
         let found = sqlx::query_as!(
@@ -574,6 +579,18 @@ async fn ensure_project_in(
         .fetch_optional(&mut *tx)
         .await?;
         return match found {
+            // The key ignores the port and scheme a configured forge is
+            // told apart by: a URL that isn't on the forge (another port of
+            // its host, say) mustn't run as the forge project, with its
+            // secrets and push grants. The caller's transaction rolls back
+            // the update.
+            Some(p) if p.forge.is_some() => Err(crate::Error::RepoConflict(format!(
+                "project {:?} is for {key} on {}, and {:?} isn't on that forge: \
+                 run the project, or use its forge's URL",
+                p.name,
+                p.forge.as_deref().unwrap_or_default(),
+                repo.url()
+            ))),
             Some(p) => Ok((p, false)),
             None => insert_project(tx, org, repo, key, name, default_branch)
                 .await
@@ -590,6 +607,18 @@ async fn ensure_project_in(
     )
     .fetch_optional(&mut *tx)
     .await?;
+    if target.is_none()
+        && let Some(project) = project
+    {
+        target = sqlx::query_scalar!(
+            "SELECT id FROM projects WHERE org_id = $1 AND id = $2 AND forge IS NULL
+             FOR UPDATE",
+            org.0,
+            project
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+    }
     if target.is_none() {
         target = sqlx::query_scalar!(
             "SELECT id FROM projects WHERE org_id = $1 AND repo_key = $2 AND forge IS NULL
@@ -722,7 +751,9 @@ impl Store {
     /// the repository's URL key loses it, since its repository was renamed
     /// away from that name. A repository not on a forge is found by its URL
     /// key: every URL of it (with or without `.git`, another case, ssh or
-    /// https) finds the project, which keeps the URL it was made with.
+    /// https) finds the project, which keeps the URL it was made with. A
+    /// URL whose key is a forge project's is refused
+    /// ([`crate::Error::RepoConflict`]): it isn't on that forge.
     ///
     /// A new project is named `name`, or `name-<n>` if another repository
     /// already has that name. The name never changes after.
@@ -760,7 +791,10 @@ impl Store {
     /// included.
     pub async fn project_for(&self, org: OrgId, repo: RepoIdentity<'_>) -> Result<Option<Project>> {
         let key = crate::repo_key(repo.url())?;
-        if let RepoIdentity::Forge { forge, id, .. } = repo {
+        if let RepoIdentity::Forge {
+            forge, id, project, ..
+        } = repo
+        {
             let found = sqlx::query_as!(
                 Project,
                 "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
@@ -773,6 +807,21 @@ impl Store {
             .await?;
             if found.is_some() {
                 return Ok(found);
+            }
+            if let Some(project) = project {
+                let named = sqlx::query_as!(
+                    Project,
+                    "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id,
+                            forge_repo
+                     FROM projects WHERE org_id = $1 AND id = $2 AND forge IS NULL",
+                    org.0,
+                    project
+                )
+                .fetch_optional(&self.pool)
+                .await?;
+                if named.is_some() {
+                    return Ok(named);
+                }
             }
         }
         Ok(sqlx::query_as!(

@@ -111,9 +111,15 @@ fn new_token(kind: crate::tokens::Kind) -> Result<String, ConnectError> {
 }
 
 /// Where a job clones its repository from: the server's git proxy for
-/// projects on its forges (ADR-0014), or nowhere (`""`: directly).
-fn proxy_url(app: &App, job: Uuid, forge: Option<&str>) -> String {
-    match forge.and_then(|kind| app.forges.by_kind(kind)) {
+/// projects on its forges (ADR-0014), or nowhere (`""`: directly). A
+/// project from before ADR-0023 that no event has given its forge ID yet
+/// is on the forge its URL names.
+fn proxy_url(app: &App, job: Uuid, forge: Option<&str>, repo_url: &str) -> String {
+    let forge = match forge {
+        Some(kind) => app.forges.by_kind(kind),
+        None => app.forges.for_url(repo_url).map(|(f, _)| f),
+    };
+    match forge {
         Some(f) if f.proxies_git() => crate::git::proxy::proxy_url(&app.public_url, job),
         _ => String::new(),
     }
@@ -338,7 +344,7 @@ impl Runners {
             .await?;
         // A push token for each step granted push:, for jobs that clone
         // through the proxy, never on pull requests (ADR-0014).
-        let proxy = proxy_url(app, job, data.forge.as_deref());
+        let proxy = proxy_url(app, job, data.forge.as_deref(), &data.repo_url);
         let mut push_grants = Vec::new();
         if !proxy.is_empty() && !event.pull_request.is_set() {
             for (i, step) in def.steps.iter().enumerate() {

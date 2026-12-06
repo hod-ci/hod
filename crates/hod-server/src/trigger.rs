@@ -73,8 +73,6 @@ impl From<advance::Error> for Error {
 pub enum Target<'a> {
     /// A URL from an API caller.
     Url(&'a str),
-    /// A forge's webhook: its kind, and the repository as it sent it.
-    Hook(&'a str, &'a ForgeRepo),
     /// A project, such as a schedule's.
     Project(&'a hod_store::Project),
 }
@@ -88,6 +86,9 @@ pub struct Resolved {
     pub name: String,
     /// Its forge, and the repository there, if it is on a configured one.
     pub forge: Option<(Arc<dyn Forge>, ForgeRepo)>,
+    /// The project it was found through, which has no forge ID yet: it
+    /// adopts this repository's, whatever the repository is called now.
+    pub project: Option<uuid::Uuid>,
 }
 
 impl std::fmt::Debug for Resolved {
@@ -108,6 +109,7 @@ impl Resolved {
                 id: r.id,
                 name: &self.name,
                 clone_url: &r.clone_url,
+                project: self.project,
             },
             None => RepoIdentity::Url(&self.repo_url),
         }
@@ -118,12 +120,14 @@ impl Resolved {
 /// a configured forge is always looked up there, never taken by its URL
 /// alone, so it can't start a second project: by its ID when Hod knows it
 /// (which follows renames, and refuses a new repository under an old
-/// name), else by name. A webhook's repository is the forge's own word.
+/// name), else by name. A webhook's repository is the forge's own word,
+/// taken as it is (forges.rs).
 pub async fn resolve(app: &App, target: Target<'_>) -> Result<Resolved, Error> {
     let on_forge = |forge: &Arc<dyn Forge>, repo: ForgeRepo| Resolved {
         repo_url: repo.clone_url.clone(),
         name: repo.name.to_string(),
         forge: Some((forge.clone(), repo)),
+        project: None,
     };
     let lookup = |forge: &Arc<dyn Forge>, name: &RepoRef, id: Option<i64>| {
         let (forge, name) = (forge.clone(), name.clone());
@@ -145,13 +149,6 @@ pub async fn resolve(app: &App, target: Target<'_>) -> Result<Resolved, Error> {
         }
     };
     let url = match target {
-        Target::Hook(kind, repo) => {
-            let forge = app
-                .forges
-                .by_kind(kind)
-                .ok_or_else(|| Error::Internal(format!("no {kind} forge is configured")))?;
-            return Ok(on_forge(forge, repo.clone()));
-        }
         Target::Project(p) => {
             if let (Some(kind), Some(id), Some(name)) = (&p.forge, p.forge_repo_id, &p.forge_repo) {
                 let forge = app.forges.by_kind(kind).ok_or_else(|| {
@@ -165,6 +162,13 @@ pub async fn resolve(app: &App, target: Target<'_>) -> Result<Resolved, Error> {
                 })?;
                 return Ok(on_forge(forge, lookup(forge, &name, Some(id)).await?));
             }
+            // From before its forge knew it: the repository its URL names
+            // now, even renamed since, is this project's.
+            if let Some((forge, name)) = app.forges.for_url(&p.repo_url) {
+                let mut repo = on_forge(forge, lookup(forge, &name, None).await?);
+                repo.project = Some(p.id);
+                return Ok(repo);
+            }
             p.repo_url.as_str()
         }
         Target::Url(url) => url,
@@ -175,6 +179,7 @@ pub async fn resolve(app: &App, target: Target<'_>) -> Result<Resolved, Error> {
             repo_url: url.to_string(),
             name: full_name(url),
             forge: None,
+            project: None,
         }),
     }
 }

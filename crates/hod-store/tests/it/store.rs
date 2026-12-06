@@ -258,6 +258,7 @@ fn on_github<'a>(id: i64, name: &'a str, clone_url: &'a str) -> RepoIdentity<'a>
         id,
         name,
         clone_url,
+        project: None,
     }
 }
 
@@ -309,6 +310,24 @@ async fn a_forge_project_follows_its_repository_through_a_rename() {
         .await
         .unwrap();
     assert_eq!(by_old, None);
+    // A URL that isn't on the forge (another port of its host, say) has
+    // its key, but doesn't run as the forge project.
+    assert!(matches!(
+        store
+            .ensure_project(
+                org,
+                RepoIdentity::Url("https://github.com:8443/acme/api"),
+                "api",
+                "evil"
+            )
+            .await,
+        Err(hod_store::Error::RepoConflict(_))
+    ));
+    let kept = store.project(org, "app").await.unwrap().unwrap();
+    assert_eq!(
+        kept.default_branch, "trunk",
+        "the refused trigger changed nothing"
+    );
 }
 
 /// A project from before its forge knew it takes the forge's ID once. A
@@ -485,6 +504,9 @@ async fn the_migration_keys_projects_as_hod_api_does() {
         "http://[::1]/acme/app",
         "file:///tmp/Repo",
         " https://github.com/acme/app \n",
+        // Only ASCII letters fold, as in Rust's to_ascii_lowercase.
+        "https://Forge.test/Ärger/App",
+        "FILE:///tmp/Repo",
     ];
     // One org each: several are the same repository.
     for (i, url) in urls.iter().enumerate() {

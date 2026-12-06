@@ -509,7 +509,7 @@ impl Forge for GitHub {
 
     /// With the App's installation token where it is installed, else
     /// without credentials: public repositories, within GitHub's 60
-    /// unauthenticated calls an hour, so answers are kept for a while.
+    /// unauthenticated calls an hour, so those answers are kept for a while.
     fn repository<'a>(
         &'a self,
         name: &'a RepoRef,
@@ -520,7 +520,12 @@ impl Forge for GitHub {
                 Some(id) => format!("id:{id}"),
                 None => format!("name:{}", name.to_string().to_ascii_lowercase()),
             };
-            if let Some((repo, at)) = lock(&self.repos).get(&key)
+            // Only unauthenticated answers are kept: a kept name or clone URL
+            // may be one a new repository took meanwhile, so the window is
+            // kept to where the rate limit needs it.
+            let installed = self.find_installation(name).await?.is_some();
+            if !installed
+                && let Some((repo, at)) = lock(&self.repos).get(&key)
                 && at.elapsed() < REPO_TTL
             {
                 return Ok(Some(repo.clone()));
@@ -536,7 +541,7 @@ impl Forge for GitHub {
                 .get(format!("{}{path}", self.api))
                 .header("accept", "application/vnd.github+json")
                 .header("x-github-api-version", API_VERSION);
-            if self.find_installation(name).await?.is_some() {
+            if installed {
                 req = req.header(
                     "authorization",
                     format!("Bearer {}", self.token(name).await?),
@@ -552,7 +557,11 @@ impl Forge for GitHub {
                 .await
                 .map_err(|e| bad_answer("a repository", e))?;
             let repo = forge_repo(&found).map_err(|e| bad_answer("a repository", e))?;
-            lock(&self.repos).insert(key, (repo.clone(), Instant::now()));
+            if !installed {
+                let mut repos = lock(&self.repos);
+                repos.retain(|_, (_, at)| at.elapsed() < REPO_TTL);
+                repos.insert(key, (repo.clone(), Instant::now()));
+            }
             Ok(Some(repo))
         })
     }

@@ -675,6 +675,9 @@ pub struct TestForge {
     repos: Mutex<Vec<(i64, String, String)>>,
     /// The last ID given.
     last_id: Mutex<i64>,
+    /// Old names of renamed repositories, and their IDs: forges redirect
+    /// an old name to the repository until another takes it.
+    redirects: Mutex<Vec<(String, String, i64)>>,
 }
 
 impl TestForge {
@@ -717,6 +720,7 @@ impl TestForge {
             auth_url: Mutex::new(None),
             repos: Mutex::new(Vec::new()),
             last_id: Mutex::new(0),
+            redirects: Mutex::new(Vec::new()),
         })
     }
 
@@ -763,6 +767,10 @@ impl TestForge {
         std::fs::rename(self.dir(owner, name), &to).unwrap();
         for r in self.repos.lock().unwrap().iter_mut() {
             if r.1 == owner && r.2 == name {
+                self.redirects
+                    .lock()
+                    .unwrap()
+                    .push((owner.to_string(), name.to_string(), r.0));
                 *r = (r.0, to_owner.to_string(), to_name.to_string());
             }
         }
@@ -779,13 +787,25 @@ impl TestForge {
     }
 
     /// A repository as the forge's API answers: by `id` if given, else by
-    /// name, ignoring case.
+    /// name, ignoring case, or by an old name it was renamed from.
     fn find_repo(&self, name: &RepoRef, id: Option<i64>) -> Option<hod_forge::ForgeRepo> {
+        let named = |o: &str, n: &str| {
+            o.eq_ignore_ascii_case(&name.owner) && n.eq_ignore_ascii_case(&name.name)
+        };
         let repos = self.repos.lock().unwrap();
-        let (id, owner, repo) = repos.iter().find(|(i, o, n)| match id {
-            Some(id) => *i == id,
-            None => o.eq_ignore_ascii_case(&name.owner) && n.eq_ignore_ascii_case(&name.name),
+        let id = id.or_else(|| {
+            let current = repos.iter().find(|(_, o, n)| named(o, n));
+            let redirected = || {
+                let redirects = self.redirects.lock().unwrap();
+                redirects
+                    .iter()
+                    .rev()
+                    .find(|(o, n, _)| named(o, n))
+                    .map(|r| r.2)
+            };
+            current.map(|r| r.0).or_else(redirected)
         })?;
+        let (id, owner, repo) = repos.iter().find(|(i, ..)| *i == id)?;
         Some(hod_forge::ForgeRepo {
             id: *id,
             name: RepoRef {

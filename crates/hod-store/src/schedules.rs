@@ -165,8 +165,6 @@ pub struct ClaimedFire {
     pub paused: bool,
     /// The project's name.
     pub project: String,
-    /// The repository.
-    pub repo_url: String,
     /// The project's default branch.
     pub default_branch: String,
 }
@@ -451,7 +449,7 @@ impl Store {
                SELECT f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id,
                       s.name AS schedule, s.branch, s.overlap, s.catch_up_secs,
                       s.only_if_changed, s.paused_at IS NOT NULL AS "paused!",
-                      p.name AS project, p.repo_url, p.default_branch
+                      p.name AS project, p.default_branch
                FROM f
                JOIN schedules s ON s.org_id = f.org_id AND s.id = f.schedule_id
                JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id"#,
@@ -475,7 +473,6 @@ impl Store {
             only_if_changed: r.only_if_changed,
             paused: r.paused,
             project: r.project,
-            repo_url: r.repo_url,
             default_branch: r.default_branch,
         }))
     }

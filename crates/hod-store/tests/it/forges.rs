@@ -33,6 +33,7 @@ async fn run(store: &Store, org: OrgId) -> Uuid {
                 id: 1,
                 name: "hod/app",
                 clone_url: "https://forge.test/hod/app.git",
+                project: None,
             },
             "app",
             "main",

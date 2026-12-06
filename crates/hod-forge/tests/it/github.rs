@@ -208,7 +208,8 @@ fn repository_answer(id: i64, full_name: &str) -> Value {
 }
 
 /// Where the App is installed, the lookup uses its token; by ID, it finds a
-/// renamed repository; the answer is kept for a while.
+/// renamed repository; the answer isn't kept, as a kept name may be one a
+/// new repository has taken since.
 #[tokio::test]
 async fn repositories_are_looked_up_with_the_apps_token() {
     let server = github(time::Duration::hours(1), 1).await;
@@ -218,7 +219,7 @@ async fn repositories_are_looked_up_with_the_apps_token() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(repository_answer(7, "acme/renamed")),
         )
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     let f = test_github(&server.uri());
@@ -231,7 +232,9 @@ async fn repositories_are_looked_up_with_the_apps_token() {
 }
 
 /// Without the App, the lookup goes without a credential, as anyone can
-/// read a public repository; a repository GitHub doesn't show is `None`.
+/// read a public repository, and the answer is kept for a while, within
+/// GitHub's unauthenticated rate limit; a repository GitHub doesn't show is
+/// `None`.
 #[tokio::test]
 async fn a_repository_without_the_app_is_looked_up_without_a_credential() {
     let server = MockServer::start().await;
@@ -246,6 +249,7 @@ async fn a_repository_without_the_app_is_looked_up_without_a_credential() {
             assert!(!r.headers.contains_key("authorization"), "{:?}", r.headers);
             ResponseTemplate::new(200).set_body_json(repository_answer(9, "acme/app"))
         })
+        .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -254,8 +258,10 @@ async fn a_repository_without_the_app_is_looked_up_without_a_credential() {
         .mount(&server)
         .await;
     let f = test_github(&server.uri());
-    let r = f.repository(&repo(), None).await.unwrap().unwrap();
-    assert_eq!((r.id, r.name.to_string()), (9, "acme/app".into()));
+    for _ in 0..2 {
+        let r = f.repository(&repo(), None).await.unwrap().unwrap();
+        assert_eq!((r.id, r.name.to_string()), (9, "acme/app".into()));
+    }
     let gone = RepoRef::parse("acme/gone").unwrap();
     assert_eq!(f.repository(&gone, None).await.unwrap(), None);
 }
