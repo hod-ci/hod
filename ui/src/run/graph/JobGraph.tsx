@@ -250,10 +250,17 @@ const edgeTypes = { routed: RoutedEdge }
 /** The graph; `height` is what it needs at 100%, for the panel to size itself. */
 export function useJobGraph(run: Run, selected: string | undefined) {
   const jobs = run.jobs ?? []
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => {
-    const key = jobs.find((j) => j.name === selected)?.matrix_of
-    return new Set(key ? [key] : [])
-  })
+  const openKey = jobs.find((j) => j.name === selected)?.matrix_of
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(openKey ? [openKey] : []),
+  )
+  // A job opened by j/k or Follow inside a collapsed matrix opens its block,
+  // so the open job always has a card of its own.
+  const [shownKey, setShownKey] = useState(openKey)
+  if (openKey !== shownKey) {
+    setShownKey(openKey)
+    if (openKey && !expanded.has(openKey)) setExpanded(new Set([...expanded, openKey]))
+  }
   const { nodes: g, edges: ge } = shape(jobs, expanded)
   const { placed, routes, width, height } = layout(g, ge)
   const byName = new Map(jobs.map((j) => [j.name, j]))
