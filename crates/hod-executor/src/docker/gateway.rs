@@ -23,11 +23,45 @@ const GUARD_START: Duration = Duration::from_secs(60);
 /// new namespace.
 const BRIDGE_NF: &str = "/proc/sys/net/bridge/bridge-nf-call-iptables";
 
-/// Whether `br_netfilter` is loaded, so a container can be given its own
-/// [`BRIDGE_NF`]. Modules are the kernel's, so this machine's answer is the
-/// Docker daemon's too.
-pub(super) fn bridge_nf_loaded() -> bool {
+/// Whether `br_netfilter` is loaded. Modules are the kernel's, so this
+/// machine's answer is the Docker daemon's too.
+fn bridge_nf_loaded() -> bool {
     std::path::Path::new(BRIDGE_NF).exists()
+}
+
+/// Whether a container can be given its own [`BRIDGE_NF`]: `br_netfilter`
+/// is loaded, and the kernel keeps the setting per network namespace, as
+/// Linux does since 5.3. Before that, `docker run --sysctl` with it fails.
+pub(super) fn bridge_nf_per_namespace() -> bool {
+    bridge_nf_loaded()
+        && std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .is_ok_and(|r| kernel_at_least(&r, (5, 3)))
+}
+
+/// Whether kernel release `release` (`6.12.118+deb13-amd64`) is at least
+/// `want`.
+fn kernel_at_least(release: &str, want: (u32, u32)) -> bool {
+    let mut parts = release.trim().split(['.', '-', '+']);
+    let mut next = || parts.next().and_then(|p| p.parse::<u32>().ok());
+    match (next(), next()) {
+        (Some(major), Some(minor)) => (major, minor) >= want,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kernel_at_least;
+
+    #[test]
+    fn kernel_releases() {
+        assert!(kernel_at_least("6.12.118+deb13-amd64", (5, 3)));
+        assert!(kernel_at_least("5.3.0", (5, 3)));
+        assert!(kernel_at_least("7.0.0-44-generic\n", (5, 3)));
+        assert!(!kernel_at_least("5.2.21", (5, 3)));
+        assert!(!kernel_at_least("4.15.0-213-generic", (5, 3)));
+        assert!(!kernel_at_least("", (5, 3)));
+    }
 }
 
 /// A started gateway, removed with the job.
@@ -63,16 +97,36 @@ impl Docker {
     /// bridges are. Then Docker's rule for an internal network drops the
     /// job's packets to the guard, since they are addressed past it
     /// (KIL-262). Read in the daemon's own network namespace, which a runner
-    /// in a container doesn't share, through the dind image's `cat`; once
-    /// per process.
-    fn daemon_bridges_filtered(&self, log: &mut dyn FnMut(&str)) -> Result<bool, Error> {
-        static FILTERED: OnceLock<bool> = OnceLock::new();
-        if let Some(f) = FILTERED.get() {
-            return Ok(*f);
+    /// in a container doesn't share, through the dind image's `cat`. Only
+    /// "unfiltered" is kept for the process: an operator who turns filtering
+    /// off, as the error says, needn't restart the runner, and Docker may
+    /// load `br_netfilter` only later. When it can't be read (the dind image
+    /// doesn't pull, say), the guard starts anyway, as before the check.
+    fn daemon_bridges_filtered(&self, log: &mut dyn FnMut(&str)) -> bool {
+        static UNFILTERED: OnceLock<()> = OnceLock::new();
+        if UNFILTERED.get().is_some() || !bridge_nf_loaded() {
+            return false;
         }
-        if !bridge_nf_loaded() {
-            return Ok(*FILTERED.get_or_init(|| false));
+        match self.read_daemon_bridge_nf(log) {
+            Ok(value) => {
+                let filtered = value.trim() == "1";
+                if !filtered {
+                    let _ = UNFILTERED.set(());
+                }
+                filtered
+            }
+            Err(e) => {
+                log(&format!(
+                    "couldn't check the Docker host's bridge filtering, so the guard may not \
+                     get the job's traffic: {e}"
+                ));
+                false
+            }
         }
+    }
+
+    /// [`BRIDGE_NF`] in the Docker daemon's network namespace.
+    fn read_daemon_bridge_nf(&self, log: &mut dyn FnMut(&str)) -> Result<String, Error> {
         self.image_id(&self.dind_image, log)?;
         let mut args: Vec<String> = vec!["run".into(), "--rm".into()];
         args.extend(job_labels());
@@ -84,10 +138,7 @@ impl Docker {
             self.dind_image.clone(),
             BRIDGE_NF.into(),
         ]);
-        let value = self
-            .output(&args)
-            .map_err(|e| e.context("reading the Docker host's bridge filtering"))?;
-        Ok(*FILTERED.get_or_init(|| value.trim() == "1"))
+        self.output(&args)
     }
 
     /// Starts the job's gateway guard and waits until it's ready. On an
@@ -99,7 +150,7 @@ impl Docker {
         slot: &mut Option<Gateway>,
         log: &mut dyn FnMut(&str),
     ) -> Result<(), Error> {
-        if self.daemon_bridges_filtered(log)? {
+        if self.daemon_bridges_filtered(log) {
             return Err(Error::infra(
                 "gateway guards don't work on this machine: iptables filters bridged traffic \
                  (br_netfilter, net.bridge.bridge-nf-call-iptables = 1), so Docker drops the \

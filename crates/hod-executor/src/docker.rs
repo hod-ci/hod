@@ -562,7 +562,7 @@ impl Docker {
         // The daemon's bridges are in this namespace: unfiltered, so gateway
         // guards work for what the job starts through it (KIL-262). The
         // setting is the namespace's own, and exists only with br_netfilter.
-        if gateway::bridge_nf_loaded() {
+        if gateway::bridge_nf_per_namespace() {
             args.extend([
                 "--sysctl".into(),
                 "net.bridge.bridge-nf-call-iptables=0".into(),
