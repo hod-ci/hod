@@ -286,6 +286,51 @@ async fn open_merge_request(
     }
 }
 
+/// A GitLab project moved to another path between two pushes keeps its Hod
+/// project: the server finds it by GitLab's project ID (ADR-0023).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_project_keeps_its_hod_project() {
+    let Some(mut e) = e2e("gitlab-e2e-rename").await else {
+        return;
+    };
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next_unrecorded().await;
+    assert_eq!(d.run.as_deref(), Some("app#1"), "{d:?}");
+    e.ended("app#1").await;
+
+    let id = e.project.replace('/', "%2F");
+    let moved = e
+        .gitlab
+        .api(
+            Method::PUT,
+            &format!("/projects/{id}"),
+            Some(json!({"path": "api", "name": "api"})),
+        )
+        .await;
+    e.project = moved["path_with_namespace"].as_str().unwrap().to_string();
+    e.clone_url = moved["http_url_to_repo"].as_str().unwrap().to_string();
+    let sha = e.repo.commit(&[("src/after-move.txt", "x\n")]);
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next_unrecorded().await;
+    assert_eq!(d.run.as_deref(), Some("app#2"), "{d:?}");
+    e.ended("app#2").await;
+    e.statuses(&sha, &[("hod (push)", "success")]).await;
+    // By the project's name: GitLab's project, looked up by its ID.
+    let r = e
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", e.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"project": "app", "ref": "trunk"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let run: Run = r.json().await.unwrap();
+    assert_eq!((run.number, run.sha.as_str()), (3, sha.as_str()));
+    e.ended("app#3").await;
+    e.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn gitlab_pushes_run_and_report_statuses() {
     let Some(mut e) = e2e("gitlab-e2e-push").await else {

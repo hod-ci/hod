@@ -324,6 +324,52 @@ async fn a_webhook_and_a_manual_trigger_share_the_repositorys_project() {
     e.finish().await;
 }
 
+/// Renamed on Forgejo between two pushes, a repository keeps its project:
+/// the server finds it by the repository's ID, its next push is its run #2,
+/// and statuses go to the new name (ADR-0023).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_repository_keeps_its_project() {
+    let Some(mut e) = e2e("forgejo-e2e-rename").await else {
+        return;
+    };
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next_unrecorded().await;
+    assert_eq!(d.run.as_deref(), Some("app#1"), "{d:?}");
+    e.ended("app#1").await;
+
+    let owner = e.forgejo.owner.clone();
+    let renamed = e
+        .forgejo
+        .api(
+            Method::PATCH,
+            &format!("/repos/{owner}/app"),
+            Some(json!({"name": "api"})),
+        )
+        .await;
+    e.clone_url = renamed["clone_url"].as_str().unwrap().to_string();
+    let sha = e.repo.commit(&[("src/after-rename.txt", "x\n")]);
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next_unrecorded().await;
+    assert_eq!(d.run.as_deref(), Some("app#2"), "{d:?}");
+    e.ended("app#2").await;
+    e.statuses_of(&format!("{owner}/api"), &sha, &[("hod (push)", "success")])
+        .await;
+    // A manual run by the project's name reaches the renamed repository.
+    let r = e
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", e.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"project": "app", "ref": "trunk"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let run: Run = r.json().await.unwrap();
+    assert_eq!((run.number, run.sha.as_str()), (3, sha.as_str()));
+    e.ended("app#3").await;
+    e.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn forgejo_pushes_run_and_report_statuses() {
     let Some(mut e) = e2e("forgejo-e2e-push").await else {
