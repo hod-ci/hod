@@ -35,13 +35,10 @@ impl Garage {
         if !hod_executor_available() {
             return None;
         }
-        shared_garage();
+        let started = shared_garage();
         let deadline = Instant::now() + Duration::from_secs(60);
         while std::net::TcpStream::connect(("127.0.0.1", GARAGE_PORT)).is_err() {
-            assert!(
-                Instant::now() < deadline,
-                "Garage didn't start: docker logs {GARAGE_CONTAINER}"
-            );
+            assert!(Instant::now() < deadline, "{}", not_started(&started));
             std::thread::sleep(Duration::from_millis(200));
         }
         Some(Garage {
@@ -65,8 +62,40 @@ impl Garage {
     }
 }
 
-/// Makes sure the shared test Garage is running, from [`GARAGE_IMAGE`].
-fn shared_garage() {
+/// Why the shared Garage isn't answering, for the test's failure. In CI its
+/// container lives in the job's own Docker daemon, which is gone by the time
+/// anyone could run `docker logs`.
+fn not_started(started: &Result<(), String>) -> String {
+    let mut out = String::from("Garage didn't start");
+    if let Err(e) = started {
+        // A test that lost the race to create it fails on the name: that is
+        // harmless, and the container's state below tells.
+        out.push_str(&format!("\nstarting it: {e}"));
+    }
+    match docker([
+        "inspect",
+        "--format",
+        "{{.State.Status}}, exit code {{.State.ExitCode}} {{.State.Error}}",
+        GARAGE_CONTAINER,
+    ]) {
+        Ok(state) => out.push_str(&format!("\ncontainer: {}", state.trim())),
+        Err(e) => out.push_str(&format!("\nno container: {e}")),
+    }
+    // Garage logs to stderr, which `docker()` leaves out on success.
+    if let Ok(logs) = std::process::Command::new("docker")
+        .args(["logs", "--tail", "30", GARAGE_CONTAINER])
+        .output()
+    {
+        out.push_str("\nits last log lines:\n");
+        out.push_str(&String::from_utf8_lossy(&logs.stdout));
+        out.push_str(&String::from_utf8_lossy(&logs.stderr));
+    }
+    out
+}
+
+/// Makes sure the shared test Garage is running, from [`GARAGE_IMAGE`]: an
+/// error says why it couldn't be started.
+fn shared_garage() -> Result<(), String> {
     // The image has no shell: the config goes in as a file, written again
     // before a start too, since a reboot clears the temporary directory a
     // stopped container still mounts it from.
@@ -88,27 +117,24 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
 "#,
             secret = "0".repeat(63) + "1",
         );
-        std::fs::write(&config, text).is_ok()
+        std::fs::write(&config, text).map_err(|e| format!("writing {}: {e}", config.display()))
     };
     match shared_container(GARAGE_CONTAINER, GARAGE_IMAGE, GARAGE_IMAGE_LABEL) {
-        Container::Running => {}
+        Container::Running => Ok(()),
         Container::Stopped => {
-            if write_config() {
-                let _ = docker(["start", GARAGE_CONTAINER]);
-            }
+            write_config()?;
+            docker(["start", GARAGE_CONTAINER]).map(drop)
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
         Container::Missing => {
-            if !write_config() {
-                return;
-            }
+            write_config()?;
             let label = format!("{GARAGE_IMAGE_LABEL}={GARAGE_IMAGE}");
             let access_key = format!("GARAGE_DEFAULT_ACCESS_KEY={ACCESS_KEY}");
             let secret_key = format!("GARAGE_DEFAULT_SECRET_KEY={SECRET_KEY}");
             let bucket = format!("GARAGE_DEFAULT_BUCKET={GARAGE_BUCKET}");
             let mount = format!("{}:/etc/garage.toml:ro", config.display());
-            let _ = docker([
+            docker([
                 "run",
                 "--detach",
                 "--name",
@@ -132,7 +158,8 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
                 "server",
                 "--single-node",
                 "--default-bucket",
-            ]);
+            ])
+            .map(drop)
         }
     }
 }
