@@ -71,7 +71,7 @@ pub(super) async fn search(
     let own = access.own_project_roles(&app).await?;
     let projects: Vec<Project> = app
         .store
-        .list_projects(access.org(), access.visible())
+        .list_projects(access.org(), access.visible(), None)
         .await?
         .into_iter()
         .filter(|p| scope.is_none_or(|s| s == p.name))

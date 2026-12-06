@@ -14,14 +14,50 @@ use crate::{OrgId, Result, Store, parse, parse_opt};
 pub struct Project {
     /// Project ID.
     pub id: Uuid,
-    /// Name, unique in its org.
+    /// Name, unique in its org. It stays when the repository is renamed.
     pub name: String,
-    /// Repository URL.
+    /// Where the server clones the repository from: for a forge project,
+    /// the forge's clone URL as last seen.
     pub repo_url: String,
     /// Default branch name.
     pub default_branch: String,
     /// Anyone may read its runs, logs and files (design/auth.md).
     pub public: bool,
+    /// The forge its repository is on (`github`, `forgejo`, `gitlab`), if
+    /// it is a forge project: one the forge's repository ID identifies.
+    pub forge: Option<String>,
+    /// The forge's ID for its repository.
+    pub forge_repo_id: Option<i64>,
+    /// Its repository's `owner/name` on the forge, as last seen.
+    pub forge_repo: Option<String>,
+}
+
+/// What a project is found by (ADR-0023).
+#[derive(Debug, Clone, Copy)]
+pub enum RepoIdentity<'a> {
+    /// A repository on a configured forge, as the forge gave it just now.
+    Forge {
+        /// The forge's kind.
+        forge: &'a str,
+        /// The forge's ID for it.
+        id: i64,
+        /// Its `owner/name` now.
+        name: &'a str,
+        /// Its clone URL now.
+        clone_url: &'a str,
+    },
+    /// Any other repository, by its URL.
+    Url(&'a str),
+}
+
+impl RepoIdentity<'_> {
+    /// The URL the repository is cloned from.
+    fn url(&self) -> &str {
+        match self {
+            RepoIdentity::Forge { clone_url, .. } => clone_url,
+            RepoIdentity::Url(url) => url,
+        }
+    }
 }
 
 /// Which projects a caller may see in an org: all of them, or only these
@@ -243,9 +279,6 @@ pub struct NewRun {
     pub pipeline_ir: Vec<u8>,
     /// Its jobs, created `pending`.
     pub jobs: Vec<NewJob>,
-    /// The forge that gets its commit statuses, if its repository is on the
-    /// configured one: the forge kind and `owner/name` there.
-    pub forge: Option<(String, String)>,
     /// Its concurrency group and the group's policy. The run joins the
     /// group when it is created, and waits until it is admitted.
     pub group: Option<(String, String)>,
@@ -414,7 +447,8 @@ pub struct LockedRun {
     pub sha: String,
     /// What started it: `push`, `tag`, `pull_request` or `manual`.
     pub trigger: String,
-    /// The forge that gets its commit statuses: kind and `owner/name`.
+    /// The forge that gets its commit statuses: its project's, as kind and
+    /// the repository's `owner/name` there now.
     pub forge: Option<(String, String)>,
     /// Its current attempt, from 1.
     pub attempt: i32,
@@ -511,61 +545,247 @@ impl Ending {
     }
 }
 
+/// [`Store::ensure_project`]'s work, in one transaction that locks the rows
+/// it decides on.
+async fn ensure_project_in(
+    tx: &mut sqlx::PgConnection,
+    org: OrgId,
+    repo: RepoIdentity<'_>,
+    key: &str,
+    name: &str,
+    default_branch: &str,
+) -> Result<(Project, bool)> {
+    let RepoIdentity::Forge {
+        forge,
+        id,
+        name: forge_repo,
+        clone_url,
+    } = repo
+    else {
+        let found = sqlx::query_as!(
+            Project,
+            "UPDATE projects SET default_branch = $3
+             WHERE org_id = $1 AND repo_key = $2
+             RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+            org.0,
+            key,
+            default_branch
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        return match found {
+            Some(p) => Ok((p, false)),
+            None => insert_project(tx, org, repo, key, name, default_branch)
+                .await
+                .map(|p| (p, true)),
+        };
+    };
+    // The project with this ID, else one from before its forge knew it.
+    let mut target = sqlx::query_scalar!(
+        "SELECT id FROM projects WHERE org_id = $1 AND forge = $2 AND forge_repo_id = $3
+         FOR UPDATE",
+        org.0,
+        forge,
+        id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if target.is_none() {
+        target = sqlx::query_scalar!(
+            "SELECT id FROM projects WHERE org_id = $1 AND repo_key = $2 AND forge IS NULL
+             FOR UPDATE",
+            org.0,
+            key
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+    }
+    // Another project with this name's key: a forge project whose
+    // repository had the name before, which gives it up; or one not on the
+    // forge, which nothing ties to this repository.
+    let holder = sqlx::query!(
+        "SELECT id, name, forge FROM projects
+         WHERE org_id = $1 AND repo_key = $2 AND id IS DISTINCT FROM $3
+         FOR UPDATE",
+        org.0,
+        key,
+        target
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(h) = holder {
+        if h.forge.is_none() {
+            return Err(crate::Error::RepoConflict(format!(
+                "project {:?} is for {key}, which is now {forge} repository {forge_repo} \
+                 (ID {id}) of another project: delete one of them",
+                h.name
+            )));
+        }
+        sqlx::query!(
+            "UPDATE projects SET repo_key = NULL WHERE org_id = $1 AND id = $2",
+            org.0,
+            h.id
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    let Some(target) = target else {
+        return insert_project(tx, org, repo, key, name, default_branch)
+            .await
+            .map(|p| (p, true));
+    };
+    let p = sqlx::query_as!(
+        Project,
+        "UPDATE projects
+         SET forge = $3, forge_repo_id = $4, forge_repo = $5, repo_url = $6, repo_key = $7,
+             default_branch = $8
+         WHERE org_id = $1 AND id = $2
+         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+        org.0,
+        target,
+        forge,
+        id,
+        forge_repo,
+        clone_url,
+        key,
+        default_branch
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok((p, false))
+}
+
+/// A new project for `repo`, named `name`, or `name-<n>` if another
+/// repository already has that name.
+async fn insert_project(
+    tx: &mut sqlx::PgConnection,
+    org: OrgId,
+    repo: RepoIdentity<'_>,
+    key: &str,
+    name: &str,
+    default_branch: &str,
+) -> Result<Project> {
+    let mut n = 1;
+    let candidate = loop {
+        let candidate = if n == 1 {
+            name.to_string()
+        } else {
+            format!("{name}-{n}")
+        };
+        let taken = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND name = $2) AS "e!""#,
+            org.0,
+            candidate
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !taken {
+            break candidate;
+        }
+        n += 1;
+    };
+    let (forge, id, forge_repo) = match repo {
+        RepoIdentity::Forge {
+            forge, id, name, ..
+        } => (Some(forge), Some(id), Some(name)),
+        RepoIdentity::Url(_) => (None, None, None),
+    };
+    Ok(sqlx::query_as!(
+        Project,
+        "INSERT INTO projects (org_id, id, name, repo_url, repo_key, default_branch, forge,
+                               forge_repo_id, forge_repo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+        org.0,
+        Uuid::now_v7(),
+        candidate,
+        repo.url(),
+        key,
+        default_branch,
+        forge,
+        id,
+        forge_repo
+    )
+    .fetch_one(&mut *tx)
+    .await?)
+}
+
 impl Store {
-    /// The project for `repo_url`, created if it doesn't exist yet. A new
-    /// project is named `name`, or `name-<n>` if another repository already
-    /// has that name. An existing project's default branch is updated.
-    /// Also whether this call created the project (false: it was there
-    /// already), so a first trigger can tell it didn't make the project.
+    /// The project of `repo`, created if it doesn't exist yet (ADR-0023),
+    /// and whether this call created it, so a first trigger can tell it
+    /// didn't make the project.
+    ///
+    /// A forge repository is found by its forge ID, and its project takes
+    /// the name, clone URL and default branch the forge gave just now. Else
+    /// a project from before the forge knew it (no forge ID, the same URL
+    /// key) adopts the ID, once. Else a new project is made; one that had
+    /// the repository's URL key loses it, since its repository was renamed
+    /// away from that name. A repository not on a forge is found by its URL
+    /// key: every URL of it (with or without `.git`, another case, ssh or
+    /// https) finds the project, which keeps the URL it was made with.
+    ///
+    /// A new project is named `name`, or `name-<n>` if another repository
+    /// already has that name. The name never changes after.
     pub async fn ensure_project(
         &self,
         org: OrgId,
-        repo_url: &str,
+        repo: RepoIdentity<'_>,
         name: &str,
         default_branch: &str,
     ) -> Result<(Project, bool)> {
-        for n in 1.. {
-            let candidate = if n == 1 {
-                name.to_string()
-            } else {
-                format!("{name}-{n}")
-            };
-            let row = sqlx::query!(
-                r#"INSERT INTO projects (org_id, id, name, repo_url, default_branch)
-                   VALUES ($1, $2, $3, $4, $5)
-                   ON CONFLICT (org_id, repo_url)
-                     DO UPDATE SET default_branch = EXCLUDED.default_branch
-                   RETURNING id, name, repo_url, default_branch, public,
-                             (xmax = 0) AS "created!""#,
-                org.0,
-                Uuid::now_v7(),
-                candidate,
-                repo_url,
-                default_branch
-            )
-            .fetch_one(&self.pool)
-            .await;
-            match row {
-                Ok(r) => {
-                    let project = Project {
-                        id: r.id,
-                        name: r.name,
-                        repo_url: r.repo_url,
-                        default_branch: r.default_branch,
-                        public: r.public,
-                    };
-                    // A row the upsert inserted has no deleting transaction.
-                    return Ok((project, r.created));
+        let key = crate::repo_key(repo.url())?;
+        let mut tries = 0;
+        loop {
+            let mut tx = self.pool.begin().await?;
+            match ensure_project_in(&mut tx, org, repo, &key, name, default_branch).await {
+                Ok(found) => {
+                    tx.commit().await?;
+                    return Ok(found);
                 }
-                Err(sqlx::Error::Database(e))
-                    if e.constraint() == Some("projects_org_id_name_key") =>
+                // Two first triggers of one repository at once: the later
+                // insert fails on what the earlier one took, and the next
+                // try finds that project.
+                Err(crate::Error::Db(sqlx::Error::Database(e)))
+                    if e.is_unique_violation() && tries < 2 =>
                 {
-                    continue;
+                    tries += 1;
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(e),
             }
         }
-        unreachable!("the name loop only ends by returning")
+    }
+
+    /// The project of `repo`, if there is one, without changing anything:
+    /// as [`Store::ensure_project`] would find it, a project it would adopt
+    /// included.
+    pub async fn project_for(&self, org: OrgId, repo: RepoIdentity<'_>) -> Result<Option<Project>> {
+        let key = crate::repo_key(repo.url())?;
+        if let RepoIdentity::Forge { forge, id, .. } = repo {
+            let found = sqlx::query_as!(
+                Project,
+                "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+                 FROM projects WHERE org_id = $1 AND forge = $2 AND forge_repo_id = $3",
+                org.0,
+                forge,
+                id
+            )
+            .fetch_optional(&self.pool)
+            .await?;
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(sqlx::query_as!(
+            Project,
+            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+             FROM projects
+             WHERE org_id = $1 AND repo_key = $2 AND ($3 OR forge IS NULL)",
+            org.0,
+            key,
+            matches!(repo, RepoIdentity::Url(_))
+        )
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// Starts a transaction for changing runs and jobs in `org`.
@@ -613,46 +833,28 @@ impl Store {
         }
     }
 
-    /// The runs of commit `sha` that report to repository `forge_repo` on
-    /// forge `forge` (its name compared ignoring case, as GitHub's are),
-    /// oldest first.
-    pub async fn forge_runs_of_commit(
-        &self,
-        org: OrgId,
-        forge: &str,
-        forge_repo: &str,
-        sha: &str,
-    ) -> Result<Vec<Uuid>> {
+    /// The runs of commit `sha` in project `project`, oldest first.
+    pub async fn runs_of_commit(&self, org: OrgId, project: Uuid, sha: &str) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar!(
             r#"SELECT id FROM runs
-               WHERE org_id = $1 AND forge = $2 AND lower(forge_repo) = lower($3) AND sha = $4
+               WHERE org_id = $1 AND project_id = $2 AND sha = $3
                ORDER BY number"#,
             org.0,
-            forge,
-            forge_repo,
+            project,
             sha
         )
         .fetch_all(&self.pool)
         .await?)
     }
 
-    /// Whether run `run` reports to repository `forge_repo` on forge `forge`
-    /// (its name compared ignoring case).
-    pub async fn run_is_on_forge(
-        &self,
-        org: OrgId,
-        run: Uuid,
-        forge: &str,
-        forge_repo: &str,
-    ) -> Result<bool> {
+    /// Whether run `run` is in project `project`.
+    pub async fn run_is_in_project(&self, org: OrgId, run: Uuid, project: Uuid) -> Result<bool> {
         Ok(sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM runs
-                              WHERE org_id = $1 AND id = $2 AND forge = $3
-                                AND lower(forge_repo) = lower($4)) AS "e!""#,
+                              WHERE org_id = $1 AND id = $2 AND project_id = $3) AS "e!""#,
             org.0,
             run,
-            forge,
-            forge_repo
+            project
         )
         .fetch_one(&self.pool)
         .await?)
@@ -662,7 +864,8 @@ impl Store {
     pub async fn project(&self, org: OrgId, name: &str) -> Result<Option<Project>> {
         Ok(sqlx::query_as!(
             Project,
-            "SELECT id, name, repo_url, default_branch, public FROM projects
+            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+             FROM projects
              WHERE org_id = $1 AND name = $2",
             org.0,
             name
@@ -671,28 +874,25 @@ impl Store {
         .await?)
     }
 
-    /// The project of `org` whose repository URL is `repo_url`, if any.
-    pub async fn project_by_repo(&self, org: OrgId, repo_url: &str) -> Result<Option<Project>> {
+    /// An org's projects that `visible` keeps, sorted by name; with `repo`,
+    /// only the project of the repository that URL names.
+    pub async fn list_projects(
+        &self,
+        org: OrgId,
+        visible: &Visible,
+        repo: Option<&str>,
+    ) -> Result<Vec<Project>> {
+        let key = repo.map(crate::repo_key).transpose()?;
         Ok(sqlx::query_as!(
             Project,
-            "SELECT id, name, repo_url, default_branch, public FROM projects
-             WHERE org_id = $1 AND repo_url = $2",
-            org.0,
-            repo_url
-        )
-        .fetch_optional(&self.pool)
-        .await?)
-    }
-
-    /// An org's projects that `visible` keeps, sorted by name.
-    pub async fn list_projects(&self, org: OrgId, visible: &Visible) -> Result<Vec<Project>> {
-        Ok(sqlx::query_as!(
-            Project,
-            "SELECT id, name, repo_url, default_branch, public FROM projects
+            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+             FROM projects
              WHERE org_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))
+               AND ($3::text IS NULL OR repo_key = $3)
              ORDER BY name",
             org.0,
-            visible.ids()
+            visible.ids(),
+            key
         )
         .fetch_all(&self.pool)
         .await?)
@@ -939,11 +1139,10 @@ impl RunTx {
         let id = Uuid::now_v7();
         sqlx::query!(
             r#"INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref,
-                                 event, pipeline_ir, forge, forge_repo, concurrency_group,
-                                 concurrency_policy, group_joined_at, actor_user_id, title,
-                                 actor)
-               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                       CASE WHEN $12::text IS NULL THEN NULL ELSE hod_now() END, $14, $15, $16)"#,
+                                 event, pipeline_ir, concurrency_group, concurrency_policy,
+                                 group_joined_at, actor_user_id, title, actor)
+               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11,
+                       CASE WHEN $10::text IS NULL THEN NULL ELSE hod_now() END, $12, $13, $14)"#,
             org,
             id,
             run.project_id,
@@ -953,8 +1152,6 @@ impl RunTx {
             run.git_ref,
             run.event,
             run.pipeline_ir,
-            run.forge.as_ref().map(|f| f.0.as_str()),
-            run.forge.as_ref().map(|f| f.1.as_str()),
             run.group.as_ref().map(|g| g.0.as_str()),
             run.group.as_ref().map(|g| g.1.as_str()),
             run.actor_user.map(hod_auth::UserId::as_uuid),
@@ -1012,7 +1209,7 @@ impl RunTx {
         let row = sqlx::query_as!(
             LockedRunRow,
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
-                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
+                      p.name AS project, r.number, r.sha, r.trigger, p.forge, p.forge_repo,
                       r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,
                       r.cancel_reason
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id

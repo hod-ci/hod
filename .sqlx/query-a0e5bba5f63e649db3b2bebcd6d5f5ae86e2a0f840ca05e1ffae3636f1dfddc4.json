@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,\n                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,\n                      r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,\n                      r.cancel_reason\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED",
+  "query": "SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,\n                      p.name AS project, r.number, r.sha, r.trigger, p.forge, p.forge_repo,\n                      r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,\n                      r.cancel_reason\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -119,7 +119,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "runs",
+            "table": "projects",
             "name": "forge"
           }
         }
@@ -130,7 +130,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "runs",
+            "table": "projects",
             "name": "forge_repo"
           }
         }
@@ -217,5 +217,5 @@
       false
     ]
   },
-  "hash": "1a56dca694f54ed883254e2832249a17ea8de5ad56aa8132a51a4619ae0ae8f3"
+  "hash": "a0e5bba5f63e649db3b2bebcd6d5f5ae86e2a0f840ca05e1ffae3636f1dfddc4"
 }

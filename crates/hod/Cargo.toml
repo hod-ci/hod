@@ -49,6 +49,7 @@ tokio.workspace = true
 hod-oci = { workspace = true, features = ["testing"] }
 insta.workspace = true
 hod-server = { workspace = true, features = ["testing"] }
+hod-store.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true
 sqlx.workspace = true

@@ -52,7 +52,12 @@ async fn set_list_edit_and_delete() {
     let project = s
         .app
         .store
-        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0

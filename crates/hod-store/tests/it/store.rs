@@ -3,7 +3,7 @@
 
 use hod_api::{ReasonCode, RunResult, RunStatus};
 use hod_store::testing::database;
-use hod_store::{Ending, RunFilter};
+use hod_store::{Ending, RepoIdentity, RunFilter};
 
 #[tokio::test]
 async fn migrations_are_idempotent() {
@@ -114,7 +114,6 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
 fn new_run(project: uuid::Uuid, jobs: &[&str]) -> hod_store::NewRun {
     hod_store::NewRun {
         project_id: project,
-        forge: None,
         group: None,
         actor_user: None,
         title: String::new(),
@@ -144,13 +143,23 @@ async fn projects_are_found_by_repo_url() {
     };
     let org = store.ensure_org("acme").await.unwrap();
     let (a, created) = store
-        .ensure_project(org, "https://x.test/a/app", "app", "main")
+        .ensure_project(
+            org,
+            RepoIdentity::Url("https://x.test/a/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap();
     assert!(created);
     // The same repository again: found, not created, its branch updated.
     let (again, created) = store
-        .ensure_project(org, "https://x.test/a/app", "app", "trunk")
+        .ensure_project(
+            org,
+            RepoIdentity::Url("https://x.test/a/app"),
+            "app",
+            "trunk",
+        )
         .await
         .unwrap();
     assert!(!created);
@@ -158,20 +167,379 @@ async fn projects_are_found_by_repo_url() {
     assert_eq!(again.default_branch, "trunk");
     // Another repository with the same last path segment gets a new name.
     let b = store
-        .ensure_project(org, "https://x.test/b/app", "app", "main")
+        .ensure_project(
+            org,
+            RepoIdentity::Url("https://x.test/b/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
     assert_ne!(a.id, b.id);
     assert_eq!(b.name, "app-2");
     let names: Vec<_> = store
-        .list_projects(org, &hod_store::Visible::All)
+        .list_projects(org, &hod_store::Visible::All, None)
         .await
         .unwrap()
         .into_iter()
         .map(|p| p.name)
         .collect();
     assert_eq!(names, ["app", "app-2"]);
+}
+
+/// A repository not on a forge is found by any URL of it, and its project
+/// keeps the URL it was made with.
+#[tokio::test]
+async fn every_url_of_a_repository_off_the_forges_finds_one_project() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let first = "https://git.test/acme/app";
+    let (p, _) = store
+        .ensure_project(org, RepoIdentity::Url(first), "app", "main")
+        .await
+        .unwrap();
+    assert_eq!(p.forge, None);
+    for url in [
+        "https://git.test/acme/app.git",
+        "https://Git.test/Acme/App/",
+        "git@git.test:acme/app.git",
+        "ssh://git@git.test:22/acme/app",
+    ] {
+        let (again, created) = store
+            .ensure_project(org, RepoIdentity::Url(url), "app", "main")
+            .await
+            .unwrap();
+        assert!(!created, "{url}");
+        assert_eq!(again.id, p.id, "{url}");
+        assert_eq!(again.repo_url, first, "{url}: the project keeps its URL");
+        let found = store
+            .project_for(org, RepoIdentity::Url(url))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, p.id, "{url}");
+        let listed = store
+            .list_projects(org, &hod_store::Visible::All, Some(url))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1, "{url}");
+        assert_eq!(listed[0].id, p.id, "{url}");
+    }
+    // Local paths keep their case: these are two repositories.
+    let (upper, _) = store
+        .ensure_project(org, RepoIdentity::Url("file:///tmp/Repo"), "repo", "main")
+        .await
+        .unwrap();
+    let (lower, _) = store
+        .ensure_project(org, RepoIdentity::Url("file:///tmp/repo"), "repo", "main")
+        .await
+        .unwrap();
+    assert_ne!(upper.id, lower.id);
+    assert!(matches!(
+        store
+            .ensure_project(org, RepoIdentity::Url("app"), "app", "main")
+            .await,
+        Err(hod_store::Error::NotRepoUrl(_))
+    ));
+    assert!(matches!(
+        store
+            .list_projects(org, &hod_store::Visible::All, Some("/tmp/repo"))
+            .await,
+        Err(hod_store::Error::NotRepoUrl(_))
+    ));
+}
+
+fn on_github<'a>(id: i64, name: &'a str, clone_url: &'a str) -> RepoIdentity<'a> {
+    RepoIdentity::Forge {
+        forge: "github",
+        id,
+        name,
+        clone_url,
+    }
+}
+
+/// A forge repository is its ID: renamed, it keeps its project, which
+/// takes the new name and URL and keeps its own name.
+#[tokio::test]
+async fn a_forge_project_follows_its_repository_through_a_rename() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let (p, created) = store
+        .ensure_project(
+            org,
+            on_github(7, "acme/app", "https://github.com/acme/app.git"),
+            "app",
+            "main",
+        )
+        .await
+        .unwrap();
+    assert!(created);
+    assert_eq!(
+        (p.forge.as_deref(), p.forge_repo_id, p.forge_repo.as_deref()),
+        (Some("github"), Some(7), Some("acme/app"))
+    );
+    let (renamed, created) = store
+        .ensure_project(
+            org,
+            on_github(7, "acme/api", "https://github.com/acme/api.git"),
+            "api",
+            "trunk",
+        )
+        .await
+        .unwrap();
+    assert!(!created);
+    assert_eq!(renamed.id, p.id);
+    assert_eq!(renamed.name, "app", "Hod's name for it stays");
+    assert_eq!(renamed.repo_url, "https://github.com/acme/api.git");
+    assert_eq!(renamed.forge_repo.as_deref(), Some("acme/api"));
+    assert_eq!(renamed.default_branch, "trunk");
+    // Found by its new name's URL, not its old one's.
+    let by_new = store
+        .project_for(org, RepoIdentity::Url("git@github.com:acme/api"))
+        .await
+        .unwrap();
+    assert_eq!(by_new.map(|p| p.id), Some(p.id));
+    let by_old = store
+        .project_for(org, RepoIdentity::Url("https://github.com/acme/app"))
+        .await
+        .unwrap();
+    assert_eq!(by_old, None);
+}
+
+/// A project from before its forge knew it takes the forge's ID once. A
+/// new repository under the same name later is another project, which
+/// takes the name; the first keeps its runs, secrets and caches.
+#[tokio::test]
+async fn a_project_adopts_its_forge_id_once_and_a_reclaimed_name_is_another_project() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let url = "https://github.com/acme/app";
+    let (old, _) = store
+        .ensure_project(org, RepoIdentity::Url(url), "app", "main")
+        .await
+        .unwrap();
+    let github = on_github(7, "acme/app", "https://github.com/acme/app.git");
+    let found = store.project_for(org, github).await.unwrap().unwrap();
+    assert_eq!(found.id, old.id, "the project it would adopt");
+    let (adopted, created) = store
+        .ensure_project(org, github, "app", "main")
+        .await
+        .unwrap();
+    assert!(!created);
+    assert_eq!(adopted.id, old.id);
+    assert_eq!(adopted.forge_repo_id, Some(7));
+    assert_eq!(adopted.repo_url, "https://github.com/acme/app.git");
+
+    // acme/app is deleted, and someone makes a new acme/app.
+    let reclaimed = on_github(8, "acme/app", "https://github.com/acme/app.git");
+    assert_eq!(store.project_for(org, reclaimed).await.unwrap(), None);
+    let (new, created) = store
+        .ensure_project(org, reclaimed, "app", "main")
+        .await
+        .unwrap();
+    assert!(created);
+    assert_ne!(new.id, old.id);
+    assert_eq!(new.name, "app-2");
+    let by_url = store
+        .project_for(org, RepoIdentity::Url(url))
+        .await
+        .unwrap();
+    assert_eq!(
+        by_url.map(|p| p.id),
+        Some(new.id),
+        "the name is the new one's"
+    );
+    // The old repository, renamed rather than deleted, is still its own.
+    let (back, created) = store
+        .ensure_project(
+            org,
+            on_github(7, "acme/old-app", "https://github.com/acme/old-app.git"),
+            "old-app",
+            "main",
+        )
+        .await
+        .unwrap();
+    assert!(!created);
+    assert_eq!(back.id, old.id);
+}
+
+/// A forge repository taking a name that a project off the forge has: two
+/// projects could be one repository, and only the operator knows.
+#[tokio::test]
+async fn a_name_held_off_the_forge_is_a_conflict() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    store
+        .ensure_project(
+            org,
+            on_github(7, "acme/other", "https://github.com/acme/other.git"),
+            "other",
+            "main",
+        )
+        .await
+        .unwrap();
+    // Made by hand, before the forge was configured... after 7 was seen.
+    sqlx::query(
+        "INSERT INTO projects (org_id, name, repo_url, repo_key, default_branch)
+         VALUES ($1, 'app', 'https://github.com/acme/app', 'github.com/acme/app', 'main')",
+    )
+    .bind(org.as_uuid())
+    .execute(store.pool())
+    .await
+    .unwrap();
+    let err = store
+        .ensure_project(
+            org,
+            on_github(7, "acme/app", "https://github.com/acme/app.git"),
+            "app",
+            "main",
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, hod_store::Error::RepoConflict(m) if m.contains("\"app\"")),
+        "{err}"
+    );
+}
+
+/// A job's push is recorded for its project, which the forge's event finds
+/// by the repository's ID whatever URL it names it by.
+#[tokio::test]
+async fn a_hod_push_is_found_by_its_project() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let (p, _) = store
+        .ensure_project(
+            org,
+            on_github(7, "acme/app", "https://github.com/acme/app.git"),
+            "app",
+            "main",
+        )
+        .await
+        .unwrap();
+    let (other, _) = store
+        .ensure_project(
+            org,
+            on_github(8, "acme/web", "https://github.com/acme/web.git"),
+            "web",
+            "main",
+        )
+        .await
+        .unwrap();
+    let job = uuid::Uuid::now_v7();
+    let sha = "0123456789012345678901234567890123456789";
+    store
+        .record_hod_push(org, p.id, "refs/heads/main", sha, job)
+        .await
+        .unwrap();
+    let found = store
+        .hod_push(org, p.id, "refs/heads/main", sha)
+        .await
+        .unwrap();
+    assert_eq!(found, Some(job));
+    let none = store
+        .hod_push(org, other.id, "refs/heads/main", sha)
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+}
+
+/// The index of the migration that gives projects their identity.
+fn repo_key_migration() -> usize {
+    hod_store::MIGRATOR
+        .migrations
+        .iter()
+        .position(|m| m.description == "project identity")
+        .expect("the project identity migration")
+}
+
+/// The migration fills in the key its SQL copy of `hod_api::repo_key`
+/// computes: the same as the Rust function's, for every form it knows.
+#[tokio::test]
+async fn the_migration_keys_projects_as_hod_api_does() {
+    let Some(store) = hod_store::testing::database_migrated_to(repo_key_migration()).await else {
+        return;
+    };
+    let urls = [
+        "https://github.com/acme/app",
+        "https://github.com/acme/app.git",
+        "https://GitHub.com/Acme/App/",
+        "http://user:pw@github.com:443/acme/app",
+        "git@github.com:acme/app.git",
+        "github.com:acme/app",
+        "ssh://git@github.com:22/acme/app.git",
+        "git+ssh://git@github.com/acme/app",
+        "https://forge.test/group/sub/app.git",
+        "http://[::1]:3000/acme/app",
+        "http://[::1]/acme/app",
+        "file:///tmp/Repo",
+        " https://github.com/acme/app \n",
+    ];
+    // One org each: several are the same repository.
+    for (i, url) in urls.iter().enumerate() {
+        sqlx::query(
+            "WITH o AS (INSERT INTO orgs (name) VALUES ($1) RETURNING id)
+             INSERT INTO projects (org_id, name, repo_url, default_branch)
+             SELECT id, 'app', $2, 'main' FROM o",
+        )
+        .bind(format!("org-{i}"))
+        .bind(url)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    }
+    store.migrate().await.unwrap();
+    for url in urls {
+        let key: String = sqlx::query_scalar("SELECT repo_key FROM projects WHERE repo_url = $1")
+            .bind(url)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(Some(key), hod_api::repo_key(url), "{url:?}");
+    }
+    // Forge IDs come from the forges later (adoption): none yet.
+    let with_forge: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM projects WHERE forge IS NOT NULL")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(with_forge, 0);
+}
+
+/// Two projects of one repository stop the migration, naming both: which
+/// to keep is the operator's call.
+#[tokio::test]
+async fn the_migration_stops_on_two_projects_of_one_repository() {
+    let Some(store) = hod_store::testing::database_migrated_to(repo_key_migration()).await else {
+        return;
+    };
+    sqlx::query(
+        "WITH o AS (INSERT INTO orgs (name) VALUES ('acme') RETURNING id)
+         INSERT INTO projects (org_id, name, repo_url, default_branch)
+         SELECT id, n, u, 'main' FROM o, (VALUES
+           ('app', 'https://github.com/acme/app'),
+           ('app-2', 'https://github.com/acme/app.git')) AS v (n, u)",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    let err = store.migrate().await.unwrap_err();
+    let text = hod_api::Chain(&err).to_string();
+    assert!(
+        text.contains("acme: app, app-2 (github.com/acme/app)"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -182,7 +550,7 @@ async fn runs_are_numbered_listed_and_org_scoped() {
     let org = store.ensure_org("acme").await.unwrap();
     let other = store.ensure_org("globex").await.unwrap();
     let p = store
-        .ensure_project(org, "https://x.test/app", "app", "main")
+        .ensure_project(org, RepoIdentity::Url("https://x.test/app"), "app", "main")
         .await
         .unwrap()
         .0;
@@ -318,7 +686,7 @@ async fn job_and_run_transitions_stamp_times() {
     };
     let org = store.ensure_org("acme").await.unwrap();
     let p = store
-        .ensure_project(org, "https://x.test/app", "app", "main")
+        .ensure_project(org, RepoIdentity::Url("https://x.test/app"), "app", "main")
         .await
         .unwrap()
         .0;
@@ -600,7 +968,7 @@ async fn run_changes_are_announced_once_per_transaction() {
     };
     let org = store.ensure_org("acme").await.unwrap();
     let p = store
-        .ensure_project(org, "https://x.test/app", "app", "main")
+        .ensure_project(org, RepoIdentity::Url("https://x.test/app"), "app", "main")
         .await
         .unwrap()
         .0;

@@ -107,10 +107,13 @@ impl Store {
         Ok(row.map(JobToken::from))
     }
 
-    /// The repository URL of `job`'s run.
-    pub async fn job_repo_url(&self, org: OrgId, job: Uuid) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar!(
-            r#"SELECT p.repo_url FROM jobs j
+    /// The project of `job`'s run.
+    pub async fn job_project(&self, org: OrgId, job: Uuid) -> Result<Option<crate::Project>> {
+        Ok(sqlx::query_as!(
+            crate::Project,
+            r#"SELECT p.id, p.name, p.repo_url, p.default_branch, p.public, p.forge,
+                      p.forge_repo_id, p.forge_repo
+               FROM jobs j
                JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
                JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE j.org_id = $1 AND j.id = $2"#,
@@ -121,22 +124,22 @@ impl Store {
         .await?)
     }
 
-    /// Records that `job` pushes `sha` to `git_ref` of `repo_url`, so the
-    /// forge's event for it starts no run.
+    /// Records that `job` pushes `sha` to `git_ref` of project `project`'s
+    /// repository, so the forge's event for it starts no run.
     pub async fn record_hod_push(
         &self,
         org: OrgId,
-        repo_url: &str,
+        project: Uuid,
         git_ref: &str,
         sha: &str,
         job: Uuid,
     ) -> Result<()> {
         sqlx::query!(
-            r#"INSERT INTO hod_pushes (org_id, repo_url, git_ref, sha, job_id)
+            r#"INSERT INTO hod_pushes (org_id, project_id, git_ref, sha, job_id)
                VALUES ($1, $2, $3, $4, $5)
-               ON CONFLICT (org_id, repo_url, git_ref, sha) DO UPDATE SET created_at = hod_now()"#,
+               ON CONFLICT (org_id, project_id, git_ref, sha) DO UPDATE SET created_at = hod_now()"#,
             org.0,
-            repo_url,
+            project,
             git_ref,
             sha,
             job
@@ -146,21 +149,21 @@ impl Store {
         Ok(())
     }
 
-    /// The job that pushed `sha` to `git_ref` of `repo_url` in the last day,
-    /// if a Hod job did.
+    /// The job that pushed `sha` to `git_ref` of project `project`'s
+    /// repository in the last day, if a Hod job did.
     pub async fn hod_push(
         &self,
         org: OrgId,
-        repo_url: &str,
+        project: Uuid,
         git_ref: &str,
         sha: &str,
     ) -> Result<Option<Uuid>> {
         Ok(sqlx::query_scalar!(
             r#"SELECT job_id FROM hod_pushes
-               WHERE org_id = $1 AND repo_url = $2 AND git_ref = $3 AND sha = $4
+               WHERE org_id = $1 AND project_id = $2 AND git_ref = $3 AND sha = $4
                  AND created_at > hod_now() - interval '1 day'"#,
             org.0,
-            repo_url,
+            project,
             git_ref,
             sha
         )

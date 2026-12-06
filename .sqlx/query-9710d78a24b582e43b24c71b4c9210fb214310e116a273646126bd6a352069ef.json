@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM runs\n               WHERE org_id = $1 AND forge = $2 AND lower(forge_repo) = lower($3) AND sha = $4\n               ORDER BY number",
+  "query": "SELECT id FROM projects WHERE org_id = $1 AND forge = $2 AND forge_repo_id = $3\n         FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "runs",
+            "table": "projects",
             "name": "id"
           }
         }
@@ -19,13 +19,12 @@
       "Left": [
         "Uuid",
         "Text",
-        "Text",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "a3fa95034c745646b7b15dd4a760411735f1f57a9bfb31e2aa186611d079c38d"
+  "hash": "9710d78a24b582e43b24c71b4c9210fb214310e116a273646126bd6a352069ef"
 }

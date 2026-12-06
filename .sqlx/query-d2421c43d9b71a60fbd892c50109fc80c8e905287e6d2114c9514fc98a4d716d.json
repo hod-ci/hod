@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, repo_url, default_branch, public FROM projects\n             WHERE org_id = $1 AND repo_url = $2",
+  "query": "SELECT p.id, p.name, p.repo_url, p.default_branch, p.public, p.forge,\n                      p.forge_repo_id, p.forge_repo\n               FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
   "describe": {
     "columns": [
       {
@@ -57,12 +57,45 @@
             "name": "public"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "forge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "forge_repo_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "forge_repo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -70,8 +103,11 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "6eea940da8d5e70c455b6e1a18f48f6227a239bdfd596947f298132945de53ac"
+  "hash": "d2421c43d9b71a60fbd892c50109fc80c8e905287e6d2114c9514fc98a4d716d"
 }

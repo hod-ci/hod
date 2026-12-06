@@ -294,6 +294,36 @@ async fn e2e(name: &str) -> Option<E2e> {
     })
 }
 
+/// A push's webhook names the repository by its `clone_url`, which ends in
+/// `.git`; a manual trigger by the URL without it. Both are one project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_webhook_and_a_manual_trigger_share_the_repositorys_project() {
+    let Some(mut e) = e2e("forgejo-e2e-one-project").await else {
+        return;
+    };
+    assert!(e.clone_url.ends_with(".git"), "{}", e.clone_url);
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next_unrecorded().await;
+    assert_eq!(d.run.as_deref(), Some("app#1"), "{d:?}");
+    e.ended("app#1").await;
+
+    let sha = e.repo.git(&["rev-parse", "HEAD"]);
+    let url = e.clone_url.strip_suffix(".git").unwrap();
+    let r = e
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", e.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"repo_url": url, "sha": sha, "ref": "trunk"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let run: Run = r.json().await.unwrap();
+    assert_eq!((run.project.as_str(), run.number), ("app", 2));
+    e.ended("app#2").await;
+    e.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn forgejo_pushes_run_and_report_statuses() {
     let Some(mut e) = e2e("forgejo-e2e-push").await else {

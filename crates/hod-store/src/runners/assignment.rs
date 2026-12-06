@@ -78,6 +78,8 @@ pub struct AssignmentData {
     pub pipeline_ir: Vec<u8>,
     /// Repository to clone.
     pub repo_url: String,
+    /// The forge its project's repository is on (ADR-0023), if any.
+    pub forge: Option<String>,
     /// Commit.
     pub sha: String,
     /// The jobs it needs.
@@ -115,7 +117,7 @@ impl Store {
     pub async fn assignment_data(&self, org: OrgId, job: Uuid) -> Result<Option<AssignmentData>> {
         let row = sqlx::query!(
             r#"SELECT j.run_id, j.name, j.needs, r.number, r.attempt, r.event, r.pipeline_ir, r.sha,
-                      p.repo_url,
+                      p.repo_url, p.forge,
                       p.id AS project_id, p.name AS project
                FROM jobs j
                JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
@@ -189,6 +191,7 @@ impl Store {
             event: row.event,
             pipeline_ir: row.pipeline_ir,
             repo_url: row.repo_url,
+            forge: row.forge,
             sha: row.sha,
             needs,
         }))

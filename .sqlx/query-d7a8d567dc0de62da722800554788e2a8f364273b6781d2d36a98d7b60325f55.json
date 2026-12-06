@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref,\n                                 event, pipeline_ir, concurrency_group, concurrency_policy,\n                                 group_joined_at, actor_user_id, title, actor)\n               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11,\n                       CASE WHEN $10::text IS NULL THEN NULL ELSE hod_now() END, $12, $13, $14)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Text",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d7a8d567dc0de62da722800554788e2a8f364273b6781d2d36a98d7b60325f55"
+}

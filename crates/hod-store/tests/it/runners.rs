@@ -52,7 +52,12 @@ pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uu
         .await
         .unwrap();
     let project = store
-        .ensure_project(org, "https://x.test/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://x.test/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -60,7 +65,6 @@ pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uu
     let (run, _) = tx
         .create_run(NewRun {
             project_id: project.id,
-            forge: None,
             group: None,
             actor_user: None,
             title: String::new(),

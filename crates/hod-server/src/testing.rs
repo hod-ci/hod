@@ -669,6 +669,12 @@ pub struct TestForge {
     /// While set, the URL its git credential covers, instead of the
     /// forge's own: one owner's, as GitHub's installation tokens do.
     pub auth_url: Mutex<Option<String>>,
+    /// Its repositories as a forge's API knows them: ID, owner and name.
+    /// IDs count from 1 in the order repositories are made, and a new
+    /// repository never gets an old one's.
+    repos: Mutex<Vec<(i64, String, String)>>,
+    /// The last ID given.
+    last_id: Mutex<i64>,
 }
 
 impl TestForge {
@@ -709,6 +715,8 @@ impl TestForge {
             failures: Mutex::new(Vec::new()),
             delays: Mutex::new(Vec::new()),
             auth_url: Mutex::new(None),
+            repos: Mutex::new(Vec::new()),
+            last_id: Mutex::new(0),
         })
     }
 
@@ -720,9 +728,73 @@ impl TestForge {
         }
     }
 
-    /// A repository `owner/name` on it, like [`GitRepo::new`].
+    /// A repository `owner/name` on it, like [`GitRepo::new`], with the
+    /// next ID.
     pub fn repo(&self, owner: &str, name: &str, files: &[(&str, &str)]) -> GitRepo {
-        GitRepo::at(self.root.join(owner).join(format!("{name}.git")), files)
+        let repo = GitRepo::at(self.dir(owner, name), files);
+        let mut last = self.last_id.lock().unwrap();
+        *last += 1;
+        self.repos
+            .lock()
+            .unwrap()
+            .push((*last, owner.to_string(), name.to_string()));
+        repo
+    }
+
+    fn dir(&self, owner: &str, name: &str) -> PathBuf {
+        self.root.join(owner).join(format!("{name}.git"))
+    }
+
+    /// The forge's ID for `owner/name`.
+    pub fn repo_id(&self, owner: &str, name: &str) -> i64 {
+        self.repos
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, o, n)| o == owner && n == name)
+            .map(|(id, ..)| *id)
+            .unwrap_or_else(|| panic!("no repository {owner}/{name}"))
+    }
+
+    /// Renames or moves `owner/name` to `to_owner/to_name`: its ID stays.
+    pub fn rename(&self, owner: &str, name: &str, to_owner: &str, to_name: &str) {
+        let to = self.dir(to_owner, to_name);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(self.dir(owner, name), &to).unwrap();
+        for r in self.repos.lock().unwrap().iter_mut() {
+            if r.1 == owner && r.2 == name {
+                *r = (r.0, to_owner.to_string(), to_name.to_string());
+            }
+        }
+    }
+
+    /// Deletes `owner/name`: its ID is gone, and a repository made under
+    /// the name again gets a new one.
+    pub fn delete(&self, owner: &str, name: &str) {
+        std::fs::remove_dir_all(self.dir(owner, name)).unwrap();
+        self.repos
+            .lock()
+            .unwrap()
+            .retain(|(_, o, n)| !(o == owner && n == name));
+    }
+
+    /// A repository as the forge's API answers: by `id` if given, else by
+    /// name, ignoring case.
+    fn find_repo(&self, name: &RepoRef, id: Option<i64>) -> Option<hod_forge::ForgeRepo> {
+        let repos = self.repos.lock().unwrap();
+        let (id, owner, repo) = repos.iter().find(|(i, o, n)| match id {
+            Some(id) => *i == id,
+            None => o.eq_ignore_ascii_case(&name.owner) && n.eq_ignore_ascii_case(&name.name),
+        })?;
+        Some(hod_forge::ForgeRepo {
+            id: *id,
+            name: RepoRef {
+                owner: owner.clone(),
+                name: repo.clone(),
+            },
+            clone_url: self.clone_url(owner, repo),
+            default_branch: String::new(),
+        })
     }
 
     /// The clone URL of `owner/name`.
@@ -778,10 +850,10 @@ impl Forge for TestForge {
 
     fn repository<'a>(
         &'a self,
-        _name: &'a RepoRef,
-        _id: Option<i64>,
+        name: &'a RepoRef,
+        id: Option<i64>,
     ) -> BoxFuture<'a, Result<Option<hod_forge::ForgeRepo>, StatusError>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(async move { Ok(self.find_repo(name, id)) })
     }
 
     fn proxies_git(&self) -> bool {

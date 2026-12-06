@@ -40,7 +40,12 @@ impl Fixture {
         let project = s
             .app
             .store
-            .ensure_project(org, &repo.url(), "app", "trunk")
+            .ensure_project(
+                org,
+                hod_store::RepoIdentity::Url(&repo.url()),
+                "app",
+                "trunk",
+            )
             .await
             .unwrap()
             .0
@@ -446,7 +451,12 @@ mod api {
         let repo = GitRepo::new("sched-api", &[(".hod/pipeline.yaml", super::PIPELINE)]);
         s.app
             .store
-            .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+            .ensure_project(
+                s.app.org,
+                hod_store::RepoIdentity::Url(&repo.url()),
+                "app",
+                "trunk",
+            )
             .await
             .unwrap();
         let api = Api {

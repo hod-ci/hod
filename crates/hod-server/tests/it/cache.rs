@@ -67,8 +67,14 @@ impl Fixture {
             pull_request: pr.map(MessageField::some).unwrap_or_default(),
             ..Default::default()
         };
+        let repo = hod_server::trigger::resolve(
+            &self.s.app,
+            hod_server::trigger::Target::Url(&self.repo.url()),
+        )
+        .await
+        .unwrap();
         let src = Source {
-            repo_url: self.repo.url(),
+            repo,
             event,
             diff: DiffBase::None,
             peel_tag: false,

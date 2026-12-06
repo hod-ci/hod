@@ -43,7 +43,12 @@ async fn create_list_pause_and_delete() {
     );
     s.app
         .store
-        .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+        .ensure_project(
+            s.app.org,
+            hod_store::RepoIdentity::Url(&repo.url()),
+            "app",
+            "trunk",
+        )
         .await
         .unwrap();
     let p = ["--project", "app"];

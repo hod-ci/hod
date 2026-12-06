@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use buffa::{Message, MessageField};
-use hod_forge::{DiffBase, Forge, RepoRef};
+use hod_forge::{DiffBase, Forge, ForgeRepo, RepoRef};
 use hod_pipeline::ir;
-use hod_store::{NewJob, NewRun, OrgId};
+use hod_store::{NewJob, NewRun, OrgId, RepoIdentity};
 use uuid::Uuid;
 
 use crate::git::{self, PIPELINE_FILE};
@@ -68,11 +68,122 @@ impl From<advance::Error> for Error {
     }
 }
 
+/// What names the repository a run would be of.
+#[derive(Debug, Clone, Copy)]
+pub enum Target<'a> {
+    /// A URL from an API caller.
+    Url(&'a str),
+    /// A forge's webhook: its kind, and the repository as it sent it.
+    Hook(&'a str, &'a ForgeRepo),
+    /// A project, such as a schedule's.
+    Project(&'a hod_store::Project),
+}
+
+/// The repository a run would be of, as its forge has it now (ADR-0023).
+#[derive(Clone)]
+pub struct Resolved {
+    /// Where to fetch it from.
+    pub repo_url: String,
+    /// Its `owner/name`: the forge's name for it now, else the URL's path.
+    pub name: String,
+    /// Its forge, and the repository there, if it is on a configured one.
+    pub forge: Option<(Arc<dyn Forge>, ForgeRepo)>,
+}
+
+impl std::fmt::Debug for Resolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Resolved")
+            .field("repo_url", &self.repo_url)
+            .field("forge", &self.forge.as_ref().map(|(f, r)| (f.kind(), r)))
+            .finish()
+    }
+}
+
+impl Resolved {
+    /// What its project is found by.
+    pub fn identity(&self) -> RepoIdentity<'_> {
+        match &self.forge {
+            Some((f, r)) => RepoIdentity::Forge {
+                forge: f.kind(),
+                id: r.id,
+                name: &self.name,
+                clone_url: &r.clone_url,
+            },
+            None => RepoIdentity::Url(&self.repo_url),
+        }
+    }
+}
+
+/// The repository `target` names, as its forge has it now. A repository on
+/// a configured forge is always looked up there, never taken by its URL
+/// alone, so it can't start a second project: by its ID when Hod knows it
+/// (which follows renames, and refuses a new repository under an old
+/// name), else by name. A webhook's repository is the forge's own word.
+pub async fn resolve(app: &App, target: Target<'_>) -> Result<Resolved, Error> {
+    let on_forge = |forge: &Arc<dyn Forge>, repo: ForgeRepo| Resolved {
+        repo_url: repo.clone_url.clone(),
+        name: repo.name.to_string(),
+        forge: Some((forge.clone(), repo)),
+    };
+    let lookup = |forge: &Arc<dyn Forge>, name: &RepoRef, id: Option<i64>| {
+        let (forge, name) = (forge.clone(), name.clone());
+        async move {
+            let found = forge
+                .repository(&name, id)
+                .await
+                .map_err(|e| Error::Fetch(format!("looking up {name} on {}: {e}", forge.kind())))?;
+            let repo = found.ok_or_else(|| {
+                Error::Invalid(match id {
+                    Some(id) => format!(
+                        "{name} (ID {id}) is no longer on {}, or Hod can't see it",
+                        forge.kind()
+                    ),
+                    None => format!("{name} isn't on {}, or Hod can't see it", forge.kind()),
+                })
+            })?;
+            Ok::<_, Error>(repo)
+        }
+    };
+    let url = match target {
+        Target::Hook(kind, repo) => {
+            let forge = app
+                .forges
+                .by_kind(kind)
+                .ok_or_else(|| Error::Internal(format!("no {kind} forge is configured")))?;
+            return Ok(on_forge(forge, repo.clone()));
+        }
+        Target::Project(p) => {
+            if let (Some(kind), Some(id), Some(name)) = (&p.forge, p.forge_repo_id, &p.forge_repo) {
+                let forge = app.forges.by_kind(kind).ok_or_else(|| {
+                    Error::Fetch(format!(
+                        "project {:?} is on {kind}, which isn't configured now",
+                        p.name
+                    ))
+                })?;
+                let name = RepoRef::parse_nested(name).ok_or_else(|| {
+                    Error::Internal(format!("project {:?}: forge repository {name:?}", p.name))
+                })?;
+                return Ok(on_forge(forge, lookup(forge, &name, Some(id)).await?));
+            }
+            p.repo_url.as_str()
+        }
+        Target::Url(url) => url,
+    };
+    match app.forges.for_url(url) {
+        Some((forge, name)) => Ok(on_forge(forge, lookup(forge, &name, None).await?)),
+        None => Ok(Resolved {
+            repo_url: url.to_string(),
+            name: full_name(url),
+            forge: None,
+        }),
+    }
+}
+
 /// What a run would start from.
 #[derive(Debug, Clone)]
 pub struct Source {
     /// The repository.
-    pub repo_url: String,
+    pub repo: Resolved,
     /// The event. Its `sha` is the commit (or an annotated tag when
     /// `peel_tag` is set). Its `ref` may be empty for a manual run: the
     /// default branch then. Its `changed_files` are filled in here.
@@ -133,14 +244,14 @@ pub struct ManualActor<'a> {
 }
 
 /// Triggers a manual run of the head of `git_ref` (empty: the default
-/// branch) of `repo_url` in `org`, by `actor`. A non-empty `sha` must be
+/// branch) of `repo` in `org`, by `actor`. A non-empty `sha` must be
 /// that head, or the run is refused as [`Error::Invalid`].
 /// Returns the run's ID.
 /// With `new_project_only`, see [`Source::new_project_only`].
 pub async fn trigger(
     app: &App,
     org: OrgId,
-    repo_url: &str,
+    repo: Resolved,
     sha: &str,
     git_ref: &str,
     actor: ManualActor<'_>,
@@ -150,10 +261,6 @@ pub async fn trigger(
         r#type: "manual".into(),
         sha: sha.to_string(),
         r#ref: git_ref.to_string(),
-        repository: MessageField::some(ir::Repository {
-            full_name: full_name(repo_url),
-            ..Default::default()
-        }),
         actor: MessageField::some(ir::Actor {
             login: actor.name.into(),
             ..Default::default()
@@ -161,7 +268,7 @@ pub async fn trigger(
         ..Default::default()
     };
     let source = Source {
-        repo_url: repo_url.to_string(),
+        repo,
         event,
         diff: DiffBase::None,
         peel_tag: false,
@@ -207,12 +314,12 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
             "commit \"\": want a full SHA (40 lowercase hex characters)".into(),
         ));
     }
-    let on_forge = app.forges.for_url(&src.repo_url);
-    let fetched = fetcher(app, on_forge.as_ref().map(|(f, r)| (*f, r)))
+    let on_forge = src.repo.forge.as_ref().map(|(f, r)| (f, &r.name));
+    let fetched = fetcher(app, on_forge)
         .await
         .map_err(Error::Fetch)?
         .fetch(&git::Request {
-            repo_url: &src.repo_url,
+            repo_url: &src.repo.repo_url,
             sha: &src.event.sha,
             git_ref: &src.event.r#ref,
             diff: &src.diff,
@@ -236,7 +343,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         )));
     }
     if let Some(note) = &fetched.changed_note {
-        tracing::info!(repo = %src.repo_url, sha = %fetched.sha, "{note}");
+        tracing::info!(repo = %src.repo.repo_url, sha = %fetched.sha, "{note}");
     }
     let mut event = src.event;
     event.sha = fetched.sha.clone();
@@ -259,6 +366,10 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     if repository.default_branch.is_empty() {
         repository.default_branch = fetched.default_branch.clone();
     }
+    repository.full_name = src.repo.name.clone();
+    if let Some((f, _)) = &src.repo.forge {
+        repository.forge = f.kind().to_string();
+    }
     let full_name = repository.full_name.clone();
     hod_pipeline::event::derive(&mut event);
     let (published, _) =
@@ -278,15 +389,15 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     let name = project_name(&full_name);
     let (project, created) = app
         .store
-        .ensure_project(org, &src.repo_url, &name, &fetched.default_branch)
+        .ensure_project(org, src.repo.identity(), &name, &fetched.default_branch)
         .await
-        .map_err(|e| Error::Internal(hod_api::Chain(&e).to_string()))?;
+        .map_err(project_error)?;
     if src.new_project_only && !created {
         return Err(Error::ProjectExists);
     }
     // Who is behind the run: the caller of a manual run, else whoever
     // signed in to Hod with the forge account that sent the event.
-    let actor_user = match (src.actor_user, &on_forge) {
+    let actor_user = match (src.actor_user, &src.repo.forge) {
         (Some(u), _) => Some(u),
         (None, Some((f, _))) => {
             let id = event.actor.as_option().map_or("", |a| a.id.as_str());
@@ -301,7 +412,6 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         }
         (None, None) => None,
     };
-    let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
     let mut jobs = new_jobs(&pipeline_ir, &event);
     let group = with_groups(
         &pipeline_ir,
@@ -329,7 +439,6 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         event: event.encode_to_vec(),
         pipeline_ir: pipeline_ir.encode_to_vec(),
         jobs,
-        forge,
         group,
         actor_user,
     };
@@ -339,24 +448,24 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     }
 }
 
-/// Checks what a schedule of `repo_url` on `branch` (empty: the default
+/// Checks what a schedule of `repo` on `branch` (empty: the default
 /// branch) would run, when it is saved: the branch must exist. What would
 /// only stop its runs, such as a pipeline that doesn't compile now or a
 /// repository that can't be read now, comes back as warnings.
 pub async fn check_schedule(
     app: &App,
-    repo_url: &str,
+    repo: &Resolved,
     branch: &str,
     schedule: &str,
 ) -> Result<Vec<String>, Error> {
-    let on_forge = app.forges.for_url(repo_url);
-    let git = match fetcher(app, on_forge.as_ref().map(|(f, r)| (*f, r))).await {
+    let on_forge = repo.forge.as_ref().map(|(f, r)| (f, &r.name));
+    let git = match fetcher(app, on_forge).await {
         Ok(git) => git,
         Err(e) => return Ok(vec![e]),
     };
     let fetched = git
         .fetch(&git::Request {
-            repo_url,
+            repo_url: &repo.repo_url,
             sha: "",
             git_ref: branch,
             diff: &DiffBase::None,
@@ -382,7 +491,7 @@ pub async fn check_schedule(
             .unwrap_or_default()
             .to_string(),
         repository: MessageField::some(ir::Repository {
-            full_name: full_name(repo_url),
+            full_name: repo.name.clone(),
             default_branch: fetched.default_branch.clone(),
             ..Default::default()
         }),
@@ -481,6 +590,17 @@ pub(crate) async fn with_checker<R: Send + 'static>(
     })
     .await
     .map_err(|e| Error::Internal(format!("CEL checker: {e}")))?
+}
+
+/// A store error from finding a run's project: the caller's when its URL
+/// isn't one, or when the repository's name is held by another project.
+pub(crate) fn project_error(e: hod_store::Error) -> Error {
+    match e {
+        hod_store::Error::NotRepoUrl(_) | hod_store::Error::RepoConflict(_) => {
+            Error::Invalid(e.to_string())
+        }
+        e => Error::Internal(hod_api::Chain(&e).to_string()),
+    }
 }
 
 /// "owner/name" from a repository URL's path, without `.git`.

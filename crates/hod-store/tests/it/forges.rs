@@ -26,7 +26,17 @@ fn delivery(id: &str, status: DeliveryStatus) -> NewDelivery {
 
 async fn run(store: &Store, org: OrgId) -> Uuid {
     let project = store
-        .ensure_project(org, "https://forge.test/hod/app.git", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Forge {
+                forge: "forgejo",
+                id: 1,
+                name: "hod/app",
+                clone_url: "https://forge.test/hod/app.git",
+            },
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -40,7 +50,6 @@ async fn run(store: &Store, org: OrgId) -> Uuid {
             event: vec![],
             pipeline_ir: vec![],
             jobs: vec![],
-            forge: Some(("forgejo".into(), "hod/app".into())),
             group: None,
             actor_user: None,
             title: String::new(),

@@ -25,7 +25,12 @@ fn spec() -> ScheduleSpec {
 async fn setup(store: &Store) -> (OrgId, Uuid) {
     let org = store.ensure_org("acme").await.unwrap();
     let project = store
-        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -48,7 +53,7 @@ async fn setup(store: &Store) -> (OrgId, Uuid) {
 
 async fn run(store: &Store, org: OrgId, sha: &str) -> Uuid {
     let project = store
-        .list_projects(org, &hod_store::Visible::All)
+        .list_projects(org, &hod_store::Visible::All, None)
         .await
         .unwrap()
         .remove(0);
@@ -62,7 +67,6 @@ async fn run(store: &Store, org: OrgId, sha: &str) -> Uuid {
             event: vec![],
             pipeline_ir: vec![],
             jobs: vec![],
-            forge: None,
             group: None,
             actor_user: None,
             title: String::new(),
@@ -81,7 +85,7 @@ async fn schedules_are_created_listed_changed_and_paused() {
     };
     let (org, id) = setup(&store).await;
     let project = store
-        .list_projects(org, &hod_store::Visible::All)
+        .list_projects(org, &hod_store::Visible::All, None)
         .await
         .unwrap()
         .remove(0);

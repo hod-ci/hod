@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, repo_url, default_branch, public FROM projects\n             WHERE org_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))\n             ORDER BY name",
+  "query": "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo\n             FROM projects\n             WHERE org_id = $1 AND name = $2",
   "describe": {
     "columns": [
       {
@@ -57,12 +57,45 @@
             "name": "public"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "forge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "forge_repo_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "forge_repo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "UuidArray"
+        "Text"
       ]
     },
     "nullable": [
@@ -70,8 +103,11 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "1c3ed4380962db2832eeabde9e3d816553455ef47ac681f2977bfdb3a00b61c1"
+  "hash": "d8119440fa05478beb74ecb62b0506e4d7eb6e3eca5376cca57c00558ba4b220"
 }

@@ -409,17 +409,17 @@ impl Caller {
         })
     }
 
-    /// The project of `org_id` with repository `repo_url`, if it exists and
-    /// the caller may do `action` on it; `Ok(None)` if no project has that
-    /// repository.
-    pub(crate) async fn project_by_repo(
+    /// The project of `org`'s repository `repo` (as a run of it would find
+    /// it), if it exists and the caller may do `action` on it; `Ok(None)` if
+    /// no project has that repository.
+    pub(crate) async fn project_for(
         &self,
         app: &App,
         org: &OrgAccess,
-        repo_url: &str,
+        repo: hod_store::RepoIdentity<'_>,
         action: Action,
     ) -> Result<Option<ProjectAccess>, ApiError> {
-        let Some(p) = app.store.project_by_repo(org.org, repo_url).await? else {
+        let Some(p) = app.store.project_for(org.org, repo).await? else {
             return Ok(None);
         };
         let grants = app.store.grants(org.org, Some(p.id), self.user()).await?;

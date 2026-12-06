@@ -16,7 +16,12 @@ const CAP: i64 = 1 << 30;
 async fn setup(store: &Store) -> (OrgId, Uuid) {
     let org = store.ensure_org("acme").await.unwrap();
     let project = store
-        .ensure_project(org, "https://x.test/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://x.test/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -258,7 +263,6 @@ async fn the_cache_context_comes_from_the_run_and_project() {
     let (run, _) = tx
         .create_run(hod_store::NewRun {
             project_id: project,
-            forge: None,
             group: None,
             actor_user: None,
             title: String::new(),

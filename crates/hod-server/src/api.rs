@@ -322,7 +322,11 @@ impl IntoResponse for ApiError {
 
 impl From<hod_store::Error> for ApiError {
     fn from(e: hod_store::Error) -> Self {
-        ApiError::internal(e)
+        match e {
+            // The caller's URL, such as a trigger's or a `?repo=` filter's.
+            hod_store::Error::NotRepoUrl(_) => ApiError::bad_request(e.to_string()),
+            e => ApiError::internal(e),
+        }
     }
 }
 

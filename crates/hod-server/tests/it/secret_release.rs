@@ -37,7 +37,12 @@ impl Fixture {
         let project = s
             .app
             .store
-            .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+            .ensure_project(
+                s.app.org,
+                hod_store::RepoIdentity::Url(&repo.url()),
+                "app",
+                "trunk",
+            )
             .await
             .unwrap()
             .0
@@ -71,8 +76,14 @@ impl Fixture {
             pull_request: pr.map(MessageField::some).unwrap_or_default(),
             ..Default::default()
         };
+        let repo = hod_server::trigger::resolve(
+            &self.s.app,
+            hod_server::trigger::Target::Url(&self.repo.url()),
+        )
+        .await
+        .unwrap();
         let src = Source {
-            repo_url: self.repo.url(),
+            repo,
             event,
             diff: DiffBase::None,
             peel_tag: false,

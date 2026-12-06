@@ -502,7 +502,13 @@ async fn check(
     branch: &str,
     name: &str,
 ) -> Result<Vec<String>, ApiError> {
-    match trigger::check_schedule(app, &project.repo_url, branch, name).await {
+    let repo = match trigger::resolve(app, trigger::Target::Project(project)).await {
+        Ok(repo) => repo,
+        Err(trigger::Error::Invalid(m)) => return Err(ApiError::bad_request(m)),
+        // The forge may answer later: its runs would wait for it.
+        Err(e) => return Ok(vec![e.to_string()]),
+    };
+    match trigger::check_schedule(app, &repo, branch, name).await {
         Ok(w) => Ok(w),
         Err(trigger::Error::Invalid(m)) => Err(ApiError::bad_request(m)),
         Err(e) => Err(ApiError::internal(e)),

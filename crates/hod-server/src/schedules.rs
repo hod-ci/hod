@@ -29,7 +29,7 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::App;
-use crate::trigger::{self, Origin, Source, Started};
+use crate::trigger::{self, Origin, Source, Started, Target};
 use cron::{MAX_SLOTS, Spec};
 
 /// The longest the tick loop sleeps: it also wakes for its next slot, and
@@ -364,28 +364,35 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), h
         r#type: "schedule".into(),
         name: f.schedule.clone(),
         r#ref: f.branch.clone(),
-        repository: buffa::MessageField::some(ir::Repository {
-            full_name: trigger::full_name(&f.repo_url),
-            ..Default::default()
-        }),
         actor: buffa::MessageField::some(ir::Actor {
             login: "schedule".into(),
             ..Default::default()
         }),
         ..Default::default()
     };
-    let src = Source {
-        repo_url: f.repo_url.clone(),
-        event,
-        diff: DiffBase::None,
-        peel_tag: false,
-        origin: Origin::Fire(f.id),
-        unless_sha,
-        default_group,
-        new_project_only: false,
-        actor_user: None,
+    // The project's repository as its forge has it now: renamed, it is
+    // fetched from its new name; gone, the fire fails (ADR-0023).
+    let started = async {
+        let project = store
+            .project(f.org, &f.project)
+            .await
+            .map_err(trigger::project_error)?
+            .ok_or_else(|| trigger::Error::Invalid(format!("project {:?} is gone", f.project)))?;
+        let repo = trigger::resolve(app, Target::Project(&project)).await?;
+        let src = Source {
+            repo,
+            event,
+            diff: DiffBase::None,
+            peel_tag: false,
+            origin: Origin::Fire(f.id),
+            unless_sha,
+            default_group,
+            new_project_only: false,
+            actor_user: None,
+        };
+        trigger::start(app, f.org, src).await
     };
-    match trigger::start(app, f.org, src).await {
+    match started.await {
         Ok(Started::Run(run)) => {
             tracing::info!(run = %run, "schedule started a run");
         }

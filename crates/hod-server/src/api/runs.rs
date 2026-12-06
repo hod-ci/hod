@@ -59,11 +59,16 @@ pub(super) async fn trigger_run(
     let browse = caller.org(&app, &org, Action::OrgBrowse).await?;
     let org_id = browse.org();
     let actor = caller.actor_name(&app).await?;
+    // The repository as its forge has it now, so the project checked is
+    // the one the run goes to (ADR-0023).
+    let repo = trigger::resolve(&app, trigger::Target::Url(repo_url))
+        .await
+        .map_err(trigger_error)?;
     let trigger = async |new_project_only| {
         trigger::trigger(
             &app,
             org_id,
-            repo_url,
+            repo.clone(),
             sha,
             git_ref,
             trigger::ManualActor {
@@ -75,7 +80,7 @@ pub(super) async fn trigger_run(
         .await
     };
     let triggered = match caller
-        .project_by_repo(&app, &browse, repo_url, Action::RunTrigger)
+        .project_for(&app, &browse, repo.identity(), Action::RunTrigger)
         .await?
     {
         Some(_) => trigger(false).await,
@@ -86,7 +91,7 @@ pub(super) async fn trigger_run(
             match trigger(true).await {
                 Err(trigger::Error::ProjectExists) => {
                     caller
-                        .project_by_repo(&app, &browse, repo_url, Action::RunTrigger)
+                        .project_for(&app, &browse, repo.identity(), Action::RunTrigger)
                         .await?;
                     trigger(false).await
                 }
@@ -94,15 +99,7 @@ pub(super) async fn trigger_run(
             }
         }
     };
-    let id = triggered.map_err(|e| match e {
-        trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
-        trigger::Error::Fetch(m) | trigger::Error::NoPipeline(m) => {
-            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m)
-        }
-        e @ (trigger::Error::Internal(_)
-        | trigger::Error::AlreadyDone
-        | trigger::Error::ProjectExists) => ApiError::internal(e.to_string()),
-    })?;
+    let id = triggered.map_err(trigger_error)?;
     let (run, jobs) = app
         .store
         .get_run(org_id, id)
@@ -127,6 +124,19 @@ pub(super) async fn trigger_run(
         Json(run),
     )
         .into_response())
+}
+
+/// What a manual trigger's failure tells the caller.
+fn trigger_error(e: trigger::Error) -> ApiError {
+    match e {
+        trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
+        trigger::Error::Fetch(m) | trigger::Error::NoPipeline(m) => {
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m)
+        }
+        e @ (trigger::Error::Internal(_)
+        | trigger::Error::AlreadyDone
+        | trigger::Error::ProjectExists) => ApiError::internal(e.to_string()),
+    }
 }
 
 /// Paging through an org's runs.
@@ -460,20 +470,11 @@ pub(super) async fn list_projects(
     ApiQuery(q): ApiQuery<ProjectQuery>,
 ) -> Result<Json<ProjectList>, ApiError> {
     let access = caller.org(&app, &org, Action::OrgBrowse).await?;
-    let want = match q.repo.as_deref().filter(|r| !r.is_empty()) {
-        None => None,
-        Some(r) => Some(
-            hod_api::repo_key(r)
-                .ok_or_else(|| ApiError::bad_request(format!("{r:?} is not a repository URL")))?,
-        ),
-    };
-    let projects: Vec<_> = app
+    let repo = q.repo.as_deref().filter(|r| !r.is_empty());
+    let projects = app
         .store
-        .list_projects(access.org(), access.visible())
-        .await?
-        .into_iter()
-        .filter(|p| want.is_none() || hod_api::repo_key(&p.repo_url) == want)
-        .collect();
+        .list_projects(access.org(), access.visible(), repo)
+        .await?;
     let history_n = q.history.filter(|&n| n > 0);
     let mut history = match history_n {
         None => Default::default(),

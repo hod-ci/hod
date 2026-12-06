@@ -847,11 +847,17 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
 
     // A push a Hod job made through the proxy starts no run.
     let job: Uuid = a.job_id.parse().unwrap();
-    let clone_url = f.forge.clone_url("hod", "app");
+    let project =
+        f.s.app
+            .store
+            .project(f.s.app.org, "app")
+            .await
+            .unwrap()
+            .unwrap();
     let next = f.repo.commit(&[("VERSION", "1\n")]);
     f.s.app
         .store
-        .record_hod_push(f.s.app.org, &clone_url, "refs/heads/trunk", &next, job)
+        .record_hod_push(f.s.app.org, project.id, "refs/heads/trunk", &next, job)
         .await
         .unwrap();
     let d = f.run_for("push", &f.push("trunk", &head, &next)).await;
@@ -995,10 +1001,12 @@ async fn rerunning_a_github_check_run_reruns_that_job_with_new_check_runs() {
     let d = f.run_for("check_run", &rerequest("not-hod".into())).await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
     let mut other = rerequest(format!("{}/build", run.id));
+    other["repository"]["id"] = 99.into();
     other["repository"]["full_name"] = "someone/else".into();
+    other["repository"]["clone_url"] = f.forge.clone_url("someone", "else").into();
     let d = f.run_for("check_run", &other).await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
-    assert!(d.reason.contains("isn't one of someone/else's"), "{d:?}");
+    assert!(d.reason.contains("someone/else has no project"), "{d:?}");
 
     let d = f
         .run_for("check_run", &rerequest(format!("{}/build", run.id)))
@@ -1267,4 +1275,169 @@ async fn hod_s_own_check_run_events_are_not_stored() {
     let d = f.run_for("check_run", &rerequest).await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
     assert_eq!(f.deliveries().await.len(), 1);
+}
+
+/// `payload`, with the repository as the forge names it now.
+fn named(f: &Fixture, mut payload: Value, owner: &str, name: &str) -> Value {
+    payload["repository"] = json!({
+        "id": f.forge.repo_id(owner, name),
+        "full_name": format!("{owner}/{name}"),
+        "default_branch": "trunk",
+        "clone_url": f.forge.clone_url(owner, name),
+    });
+    payload
+}
+
+/// A manual run of `url`, by the API: its status code and body.
+async fn trigger_url(f: &Fixture, url: &str) -> (u16, Value) {
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"repo_url": url, "ref": "trunk"}))
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+/// A repository renamed between two pushes stays one project: the second
+/// push is its run #2, and its statuses go to the new name (ADR-0023).
+#[tokio::test]
+async fn a_renamed_repository_keeps_its_project() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let d = f.run_for("push", &f.push("trunk", ZERO, &first)).await;
+    assert_eq!(d.run.as_deref(), Some("app#1"), "{d:?}");
+
+    f.forge.rename("hod", "app", "hod", "api");
+    let repo = GitRepo {
+        dir: f
+            .forge
+            .clone_url("hod", "api")
+            .strip_prefix("file://")
+            .unwrap()
+            .into(),
+    };
+    let second = repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    let push = named(&f, f.push("trunk", &first, &second), "hod", "api");
+    let d = f.run_for("push", &push).await;
+    assert_eq!(d.run.as_deref(), Some("app#2"), "{d:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !f
+        .forge
+        .posted()
+        .iter()
+        .any(|(r, sha, _)| sha == &second && r == "hod/api")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no status for hod/api: {:#?}",
+            f.forge.posted()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // A manual run by the new name's URL, without `.git`, is the same
+    // project's too; the old name's URL finds nothing on the forge.
+    let (code, run) =
+        trigger_url(&f, f.forge.clone_url("hod", "api").trim_end_matches(".git")).await;
+    assert_eq!(code, 201, "{run}");
+    assert_eq!(run["project"], "app");
+    let (code, body) = trigger_url(&f, &f.forge.clone_url("hod", "app")).await;
+    assert_eq!(code, 400, "{body}");
+}
+
+/// A new repository under a deleted one's name is another project: it gets
+/// none of the old project's runs, and the name finds it from then on.
+#[tokio::test]
+async fn a_reclaimed_name_is_another_project() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let d = f.run_for("push", &f.push("trunk", ZERO, &first)).await;
+    assert_eq!(d.run.as_deref(), Some("app#1"), "{d:?}");
+
+    f.forge.delete("hod", "app");
+    let again = f
+        .forge
+        .repo("hod", "app", &[(".hod/pipeline.yaml", PIPELINE)]);
+    assert_ne!(f.forge.repo_id("hod", "app"), 1);
+    let sha = again.git(&["rev-parse", "HEAD"]);
+    let push = named(&f, f.push("trunk", ZERO, &sha), "hod", "app");
+    let d = f.run_for("push", &push).await;
+    assert_eq!(d.run.as_deref(), Some("app-2#1"), "{d:?}");
+    let listed: Value = f
+        .http
+        .get(format!("{}/api/v1/orgs/acme/projects", f.s.url))
+        .query(&[("repo", f.forge.clone_url("hod", "app"))])
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed["projects"][0]["name"], "app-2", "{listed}");
+}
+
+/// A project made before its forge knew it takes the forge's ID from the
+/// first event: the webhook's run is its run #2, not a new project's.
+#[tokio::test]
+async fn a_webhook_adopts_a_project_made_by_url() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    f.s.app
+        .store
+        .ensure_project(
+            f.s.app.org,
+            hod_store::RepoIdentity::Url(&f.forge.clone_url("hod", "app")),
+            "app",
+            "trunk",
+        )
+        .await
+        .unwrap();
+    let d = f.run_for("push", &f.push("trunk", ZERO, &sha)).await;
+    assert_eq!(d.run.as_deref(), Some("app#1"), "{d:?}");
+    let p =
+        f.s.app
+            .store
+            .project(f.s.app.org, "app")
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(p.forge_repo_id, Some(1));
+}
+
+/// A URL on the forge names a repository the forge must know: one it
+/// doesn't is refused, and makes no project.
+#[tokio::test]
+async fn a_manual_run_of_a_repository_the_forge_doesnt_have_is_refused() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let (code, body) = trigger_url(&f, &f.forge.clone_url("hod", "nothing")).await;
+    assert_eq!(code, 400, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("hod/nothing"),
+        "{body}"
+    );
+    let listed: Value = f
+        .http
+        .get(format!("{}/api/v1/orgs/acme/projects", f.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed["projects"], json!([]), "{listed}");
 }

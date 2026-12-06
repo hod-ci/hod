@@ -146,7 +146,12 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
     let ring_a = app.secrets.clone().unwrap();
     let org = app.org;
     let project = store
-        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0
@@ -252,13 +257,23 @@ async fn a_value_moved_to_another_secret_does_not_open() {
     let keys = app.secrets.clone().unwrap();
     let org = app.org;
     let app_project = store
-        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0
         .id;
     let web = store
-        .ensure_project(org, "https://git.test/acme/web", "web", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/web"),
+            "web",
+            "main",
+        )
         .await
         .unwrap()
         .0
@@ -348,7 +363,12 @@ async fn secrets_are_set_listed_changed_and_deleted_without_values() {
     };
     s.app
         .store
-        .ensure_project(s.app.org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            s.app.org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap();
     let value = "npm_s3cr3t-value-0123456789";
@@ -517,7 +537,7 @@ async fn secrets_are_set_listed_changed_and_deleted_without_values() {
 async fn created_id(s: &hod_server::testing::TestServer) -> Uuid {
     s.app
         .store
-        .list_projects(s.app.org, &hod_store::Visible::All)
+        .list_projects(s.app.org, &hod_store::Visible::All, None)
         .await
         .unwrap()
         .into_iter()

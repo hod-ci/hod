@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, repo_url, default_branch, public FROM projects\n             WHERE org_id = $1 AND name = $2",
+  "query": "INSERT INTO projects (org_id, id, name, repo_url, repo_key, default_branch, forge,\n                               forge_repo_id, forge_repo)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
   "describe": {
     "columns": [
       {
@@ -57,11 +57,51 @@
             "name": "public"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "forge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "forge_repo_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "forge_repo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
         "Text"
       ]
     },
@@ -70,8 +110,11 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "090e5bb59ff1715019b64dd48e10a3a60aa8b663c19a619e34b917e3358df7cb"
+  "hash": "2fee4b0f385f620a8613ec437ef7a9e47c495d757fc02f2e793ad26cfc653180"
 }

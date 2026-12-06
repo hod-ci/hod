@@ -59,13 +59,17 @@ async fn plan_src(store: &Store, org: OrgId, branch: &str, src: &'static str) ->
         ..Default::default()
     };
     let project = store
-        .ensure_project(org, "https://x.test/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://x.test/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
     let run = NewRun {
         project_id: project.id,
-        forge: None,
         group: None,
         actor_user: None,
         title: String::new(),
@@ -678,7 +682,12 @@ async fn plan_in(
     .await
     .unwrap();
     let project = store
-        .ensure_project(org, &format!("https://x.test/{repo}"), repo, "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url(&format!("https://x.test/{repo}")),
+            repo,
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -686,7 +695,6 @@ async fn plan_in(
     let group = hod_server::trigger::with_groups(&p.ir, &event, &project.name, None, &mut jobs);
     let run = NewRun {
         project_id: project.id,
-        forge: None,
         group,
         actor_user: None,
         title: String::new(),

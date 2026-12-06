@@ -96,7 +96,10 @@ async fn schedule_checks_refuse_private_addresses_too() {
     let Some(s) = server("").await else { return };
     let repo = listen(None).await;
     let url = format!("http://127.0.0.1:{}/x", repo.port);
-    let warnings = hod_server::trigger::check_schedule(&s.app, &url, "main", "nightly")
+    let target = hod_server::trigger::resolve(&s.app, hod_server::trigger::Target::Url(&url))
+        .await
+        .unwrap();
+    let warnings = hod_server::trigger::check_schedule(&s.app, &target, "main", "nightly")
         .await
         .unwrap();
     assert_eq!(warnings, [format!("127.0.0.1 {REFUSED}")]);

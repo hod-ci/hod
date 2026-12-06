@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO hod_pushes (org_id, project_id, git_ref, sha, job_id)\n               VALUES ($1, $2, $3, $4, $5)\n               ON CONFLICT (org_id, project_id, git_ref, sha) DO UPDATE SET created_at = hod_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4fd0bbefd35d21c5219c4a77c504a24c6e0fe759183f56282abfdec166b1fba"
+}

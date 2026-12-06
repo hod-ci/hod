@@ -44,8 +44,8 @@ pub use runners::{
     RunnerKey, RunnerRow, RunnerTrust,
 };
 pub use runs::{
-    Ending, HistoryRun, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunState, RunTx,
-    TextQuery, Visible, branch_glob,
+    Ending, HistoryRun, Job, LockedRun, NewJob, NewRun, Project, RepoIdentity, Run, RunFilter,
+    RunState, RunTx, TextQuery, Visible, branch_glob,
 };
 pub use sessions::{LiveSession, SessionOwner};
 pub use signin::{LoginAttempt, OrgRule, SignedInIdentity};
@@ -114,6 +114,19 @@ pub enum Error {
     /// pool or trust, as a token made through the API.
     #[error("{0}")]
     TokenConflict(String),
+    /// A repository URL with no repository key (`hod_api::repo_key`).
+    #[error("{0:?} is not a repository URL")]
+    NotRepoUrl(String),
+    /// A forge repository's name is held by a project that isn't on the
+    /// forge: which of the two the repository is, is the operator's call.
+    #[error("{0}")]
+    RepoConflict(String),
+}
+
+/// The key projects and pushes are found by: one for every URL that names
+/// the same repository.
+pub(crate) fn repo_key(repo_url: &str) -> Result<String> {
+    hod_api::repo_key(repo_url).ok_or_else(|| Error::NotRepoUrl(repo_url.to_string()))
 }
 
 /// A count, size, offset or sequence number as a Postgres `bigint`. Past

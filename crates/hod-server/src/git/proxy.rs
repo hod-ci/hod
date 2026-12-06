@@ -110,8 +110,8 @@ fn token(headers: &HeaderMap) -> Option<String> {
 struct Upstream {
     org: hod_store::OrgId,
     job: Uuid,
-    /// The project's repository URL, as webhooks name it.
-    project_repo_url: String,
+    /// The job's project, whose pushes webhooks are matched to.
+    project: Uuid,
     repo_url: String,
     /// `None`: the forge has no credential for the repository, which is
     /// read anonymously (and must be public).
@@ -200,18 +200,29 @@ async fn check_upstream(
             "pushing needs a step with a push: grant (ADR-0014)",
         ));
     }
-    let repo_url = app
+    let project = app
         .store
-        .job_repo_url(t.org, job)
+        .job_project(t.org, job)
         .await
         .map_err(Refused::internal)?
         .ok_or_else(|| Refused::new(StatusCode::NOT_FOUND, "no such job"))?;
-    let (forge, repo) = app.forges.for_url(&repo_url).ok_or_else(|| {
-        Refused::new(
-            StatusCode::NOT_FOUND,
-            "the job's repository isn't on any of the server's forges: clone it directly",
-        )
-    })?;
+    // The project's forge repository, by its name now: the run's trigger
+    // looked it up on the forge (ADR-0023).
+    let on_forge = project.forge.as_deref().zip(project.forge_repo.as_deref());
+    let (forge, repo) = on_forge
+        .and_then(|(kind, name)| {
+            Some((
+                app.forges.by_kind(kind)?,
+                hod_forge::RepoRef::parse_nested(name)?,
+            ))
+        })
+        .ok_or_else(|| {
+            Refused::new(
+                StatusCode::NOT_FOUND,
+                "the job's repository isn't on any of the server's forges: clone it directly",
+            )
+        })?;
+    let repo_url = project.repo_url;
     let auth = forge.git_auth(&repo).await.map_err(|e| {
         tracing::warn!(repo = %repo, error = %Chain(&e), "no git credential for a proxied clone");
         Refused::new(
@@ -241,7 +252,7 @@ async fn check_upstream(
     Ok(Upstream {
         org: t.org,
         job,
-        project_repo_url: repo_url.clone(),
+        project: project.id,
         repo_url: repo_url.trim_end_matches('/').to_string(),
         authorization,
         push_refs: t.push.map(|(_, refs)| refs),
@@ -473,7 +484,7 @@ async fn service_post(app: &App, job: &str, request: Request, service: Service) 
             for (git_ref, sha) in &pushed {
                 if let Err(e) = app
                     .store
-                    .record_hod_push(up.org, &up.project_repo_url, git_ref, sha, up.job)
+                    .record_hod_push(up.org, up.project, git_ref, sha, up.job)
                     .await
                 {
                     return Refused::internal(e).into_response();

@@ -11,7 +11,12 @@ use uuid::Uuid;
 async fn setup(store: &Store) -> (OrgId, Uuid) {
     let org = store.ensure_org("acme").await.unwrap();
     let project = store
-        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -68,7 +73,12 @@ async fn public_projects_show_in_grants_and_visibility() {
     };
     let (org, app) = setup(&store).await;
     let web = store
-        .ensure_project(org, "https://git.test/acme/web", "web", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/web"),
+            "web",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -82,7 +92,7 @@ async fn public_projects_show_in_grants_and_visibility() {
 
     let visible = Visible::Projects(store.public_projects(org).await.unwrap());
     let names: Vec<_> = store
-        .list_projects(org, &visible)
+        .list_projects(org, &visible, None)
         .await
         .unwrap()
         .into_iter()

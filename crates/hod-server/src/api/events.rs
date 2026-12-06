@@ -71,7 +71,7 @@ pub(super) async fn stream_events(
                 hod_store::Visible::All => Topic::Org,
                 v => Topic::Projects(
                     app.store
-                        .list_projects(access.org(), v)
+                        .list_projects(access.org(), v, None)
                         .await?
                         .into_iter()
                         .map(|p| p.name)

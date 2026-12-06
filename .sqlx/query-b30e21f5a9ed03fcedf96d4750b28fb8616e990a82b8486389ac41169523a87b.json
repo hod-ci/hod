@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO projects (org_id, id, name, repo_url, default_branch)\n                   VALUES ($1, $2, $3, $4, $5)\n                   ON CONFLICT (org_id, repo_url)\n                     DO UPDATE SET default_branch = EXCLUDED.default_branch\n                   RETURNING id, name, repo_url, default_branch, public,\n                             (xmax = 0) AS \"created!\"",
+  "query": "UPDATE projects SET default_branch = $3\n             WHERE org_id = $1 AND repo_key = $2\n             RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
   "describe": {
     "columns": [
       {
@@ -60,16 +60,41 @@
       },
       {
         "ordinal": 5,
-        "name": "created!",
-        "type_info": "Bool",
-        "origin": "Expression"
+        "name": "forge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "forge_repo_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "forge_repo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge_repo"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
         "Text",
         "Text"
       ]
@@ -80,8 +105,10 @@
       false,
       false,
       false,
-      null
+      true,
+      true,
+      true
     ]
   },
-  "hash": "93da5fa6ce67c12b7d3fae1587ac4da08257d4b58f0a5aebe3157157bfc7c3ca"
+  "hash": "b30e21f5a9ed03fcedf96d4750b28fb8616e990a82b8486389ac41169523a87b"
 }

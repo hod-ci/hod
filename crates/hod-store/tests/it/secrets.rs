@@ -18,7 +18,12 @@ fn sealed(kek: &str, tag: u8) -> Sealed {
 async fn setup(store: &Store) -> (OrgId, Uuid) {
     let org = store.ensure_org("acme").await.unwrap();
     let project = store
-        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/app"),
+            "app",
+            "main",
+        )
         .await
         .unwrap()
         .0;
@@ -99,7 +104,12 @@ async fn org_and_project_scopes_are_separate() {
     };
     let (org, project) = setup(&store).await;
     let other = store
-        .ensure_project(org, "https://git.test/acme/web", "web", "main")
+        .ensure_project(
+            org,
+            hod_store::RepoIdentity::Url("https://git.test/acme/web"),
+            "web",
+            "main",
+        )
         .await
         .unwrap()
         .0
@@ -242,7 +252,6 @@ async fn releases_outlive_the_secret() {
             git_ref: "refs/heads/main".into(),
             event: vec![],
             pipeline_ir: vec![],
-            forge: None,
             group: None,
             actor_user: None,
             title: String::new(),

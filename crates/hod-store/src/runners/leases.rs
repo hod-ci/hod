@@ -474,7 +474,7 @@ impl RunTx {
         let row = sqlx::query_as!(
             LockedRunRow,
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
-                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
+                      p.name AS project, r.number, r.sha, r.trigger, p.forge, p.forge_repo,
                       r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,
                       r.cancel_reason
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id

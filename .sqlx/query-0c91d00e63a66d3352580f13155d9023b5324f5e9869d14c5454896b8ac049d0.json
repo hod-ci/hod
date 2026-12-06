@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.run_id, j.name, j.needs, r.number, r.attempt, r.event, r.pipeline_ir, r.sha,\n                      p.repo_url,\n                      p.id AS project_id, p.name AS project\n               FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
+  "query": "SELECT j.run_id, j.name, j.needs, r.number, r.attempt, r.event, r.pipeline_ir, r.sha,\n                      p.repo_url, p.forge,\n                      p.id AS project_id, p.name AS project\n               FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "forge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "forge"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "project_id",
         "type_info": "Uuid",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "project",
         "type_info": "Text",
         "origin": {
@@ -141,9 +152,10 @@
       false,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "075757123038ee13d59d41b396e613043145976fa20a58f106b01f2163bf8906"
+  "hash": "0c91d00e63a66d3352580f13155d9023b5324f5e9869d14c5454896b8ac049d0"
 }

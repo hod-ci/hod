@@ -1349,7 +1349,12 @@ async fn a_step_logs_in_to_vault_with_its_oidc_token() {
     let project = s
         .app
         .store
-        .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+        .ensure_project(
+            s.app.org,
+            hod_store::RepoIdentity::Url(&repo.url()),
+            "app",
+            "trunk",
+        )
         .await
         .unwrap()
         .0
@@ -1415,7 +1420,12 @@ async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
     let project = s
         .app
         .store
-        .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+        .ensure_project(
+            s.app.org,
+            hod_store::RepoIdentity::Url(&repo.url()),
+            "app",
+            "trunk",
+        )
         .await
         .unwrap()
         .0

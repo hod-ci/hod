@@ -142,7 +142,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
     let hook = match forge.parse(&d.event, &d.body) {
         Ok(Hook::Run(r)) => *r,
         Ok(Hook::Rerun(r)) => {
-            let (reran, why) = rerun(app, d.org, forge.kind(), &r).await?;
+            let (reran, why) = rerun(app, d.org, forge, &r).await?;
             match reran {
                 Some(run) => store.delivery_reran(d.org, d.id, run, &why).await?,
                 None => {
@@ -168,15 +168,16 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
             return Ok(());
         }
     };
+    let repo = trigger::Resolved {
+        repo_url: hook.repo.clone_url.clone(),
+        name: hook.repo.name.to_string(),
+        forge: Some((forge.clone(), hook.repo.clone())),
+    };
     // Hod's own pushes, through the git proxy, start no runs (ADR-0014).
     if hook.event.r#type != "pull_request"
+        && let Some(project) = store.project_for(d.org, repo.identity()).await?
         && let Some(job) = store
-            .hod_push(
-                d.org,
-                &hook.repo.clone_url,
-                &hook.event.r#ref,
-                &hook.event.sha,
-            )
+            .hod_push(d.org, project.id, &hook.event.r#ref, &hook.event.sha)
             .await?
     {
         let why = format!("pushed by Hod job {job}: Hod's own pushes don't start runs");
@@ -185,11 +186,10 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
             .await?;
         return Ok(());
     }
-    let repo = forge.repo_for_url(&hook.repo.clone_url);
     let sha = hook.event.sha.clone();
     let trigger_type = hook.event.r#type.clone();
     let src = Source {
-        repo_url: hook.repo.clone_url.clone(),
+        repo,
         event: hook.event,
         diff: hook.diff,
         peel_tag: hook.peel_tag,
@@ -216,28 +216,26 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
             store
                 .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
                 .await?;
-            if let Some(repo) = repo {
-                let first = why.lines().next().unwrap_or_default();
-                store
-                    .set_delivery_status(
-                        d.org,
-                        d.id,
-                        &NewStatus {
-                            context: run_context(&trigger_type),
-                            forge: forge.kind().into(),
-                            forge_repo: repo.to_string(),
-                            sha,
-                            state: StatusState::Failure,
-                            description: first.to_string(),
-                            target_url: String::new(),
-                            job: String::new(),
-                            attempt: 1,
-                            started_at: None,
-                            completed_at: None,
-                        },
-                    )
-                    .await?;
-            }
+            let first = why.lines().next().unwrap_or_default();
+            store
+                .set_delivery_status(
+                    d.org,
+                    d.id,
+                    &NewStatus {
+                        context: run_context(&trigger_type),
+                        forge: forge.kind().into(),
+                        forge_repo: hook.repo.name.to_string(),
+                        sha,
+                        state: StatusState::Failure,
+                        description: first.to_string(),
+                        target_url: String::new(),
+                        job: String::new(),
+                        attempt: 1,
+                        started_at: None,
+                        completed_at: None,
+                    },
+                )
+                .await?;
         }
         Err(trigger::Error::Invalid(why)) => {
             store
@@ -280,27 +278,34 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
 async fn rerun(
     app: &App,
     org: hod_store::OrgId,
-    forge: &str,
+    forge: &Arc<dyn hod_forge::Forge>,
     r: &hod_forge::Rerun,
 ) -> Result<(Option<Uuid>, String), hod_store::Error> {
     use crate::advance::{self, Error as SchedError, Rerun};
     use hod_forge::RerunTarget;
     let repo = r.repo.name.to_string();
+    // The repository's project by its ID, or the one it would adopt.
+    let identity = hod_store::RepoIdentity::Forge {
+        forge: forge.kind(),
+        id: r.repo.id,
+        name: &repo,
+        clone_url: &r.repo.clone_url,
+    };
+    let Some(project) = app.store.project_for(org, identity).await? else {
+        return Ok((None, format!("{repo} has no project")));
+    };
     let (runs, which) = match &r.target {
         RerunTarget::Job { run, job } => {
             let Ok(id) = run.parse::<Uuid>() else {
                 return Ok((None, format!("{run:?} isn't a Hod run")));
             };
-            if !app.store.run_is_on_forge(org, id, forge, &repo).await? {
+            if !app.store.run_is_in_project(org, id, project.id).await? {
                 return Ok((None, format!("run {id} isn't one of {repo}'s")));
             }
             (vec![id], Rerun::Job(job.clone()))
         }
         RerunTarget::Commit { sha } => {
-            let runs = app
-                .store
-                .forge_runs_of_commit(org, forge, &repo, sha)
-                .await?;
+            let runs = app.store.runs_of_commit(org, project.id, sha).await?;
             if runs.is_empty() {
                 return Ok((None, format!("no runs of {repo}@{sha} to rerun")));
             }

@@ -1019,10 +1019,14 @@ async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_rol
     // The project exists (Setup's run made it): a trigger checked only for
     // creating it doesn't start a run on it.
     let sha = t.repo.git(&["rev-parse", "HEAD"]);
+    let repo =
+        hod_server::trigger::resolve(&t.s.app, hod_server::trigger::Target::Url(&t.repo.url()))
+            .await
+            .unwrap();
     let r = hod_server::trigger::trigger(
         &t.s.app,
         t.s.app.org,
-        &t.repo.url(),
+        repo,
         &sha,
         "refs/heads/trunk",
         hod_server::trigger::ManualActor {
@@ -1051,10 +1055,14 @@ async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_rol
     // A new repository's first trigger creates its project.
     let other = GitRepo::new("auth-first", &[(".hod/pipeline.yaml", PIPELINE)]);
     let sha = other.git(&["rev-parse", "HEAD"]);
+    let repo =
+        hod_server::trigger::resolve(&t.s.app, hod_server::trigger::Target::Url(&other.url()))
+            .await
+            .unwrap();
     let r = hod_server::trigger::trigger(
         &t.s.app,
         t.s.app.org,
-        &other.url(),
+        repo,
         &sha,
         "refs/heads/trunk",
         hod_server::trigger::ManualActor {
