@@ -1353,23 +1353,27 @@ fn a_guard_on_the_host_fails_the_job_first() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// hod/egress-guard's image, as `just egress-guard-image` builds it.
+/// hod/egress-guard's image, as components/egress-guard/build-image.sh
+/// builds it.
 const EGRESS_GUARD: &str = "hod-egress-guard:dev";
 
-/// Builds [`EGRESS_GUARD`] if it isn't here yet.
+/// Builds [`EGRESS_GUARD`] if it isn't here yet, without just: the CI test
+/// job hasn't got it.
 fn build_egress_guard() {
     if !docker_cmd(&["images", "-q", EGRESS_GUARD]).is_empty() {
         return;
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let out = std::process::Command::new("just")
-        .arg("egress-guard-image")
-        .current_dir(&root)
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../components/egress-guard/build-image.sh");
+    let out = std::process::Command::new("sh")
+        .arg(&script)
+        .arg(EGRESS_GUARD)
         .output()
-        .expect("just");
+        .expect("sh");
     assert!(
         out.status.success(),
-        "just egress-guard-image: {}",
+        "{}: {}",
+        script.display(),
         String::from_utf8_lossy(&out.stderr)
     );
 }
