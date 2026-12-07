@@ -96,11 +96,13 @@ fn not_started(started: &Result<(), String>) -> String {
 /// Makes sure the shared test Garage is running, from [`GARAGE_IMAGE`]: an
 /// error says why it couldn't be started.
 fn shared_garage() -> Result<(), String> {
-    // The image has no shell: the config goes in as a file, written again
-    // before a start too, since a reboot clears the temporary directory a
-    // stopped container still mounts it from.
+    // The image has no shell: the config goes in as a file, copied into the
+    // container before it starts. Copied, not bind-mounted: in CI the
+    // Docker daemon is the job's dind sidecar, which can't see this
+    // container's files, so a mount would give Garage an empty directory
+    // and its default ports.
     let config = std::env::temp_dir().join("hod-test-garage.toml");
-    let write_config = || {
+    let copy_config = || {
         let rpc = GARAGE_PORT + 1;
         let text = format!(
             r#"metadata_dir = "/var/lib/garage/meta"
@@ -117,26 +119,26 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
 "#,
             secret = "0".repeat(63) + "1",
         );
-        std::fs::write(&config, text).map_err(|e| format!("writing {}: {e}", config.display()))
+        std::fs::write(&config, text).map_err(|e| format!("writing {}: {e}", config.display()))?;
+        let from = config.display().to_string();
+        let to = format!("{GARAGE_CONTAINER}:/etc/garage.toml");
+        docker(["cp", from.as_str(), to.as_str()]).map(drop)
     };
     match shared_container(GARAGE_CONTAINER, GARAGE_IMAGE, GARAGE_IMAGE_LABEL) {
         Container::Running => Ok(()),
         Container::Stopped => {
-            write_config()?;
+            copy_config()?;
             docker(["start", GARAGE_CONTAINER]).map(drop)
         }
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
         Container::Missing => {
-            write_config()?;
             let label = format!("{GARAGE_IMAGE_LABEL}={GARAGE_IMAGE}");
             let access_key = format!("GARAGE_DEFAULT_ACCESS_KEY={ACCESS_KEY}");
             let secret_key = format!("GARAGE_DEFAULT_SECRET_KEY={SECRET_KEY}");
             let bucket = format!("GARAGE_DEFAULT_BUCKET={GARAGE_BUCKET}");
-            let mount = format!("{}:/etc/garage.toml:ro", config.display());
             docker([
-                "run",
-                "--detach",
+                "create",
                 "--name",
                 GARAGE_CONTAINER,
                 "--label",
@@ -151,15 +153,14 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
                 &secret_key,
                 "--env",
                 &bucket,
-                "-v",
-                &mount,
                 GARAGE_IMAGE,
                 "/garage",
                 "server",
                 "--single-node",
                 "--default-bucket",
-            ])
-            .map(drop)
+            ])?;
+            copy_config()?;
+            docker(["start", GARAGE_CONTAINER]).map(drop)
         }
     }
 }
