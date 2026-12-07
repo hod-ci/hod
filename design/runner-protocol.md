@@ -192,7 +192,7 @@ Scopes live inside an org and project ([ADR-0011](adr/0011-multi-org.md)). Reten
 
 - `CompleteJob` carries the outcome, the reason, the files manifest, the output values (only on success) and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The **outcome** (`JobOutcome`) is `SUCCESS`, or the reason code of why not, which decides whether the job ends as a `failure` (the pipeline's fault), an `error` (Hod's or the infrastructure's), `timed_out` or `cancelled`:
-  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `BAD_OUTPUT`, `OUTPUT_CONFLICT`, `SECRET`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
+  - from the engine: `SCRIPT`, `OOM`, `MISSING_OUTPUT`, `BAD_OUTPUT`, `OUTPUT_CONFLICT`, `SECRET`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
   - from the supervisor: `CHECKOUT` and `RUNNER_ERROR` (the job process died without a result), both errors;
   - `UNSPECIFIED` is refused with `INVALID_ARGUMENT`.
 

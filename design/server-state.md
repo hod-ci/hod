@@ -100,6 +100,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | Code | Result | Set by |
 |---|---|---|
 | `script` | failure | engine: a step failed |
+| `oom` | failure | engine: a step failed after the kernel's OOM killer killed a process of the job, in any of its containers (execution.md, section 1) |
 | `missing_output` | failure | engine: a declared file or output doesn't exist |
 | `bad_output` | failure | engine: an output isn't of its declared type, or is over 16 KiB (64 KiB per job) |
 | `secret` | failure | the server, at assignment: a granted secret isn't set, its rule doesn't release it to the run, or the run is a fork's; engine: a granted secret has no value (`hod local run`) |

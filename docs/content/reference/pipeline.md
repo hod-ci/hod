@@ -66,7 +66,7 @@ A job with `uses` takes only `uses`, `with`, `needs`, `if`, `matrix` and `secret
 | `key_files` | `cache` | list of globs | | Files whose contents make the key |
 | `group` | `concurrency` | template | (required) | The group's name |
 | `policy` | `concurrency` | `buffer_all`, `buffer_one`, `skip`, `cancel_other`, `allow` | `buffer_all` | What a new member does when the group is busy |
-| `when` | `retry` | list of `failure`, `timeout`, `error` | all three | Which endings the rule retries |
+| `when` | `retry` | list of `failure`, `timeout`, `error`, `oom` | all of them | Which endings the rule retries |
 | `exit_codes` | `retry`, `allow_failure` | list of ints | | Only failures of a step that exited with one of these |
 | `max` | `retry` | int | `2` | More attempts this rule allows, at most 10 |
 

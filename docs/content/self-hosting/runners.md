@@ -46,3 +46,12 @@ HOD_RUNNER_TOKEN=<unprotected token> hod runner start --server https://ci.exampl
 - **Gateway guards and `br_netfilter`.** A job behind a gateway guard, such as `hod/egress-guard`, reaches the network only through the guard. That doesn't work when iptables filters bridged traffic on the Docker host (the `br_netfilter` module with `net.bridge.bridge-nf-call-iptables = 1`, which Debian's `docker.io` package turns on): Docker drops the job's packets before they reach the guard. Such jobs then fail with a `setup` error. Turn the setting off with `sysctl -w net.bridge.bridge-nf-call-iptables=0`. To keep it after a reboot, put `net.bridge.bridge-nf-call-iptables = 0` in a file in `/etc/sysctl.d`, and `br_netfilter` in a file in `/etc/modules-load.d`: the setting only exists once the module is loaded, and Docker loads it after the sysctl files are applied. Job daemons (`docker: true`) turn it off for themselves.
 - **Lost jobs.** If a runner crashes or loses its network, its job goes back to the queue once its lease expires (about a minute), up to three attempts.
 - **Host jobs and secrets.** Jobs that run on the host (macOS and Windows runners, `runs-on: [macos]` without an image) share the runner's OS user. A host job that has secrets runs alone on its runner, whatever its `--slots`. A host job without secrets can still run beside a Docker job that has some and reach its container through Docker: if that matters, keep host jobs on runners of their own (`--labels`).
+
+## Memory
+
+Hod doesn't limit how much memory a job uses: the jobs on a runner (`--slots`, 1 by default) share the machine's memory. When it runs out, the kernel kills a process, and the job fails with reason `oom` ([Out of memory](../pipelines/failures.md#out-of-memory)).
+
+- **Size the machine for its slots.** Give a runner enough memory for `--slots` of its biggest jobs at once, with their services and Docker daemons. Builds that run many compilers in parallel take several GiB each: a Rust workspace build can use 4 GiB or more.
+- **Swap.** With swap, a job that needs more memory than is free slows down instead of being killed. Add a few GiB on runners with little memory.
+- **Fewer slots, or labels.** If jobs keep running out of memory, run fewer at once on that runner, or give memory-hungry jobs runners of their own (`--labels`, `runs-on:`).
+- **What is detected.** Hod reads the kernel's count of killed processes from each container's cgroup (`memory.events`), so it needs cgroup v2. Jobs that run on the host aren't covered.
