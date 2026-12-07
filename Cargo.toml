@@ -121,8 +121,8 @@ rustls-pki-types = "1.16.0"
 secrecy = { version = "0.10.3", features = ["serde"] }
 # Schedules (hod-server): cron expressions, read in IANA time zones through
 # jiff, whose time zone database is built in so slim images work too.
-croner = { version = "4.0.3", default-features = false, features = ["jiff"] }
-jiff = { version = "0.2.39", features = ["tzdb-bundle-always"] }
+croner = { version = "5.0.1", default-features = false, features = ["jiff"] }
+jiff = { version = "1.1.0", features = ["tzdb-bundle-always"] }
 # event.semver (hod-pipeline): strict semver.org parsing.
 semver = "1.0.28"
 serde = { version = "1", features = ["derive"] }

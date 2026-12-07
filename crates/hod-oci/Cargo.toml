@@ -31,7 +31,7 @@ serde_json.workspace = true
 sha2.workspace = true
 # Keyless signatures and transparency-log entries. No TUF: the trusted root
 # is the one built into the crate.
-sigstore-verify = { version = "0.17.0", default-features = false, features = ["aws-lc-rs"] }
+sigstore-verify = { version = "0.18.0", default-features = false, features = ["aws-lc-rs"] }
 tar.workspace = true
 thiserror.workspace = true
 

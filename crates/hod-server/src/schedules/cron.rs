@@ -89,7 +89,7 @@ impl Spec {
     /// The first fire time after `after`, if there is one.
     pub fn next_after(&self, after: OffsetDateTime) -> Option<OffsetDateTime> {
         let ts = Timestamp::from_nanosecond(after.unix_timestamp_nanos()).ok()?;
-        let zoned = ts.to_zoned(self.tz.clone());
+        let zoned = ts.to_zoned_datetime(self.tz.clone());
         let next = self.cron.find_next_occurrence(&zoned, false).ok()?;
         OffsetDateTime::from_unix_timestamp_nanos(next.timestamp().as_nanosecond()).ok()
     }
@@ -97,7 +97,7 @@ impl Spec {
     /// The last fire time at or before `at`, if there is one.
     pub fn latest_at_or_before(&self, at: OffsetDateTime) -> Option<OffsetDateTime> {
         let ts = Timestamp::from_nanosecond(at.unix_timestamp_nanos()).ok()?;
-        let zoned = ts.to_zoned(self.tz.clone());
+        let zoned = ts.to_zoned_datetime(self.tz.clone());
         let prev = self.cron.find_previous_occurrence(&zoned, true).ok()?;
         OffsetDateTime::from_unix_timestamp_nanos(prev.timestamp().as_nanosecond()).ok()
     }
