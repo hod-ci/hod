@@ -440,11 +440,14 @@ jobs:
           - {name: HOD_REGISTRY_AUTH, env: HOD_REGISTRY_AUTH}
 
   # The image app.hod.sh runs, from the repository's Dockerfile (the one
-  # self-hosters build), once everything else on main passes. It pushes
-  # ghcr.io/hod-ci/hod:<sha12>, then moves :edge to it, so :edge is the
-  # latest green main. The infra repository's updater, on a timer on the
-  # server, follows :edge: it deploys a new image, checks /readyz, and
-  # rolls back to the previous image if that fails.
+  # self-hosters build), once build (and the jobs it needs) passes on main.
+  # It pushes ghcr.io/hod-ci/hod:<sha12>, then moves :edge to it while the
+  # commit is still main's tip: the group runs image jobs in the order they
+  # arrive, not in commit order, so an older commit's job can run after a
+  # newer one's, and it mustn't move :edge back. The infra repository's
+  # updater, on a timer on the server, follows :edge: it deploys a new
+  # image, checks /readyz, and rolls back to the previous image if that
+  # fails.
   # GHCR_TOKEN is a classic GitHub token with write:packages only (ghcr.io
   # takes no other kind outside GitHub Actions), with a rule limiting it to
   # main on the server. It's granted to the push step only, the last one, so
@@ -474,7 +477,12 @@ jobs:
           tag=$(printf %.12s "$HOD_SHA")
           docker login ghcr.io -u itayporezky --password-stdin < "$HOD_SECRETS/GHCR_TOKEN"
           docker push "$REPO:$tag"
-          docker tag "$REPO:$tag" "$REPO:edge"
-          docker push "$REPO:edge"
+          main=$(wget -qO- --header 'Accept: application/vnd.github.sha' https://api.github.com/repos/hod-ci/hod/commits/main)
+          if [ "$main" = "$HOD_SHA" ]; then
+            docker tag "$REPO:$tag" "$REPO:edge"
+            docker push "$REPO:edge"
+          else
+            echo "main is at $main now, not $HOD_SHA: :edge stays where it is"
+          fi
           docker logout ghcr.io
         secrets: [GHCR_TOKEN]
