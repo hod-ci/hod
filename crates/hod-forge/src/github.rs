@@ -72,6 +72,24 @@ pub struct AppOwner {
     pub organization: bool,
 }
 
+/// The App as `GET /app` describes it.
+#[derive(Deserialize)]
+struct AppInfo {
+    slug: String,
+    owner: Option<AppInfoOwner>,
+}
+
+/// The App's owner, as `GET /app` describes it.
+#[derive(Deserialize)]
+struct AppInfoOwner {
+    #[serde(default)]
+    login: String,
+    #[serde(default)]
+    id: u64,
+    #[serde(default, rename = "type")]
+    kind: String,
+}
+
 /// An installation token and when it expires.
 #[derive(Clone)]
 struct Token {
@@ -175,32 +193,24 @@ impl GitHub {
         format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig))
     }
 
-    /// Who owns the App (`GET /app`): the GitHub org or user it was
-    /// created under.
-    pub async fn app_owner(&self) -> Result<AppOwner, StatusError> {
-        #[derive(Deserialize)]
-        struct Owner {
-            login: String,
-            #[serde(default)]
-            id: u64,
-            #[serde(default, rename = "type")]
-            kind: String,
-        }
-        #[derive(Deserialize)]
-        struct App {
-            slug: String,
-            owner: Option<Owner>,
-        }
+    /// The App (`GET /app`), with the App's JWT.
+    async fn app(&self) -> Result<AppInfo, StatusError> {
         let r = self
             .request(reqwest::Method::GET, "/app", &self.jwt())
             .send()
             .await
             .map_err(|e| network(&self.api, e))?;
-        let app: App = ok(r, "checking the GitHub App (are its ID and key right?)")
+        ok(r, "checking the GitHub App (are its ID and key right?)")
             .await?
             .json()
             .await
-            .map_err(|e| bad_answer("an App", e))?;
+            .map_err(|e| bad_answer("an App", e))
+    }
+
+    /// Who owns the App (`GET /app`): the GitHub org or user it was
+    /// created under.
+    pub async fn app_owner(&self) -> Result<AppOwner, StatusError> {
+        let app = self.app().await?;
         let owner = app.owner.ok_or_else(|| StatusError {
             retryable: false,
             message: format!("GitHub didn't say who owns the App {}", app.slug),
@@ -683,10 +693,10 @@ impl Forge for GitHub {
 
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>> {
         Box::pin(async move {
-            let owner = self.app_owner().await?;
+            let app = self.app().await?;
             Ok(ForgeInfo {
-                version: format!("App {}", owner.slug),
-                user: owner.login,
+                version: format!("App {}", app.slug),
+                user: app.owner.map(|o| o.login).unwrap_or_default(),
             })
         })
     }

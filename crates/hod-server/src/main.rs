@@ -269,7 +269,6 @@ fn init_tracing() {
     }
 }
 
-/// Completes on Ctrl-C or SIGTERM.
 /// Seeds the org with the default role rule from the GitHub App's owner
 /// (design/auth.md, section 5), if it has never had a rule. GitHub being
 /// slow or down doesn't stop the server: it tries again at the next start.
@@ -289,6 +288,7 @@ async fn seed_default_rule(app: &App, github: &hod_forge::GitHubApp) {
     );
 }
 
+/// Completes on Ctrl-C or SIGTERM.
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;

@@ -43,6 +43,13 @@ pub async fn seed(app: &App, github: &GitHub) -> Result<Option<String>, Error> {
         return Ok(None);
     }
     let owner = github.app_owner().await?;
+    if !owner.organization && owner.id == 0 {
+        return Err(format!(
+            "GitHub didn't give the ID of {}, who owns the App",
+            owner.login
+        )
+        .into());
+    }
     let rule = rule_for(issuer, &owner);
     super::rule::check(&rule)
         .await
@@ -51,12 +58,21 @@ pub async fn seed(app: &App, github: &GitHub) -> Result<Option<String>, Error> {
         return Ok(None);
     }
     tracing::info!(github = %owner.login, %rule, "set the default role rule from GitHub");
-    if owner.organization && !github.installed_on_org(&owner.login).await? {
-        tracing::warn!(
-            github = %owner.login,
-            "the GitHub App isn't installed on its own org: install it there, or sign-in can't \
-             see who is a member"
-        );
+    // The rule is set: a failure from here on is only logged.
+    if owner.organization {
+        match github.installed_on_org(&owner.login).await {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!(
+                github = %owner.login,
+                "the GitHub App isn't installed on its own org: install it there, or sign-in \
+                 can't see who is a member"
+            ),
+            Err(e) => tracing::warn!(
+                github = %owner.login,
+                error = %e,
+                "couldn't check that the GitHub App is installed on its own org"
+            ),
+        }
     }
     Ok(Some(rule))
 }
