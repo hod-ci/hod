@@ -850,6 +850,62 @@ async fn old_test_databases_are_pruned() {
 }
 
 #[tokio::test]
+async fn a_test_database_is_dropped_once_its_owner_is_gone() {
+    use std::time::{Duration, Instant, SystemTime};
+
+    use hod_store::testing::{OWNER_NS, PRUNE_AFTER, owner_key, prune_databases};
+    use sqlx::Connection;
+    use uuid::Uuid;
+
+    let Some(admin) = hod_store::testing::admin_url() else {
+        return;
+    };
+    let name = format!("hod_tdb_{}", Uuid::now_v7().simple());
+    let key = owner_key(&name).unwrap();
+    // The owner: another process, as far as Postgres can tell.
+    let mut owner = sqlx::PgConnection::connect(&admin).await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1, $2)")
+        .bind(OWNER_NS)
+        .bind(key)
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    let mut conn = sqlx::PgConnection::connect(&admin).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let exists = async |conn: &mut sqlx::PgConnection| {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)")
+            .bind(&name)
+            .fetch_one(conn)
+            .await
+            .unwrap()
+    };
+    // The usual age rule for older code's databases, which another tree's
+    // tests may be using: it plays no part in this one's.
+    let before = SystemTime::now() - PRUNE_AFTER;
+
+    prune_databases(&admin, before).await;
+    assert!(exists(&mut conn).await, "a held database is kept");
+
+    // Postgres releases the lock once it notices the closed connection.
+    owner.close().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        prune_databases(&admin, before).await;
+        if !exists(&mut conn).await {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "a database without an owner is dropped"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
 async fn advisory_locks_are_held_by_one_holder_until_released_or_dropped() {
     let Some(store) = database().await else {
         return;

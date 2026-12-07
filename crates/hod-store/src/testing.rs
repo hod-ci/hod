@@ -14,14 +14,22 @@
 //! and `full_page_writes` off: a test database never needs to survive a
 //! crash (design/testing.md, section 4).
 //!
-//! Databases are never dropped by the test that made them. Instead, the first
-//! database a test process creates also drops every `hod_test_*` database
-//! older than [`PRUNE_AFTER`] (the name's UUIDv7 holds its creation time),
-//! unless another process is pruning at that moment: nextest runs every test
-//! in its own process, and a run's first tests would otherwise all drop the
-//! same databases at once. Postgres keeps statistics for every relation in
-//! shared memory, so thousands of leftover databases fill the container's
-//! `/dev/shm` and crash it.
+//! Databases are never dropped by the test that made them: a test can panic
+//! or be killed first. Instead, a test process holds an advisory lock for
+//! every database it makes (`hod_tdb_*`), on a connection of its own that
+//! lives as long as the process, and the first database a test process
+//! creates also drops every database whose lock is free: its process is
+//! gone. nextest runs every test in its own process, so a test's database
+//! goes soon after the test ends, even when it fails. Only one process
+//! prunes at a time: a run's first tests would otherwise all drop the same
+//! databases at once. Each test database is about 10 MB on disk, and
+//! Postgres keeps statistics for every relation in shared memory, so
+//! leftover databases fill the disk under cargo-mutants (a run of the suite
+//! per mutant) and the container's `/dev/shm`.
+//!
+//! Older code named its databases `hod_test_*` and held no lock: those are
+//! dropped once they are older than [`PRUNE_AFTER`] (the name's UUIDv7 holds
+//! its creation time).
 //!
 //! With `HOD_DOCKER_NETWORK=host`, the container uses the host's network on
 //! port 54330 instead of a published port, for machines where Docker's
@@ -53,10 +61,18 @@ const IMAGE: &str = "postgres:18";
 const PASSWORD: &str = "hod-test";
 /// The container's port with `HOD_DOCKER_NETWORK=host`.
 const HOST_PORT: u16 = 54330;
-/// Test databases older than this are dropped. No test runs this long, so
-/// a database still in use, by this process or another, is never dropped.
+/// Test databases from older code (`hod_test_*`, no lock) older than this
+/// are dropped. No test runs this long, so a database still in use is never
+/// dropped.
 pub const PRUNE_AFTER: Duration = Duration::from_secs(30 * 60);
+/// Names of test databases from older code.
 const PREFIX: &str = "hod_test_";
+/// Names of test databases whose process holds a lock for them. Unlike
+/// [`PREFIX`], older code's prune leaves them alone.
+const OWNED_PREFIX: &str = "hod_tdb_";
+/// The first key of the two-key advisory locks that keep test databases:
+/// the second is [`owner_key`] of the database's name.
+pub const OWNER_NS: i32 = 0x686f_6474; // "hodt"
 /// Templates are named this and a hash of the migrations.
 const TEMPLATE_PREFIX: &str = "hod_tmpl_";
 /// The container's settings, in its `sh.hod.test.config` label. A
@@ -83,7 +99,7 @@ pub async fn database_with_clock(clock: crate::Clock) -> Option<Store> {
     let mut conn = connect_retrying(&admin).await;
     prune_once(&mut conn).await;
     let template = template(&mut conn, &admin).await;
-    let name = format!("{PREFIX}{}", Uuid::now_v7().simple());
+    let name = owned_name(&admin).await;
     // Both names are ours (a prefix and hex), so formatting them into SQL is
     // safe.
     sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -194,6 +210,66 @@ fn admin_or_skip() -> Option<String> {
     Some(admin)
 }
 
+/// A name for a new test database, whose lock this process already holds:
+/// the database is never without an owner.
+async fn owned_name(admin: &str) -> String {
+    let name = format!("{OWNED_PREFIX}{}", Uuid::now_v7().simple());
+    let key = owner_key(&name).unwrap();
+    let (done, locked) = tokio::sync::oneshot::channel();
+    owner(admin)
+        .send((key, done))
+        .expect("the test database owner stopped");
+    locked.await.expect("the test database owner stopped");
+    name
+}
+
+/// The second key of the lock that keeps the test database `name` (the
+/// first is [`OWNER_NS`]): the last 4 bytes of its UUID, which are random.
+/// `None` for a name that isn't a test database's.
+pub fn owner_key(name: &str) -> Option<i32> {
+    let id = Uuid::try_parse(name.strip_prefix(OWNED_PREFIX)?).ok()?;
+    let b = id.as_bytes();
+    Some(i32::from_be_bytes([b[12], b[13], b[14], b[15]]))
+}
+
+/// The process's owner of test databases: a thread with a connection of its
+/// own, which takes a lock for each key sent to it, answers on the
+/// channel, and keeps the locks until the process exits. It has its own
+/// runtime: under `cargo test` each test's runtime ends with the test.
+fn owner(admin: &str) -> &'static std::sync::mpsc::Sender<(i32, tokio::sync::oneshot::Sender<()>)> {
+    static OWNER: std::sync::OnceLock<
+        std::sync::mpsc::Sender<(i32, tokio::sync::oneshot::Sender<()>)>,
+    > = std::sync::OnceLock::new();
+    OWNER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(i32, tokio::sync::oneshot::Sender<()>)>();
+        let admin = admin.to_string();
+        std::thread::Builder::new()
+            .name("hod-test-db-owner".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async move {
+                    let mut conn = connect_retrying(&admin).await;
+                    // Nothing else runs on this runtime: waiting for the
+                    // next key blocks nothing.
+                    while let Ok((key, done)) = rx.recv() {
+                        sqlx::query("SELECT pg_advisory_lock($1, $2)")
+                            .bind(OWNER_NS)
+                            .bind(key)
+                            .execute(&mut conn)
+                            .await
+                            .expect("locking a test database");
+                        let _ = done.send(());
+                    }
+                });
+            })
+            .expect("starting the test database owner");
+        tx
+    })
+}
+
 /// Prunes old databases, once per process, unless another process is
 /// pruning right now.
 async fn prune_once(conn: &mut PgConnection) {
@@ -219,7 +295,7 @@ async fn empty_database() -> Option<Store> {
     let admin = admin_or_skip()?;
     let mut conn = connect_retrying(&admin).await;
     prune_once(&mut conn).await;
-    let name = format!("{PREFIX}{}", Uuid::now_v7().simple());
+    let name = owned_name(&admin).await;
     // The name is ours (a UUID), so formatting it into SQL is safe.
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mut conn)
@@ -242,45 +318,73 @@ pub fn admin_url() -> Option<String> {
     }
 }
 
-/// Drops the test databases created before `before` (by the time in their
-/// name) on the Postgres at `admin_url`, and returns how many it dropped.
+/// Drops the test databases no process holds a lock for, and those from
+/// older code created before `before` (by the time in their name), on the
+/// Postgres at `admin_url`; returns how many it dropped.
 pub async fn prune_databases(admin_url: &str, before: SystemTime) -> usize {
     let mut conn = connect_retrying(admin_url).await;
     prune(&mut conn, before).await
 }
 
 async fn prune(conn: &mut PgConnection, before: SystemTime) -> usize {
-    let names: Vec<String> =
-        match sqlx::query_scalar("SELECT datname FROM pg_database WHERE starts_with(datname, $1)")
-            .bind(PREFIX)
-            .fetch_all(&mut *conn)
-            .await
-        {
-            Ok(names) => names,
-            Err(e) => {
-                eprintln!("listing old test databases: {e}");
-                return 0;
-            }
-        };
+    let names: Vec<String> = match sqlx::query_scalar(
+        "SELECT datname FROM pg_database
+         WHERE starts_with(datname, $1) OR starts_with(datname, $2)",
+    )
+    .bind(PREFIX)
+    .bind(OWNED_PREFIX)
+    .fetch_all(&mut *conn)
+    .await
+    {
+        Ok(names) => names,
+        Err(e) => {
+            eprintln!("listing old test databases: {e}");
+            return 0;
+        }
+    };
+    // Listed after the databases: a database made since has its lock
+    // already, so it is either not listed or held.
+    let held: std::collections::HashSet<i64> = match sqlx::query_scalar(
+        "SELECT objid::int8 FROM pg_locks
+         WHERE locktype = 'advisory' AND classid::int8 = $1 AND objsubid = 2 AND granted",
+    )
+    .bind(i64::from(OWNER_NS))
+    .fetch_all(&mut *conn)
+    .await
+    {
+        Ok(keys) => keys.into_iter().collect(),
+        Err(e) => {
+            eprintln!("listing test database locks: {e}");
+            return 0;
+        }
+    };
     let before = before
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
     let mut dropped = prune_templates(conn, before).await;
     for name in names {
-        // Only names that parse as a UUIDv7 are ours; anything else is left alone.
-        let Some(created) = name
-            .strip_prefix(PREFIX)
-            .and_then(|id| Uuid::try_parse(id).ok())
-            .and_then(|id| id.get_timestamp())
-            .map(|t| {
-                let (secs, nanos) = t.to_unix();
-                Duration::new(secs, nanos)
-            })
-        else {
-            continue;
-        };
-        if created >= before {
-            continue;
+        if let Some(key) = owner_key(&name) {
+            // pg_locks shows the key as an oid: its bits, unsigned.
+            if held.contains(&i64::from(key as u32)) {
+                continue;
+            }
+        } else {
+            // Older code's: dropped by age. Only names that parse as a
+            // UUIDv7 are ours; anything else is left alone.
+            let Some(created) = name
+                .strip_prefix(PREFIX)
+                .and_then(|id| Uuid::try_parse(id).ok())
+                .and_then(|id| id.get_timestamp())
+                .map(|t| {
+                    let (secs, nanos) = t.to_unix();
+                    Duration::new(secs, nanos)
+                })
+            else {
+                continue;
+            };
+            if created >= before {
+                continue;
+            }
         }
         // Formatting the name into SQL is safe: it is the prefix and a UUID.
         // Another process may be dropping the same database: then this
