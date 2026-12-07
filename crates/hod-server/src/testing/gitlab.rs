@@ -181,22 +181,58 @@ impl GitLabServer {
     }
 
     /// Adds a webhook to the project `owner/name` for push, tag push and
-    /// merge request events, with a secret token and a signing token.
-    pub async fn add_webhook(&self, project: &str, url: &str, secret: &str, signing_token: &str) {
-        self.api(
-            reqwest::Method::POST,
-            &format!("/projects/{}/hooks", encode(project)),
-            Some(serde_json::json!({
-                "url": url,
-                "token": secret,
-                "signing_token": signing_token,
-                "push_events": true,
-                "tag_push_events": true,
-                "merge_requests_events": true,
-                "enable_ssl_verification": false,
-            })),
-        )
-        .await;
+    /// merge request events, with a secret token and a signing token;
+    /// returns the webhook's ID.
+    pub async fn add_webhook(
+        &self,
+        project: &str,
+        url: &str,
+        secret: &str,
+        signing_token: &str,
+    ) -> i64 {
+        let hook = self
+            .api(
+                reqwest::Method::POST,
+                &format!("/projects/{}/hooks", encode(project)),
+                Some(serde_json::json!({
+                    "url": url,
+                    "token": secret,
+                    "signing_token": signing_token,
+                    "push_events": true,
+                    "tag_push_events": true,
+                    "merge_requests_events": true,
+                    "enable_ssl_verification": false,
+                })),
+            )
+            .await;
+        hook["id"].as_i64().unwrap()
+    }
+
+    /// The events the webhook `hook` of the project `owner/name` sent in
+    /// the past week, in no particular order (GitLab 17.3 and later). Each
+    /// has `trigger` (`push_hooks`, `merge_request_hooks`, ...),
+    /// `request_data` (the payload) and `response_status`.
+    pub async fn hook_events(&self, project: &str, hook: i64) -> Vec<serde_json::Value> {
+        let mut events = Vec::new();
+        for page in 1.. {
+            // GitLab refuses pages over 20 here.
+            let list = self
+                .api(
+                    reqwest::Method::GET,
+                    &format!(
+                        "/projects/{}/hooks/{hook}/events?per_page=20&page={page}",
+                        encode(project)
+                    ),
+                    None,
+                )
+                .await;
+            let list = list.as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                break;
+            }
+            events.extend(list);
+        }
+        events
     }
 
     /// Pushes `refspec` from the local repository `repo` to `url` as

@@ -61,6 +61,8 @@ struct E2e {
     gitlab: GitLabServer,
     /// `owner/app`.
     project: String,
+    /// The ID of its webhook to the test server.
+    hook: i64,
     repo: GitRepo,
     clone_url: String,
     http: reqwest::Client,
@@ -90,7 +92,7 @@ async fn e2e(name: &str) -> Option<E2e> {
     .await?;
     let clone_url = gitlab.create_project("app").await;
     let project = format!("{}/app", gitlab.owner);
-    gitlab
+    let hook = gitlab
         .add_webhook(
             &project,
             &format!("{}/api/v1/orgs/acme/webhooks/gitlab", s.url),
@@ -108,6 +110,7 @@ async fn e2e(name: &str) -> Option<E2e> {
         s,
         gitlab,
         project,
+        hook,
         repo,
         clone_url,
         http: hod_tls::client(),
@@ -165,6 +168,36 @@ impl E2e {
                 "no processed delivery for {name}: {list:#?}"
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// Waits for GitLab to send a merge request webhook with `action`.
+    /// GitLab sends webhooks from its background job queue, which can lag
+    /// far behind under load: wait for GitLab first, so that [`E2e::next`]'s
+    /// deadline only covers Hod, and a failure says which side was slow.
+    async fn gitlab_sent(&self, action: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5 * 60);
+        loop {
+            let events = self.gitlab.hook_events(&self.project, self.hook).await;
+            if events.iter().any(|e| {
+                e["trigger"] == "merge_request_hooks"
+                    && e["request_data"]["object_attributes"]["action"] == action
+            }) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "GitLab never sent the merge request {action} webhook; it sent: {:#?}",
+                events
+                    .iter()
+                    .map(|e| (
+                        &e["trigger"],
+                        &e["request_data"]["object_attributes"]["action"],
+                        &e["response_status"]
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 
@@ -561,6 +594,7 @@ async fn gitlab_merge_requests_run_and_report_statuses() {
             Some(json!({"state_event": "close"})),
         )
         .await;
+    e.gitlab_sent("close").await;
     let d = e.next("merge-request-closed").await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
 
