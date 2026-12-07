@@ -239,6 +239,61 @@ pub struct ServiceExit {
     pub code: i32,
 }
 
+/// Processes of a job the kernel's OOM killer killed, in one of its
+/// containers ([`JobEnv::oom_kills`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OomKill {
+    /// Where they ran.
+    pub place: OomPlace,
+    /// How many were killed: at least this many if `at_least`.
+    pub processes: u64,
+    /// Docker only said that something was killed (a container without a
+    /// shell to read its counters with): `processes` is 1.
+    pub at_least: bool,
+    /// The container (or one its Docker daemon started) reached a memory
+    /// limit; otherwise the machine, or a cgroup above the container, ran
+    /// out of memory.
+    pub limit: bool,
+}
+
+/// A container of a job, for [`OomKill`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OomPlace {
+    /// The job's container, where its steps run.
+    Job,
+    /// The service of this name.
+    Service(String),
+    /// The job's Docker daemon (`docker: true`), with the containers it
+    /// started.
+    Docker,
+    /// The container of a `runs: container` component, from this image.
+    Component(String),
+}
+
+impl fmt::Display for OomKill {
+    /// For people: `the kernel killed 1 process in the job's container
+    /// because the machine ran out of memory`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = match (self.at_least, self.processes) {
+            (true, _) => "at least 1 process".to_string(),
+            (false, 1) => "1 process".to_string(),
+            (false, n) => format!("{n} processes"),
+        };
+        let place = match &self.place {
+            OomPlace::Job => "the job's container".to_string(),
+            OomPlace::Service(name) => format!("service {name}"),
+            OomPlace::Docker => "the job's Docker daemon or its containers".to_string(),
+            OomPlace::Component(image) => format!("the component container from {image}"),
+        };
+        let why = if self.limit {
+            "it reached a memory limit"
+        } else {
+            "the machine ran out of memory"
+        };
+        write!(f, "the kernel killed {count} in {place} because {why}")
+    }
+}
+
 /// One step to run. Its `Debug` shows `secret_env`'s names, never values.
 #[derive(Clone, Default)]
 pub struct StepSpec {
@@ -435,6 +490,14 @@ pub trait JobEnv: Send {
 
     /// Services that have stopped since the last call, each reported once.
     fn service_exits(&mut self) -> Vec<ServiceExit> {
+        Vec::new()
+    }
+
+    /// Processes of the job the kernel's OOM killer killed since the last
+    /// call, in each of its containers: asked after a step failed, to tell
+    /// a step that ran out of memory. Empty where it can't be told (on the
+    /// host, on cgroup v1).
+    fn oom_kills(&mut self) -> Vec<OomKill> {
         Vec::new()
     }
 

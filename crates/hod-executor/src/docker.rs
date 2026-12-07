@@ -16,11 +16,12 @@ use secrecy::ExposeSecret;
 
 use crate::{
     COMPONENTS, DEFAULT_PATH, Error, ErrorKind, Executor, Exit, IDENTITY, IdentityFiles, JobEnv,
-    JobSpec, Leftover, Masker, OUTPUTS, SECRETS, STEPS, SecretFile, ServiceExit, StepSpec, Stop,
-    WORKSPACE, WRAPPER, join_dir, nothing, parse_stat, stream,
+    JobSpec, Leftover, Masker, OUTPUTS, OomKill, OomPlace, SECRETS, STEPS, SecretFile, ServiceExit,
+    StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing, parse_stat, stream,
 };
 
 mod gateway;
+mod oom;
 mod services;
 
 /// Where a step's shell records its process ID in the container, so a
@@ -854,6 +855,8 @@ impl Docker {
             owner,
             mounts,
             images,
+            oom: oom::Watch::default(),
+            oom_found: Vec::new(),
             finished: false,
         })
     }
@@ -890,6 +893,11 @@ struct Container {
     mounts: Vec<String>,
     /// The components' images and their IDs.
     images: Vec<(String, String)>,
+    /// The OOM counters of the job's containers, as last reported.
+    oom: oom::Watch,
+    /// OOM kills found in containers that are gone (a component's), for
+    /// the next [`JobEnv::oom_kills`].
+    oom_found: Vec<OomKill>,
     finished: bool,
 }
 
@@ -1040,6 +1048,22 @@ impl JobEnv for Container {
         self.docker.service_exits(&mut self.resources.services)
     }
 
+    fn oom_kills(&mut self) -> Vec<OomKill> {
+        let mut found = std::mem::take(&mut self.oom_found);
+        let docker = &self.docker;
+        found.extend(self.oom.check(docker, &self.name, OomPlace::Job));
+        for (svc, container) in &self.resources.services.containers {
+            found.extend(
+                self.oom
+                    .check(docker, container, OomPlace::Service(svc.clone())),
+            );
+        }
+        if let Some(sidecar) = &self.resources.sidecar {
+            found.extend(self.oom.check(docker, sidecar, OomPlace::Docker));
+        }
+        found
+    }
+
     fn guard_exited(&mut self) -> Option<String> {
         let gw = self.resources.gateway.as_mut()?;
         self.docker.gateway_exited(gw)
@@ -1179,6 +1203,8 @@ impl JobEnv for Container {
             owner: self.owner.clone(),
             mounts: Vec::new(),
             images: Vec::new(),
+            oom: oom::Watch::default(),
+            oom_found: Vec::new(),
             // Removed below, without handing the workspace back yet.
             finished: true,
         };
@@ -1191,6 +1217,14 @@ impl JobEnv for Container {
                     .map_err(|e| e.context(format!("placing {path}")))
             })
             .and_then(|()| c.run(step, log));
+        // Its counters go with it.
+        if matches!(exit, Ok(e) if e.code != 0 && !e.timed_out)
+            && let Some(kill) =
+                self.oom
+                    .check(&self.docker, &name, OomPlace::Component(image.to_string()))
+        {
+            self.oom_found.push(kill);
+        }
         let _ = self.docker.output(&["rm", "--force", "--volumes", &name]);
         exit
     }
@@ -1614,6 +1648,7 @@ case "$*" in
   *"{{{{.State.Running}}}}"*) echo true ;;
   "network create"*) echo net-id ;;
   "run --detach"*) echo container-id ;;
+  *"hod-t-job-c1 sh -c p="*) echo oom 0; echo oom_kill 2 ;;
 esac
 exit 0
 "#,
@@ -1695,5 +1730,56 @@ exit 0
             }
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A component's container is removed after its step: what the OOM
+    /// killer killed in it is read before that, and reported with the
+    /// job's (fake daemon: its counters say 2 kills, no limit reached).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_component_steps_oom_kills_are_read_before_its_container_goes() {
+        let dir = std::env::temp_dir().join(format!("hod-fake-oom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = fake_docker(&dir, "hod-step");
+        let job = JobSpec {
+            name: "hod-t-job".into(),
+            image: "alpine".into(),
+            workspace: dir.join("ws"),
+            ..Default::default()
+        };
+        let mut env = d.start(&job, &mut |_| {}).unwrap();
+        let step = StepSpec {
+            index: 1,
+            script: "build".into(),
+            ..Default::default()
+        };
+        let exit = env
+            .run_component("builder:1", false, &[], &step, &mut |_| {})
+            .unwrap();
+        assert_ne!(exit.code, 0);
+        let kills = env.oom_kills();
+        env.finish();
+        assert_eq!(
+            kills,
+            vec![OomKill {
+                place: OomPlace::Component("builder:1".into()),
+                processes: 2,
+                at_least: false,
+                limit: false,
+            }]
+        );
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        let probe = lines
+            .iter()
+            .position(|l| l.starts_with("exec --user 0 hod-t-job-c1 sh -c p="))
+            .expect("its counters are read");
+        let removed = lines
+            .iter()
+            .rposition(|l| *l == "rm --force --volumes hod-t-job-c1")
+            .expect("it is removed");
+        assert!(probe < removed, "{log}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
