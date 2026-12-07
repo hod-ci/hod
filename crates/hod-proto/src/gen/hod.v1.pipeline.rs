@@ -7788,9 +7788,9 @@ pub struct StepSecret {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub env: ::buffa::alloc::string::String,
-    /// The file's name in $HOD_SECRETS; empty means `name`. A template's
-    /// grants keep the template's own name here when the caller maps them to
-    /// one of its secrets.
+    /// The file's name in $HOD_SECRETS; empty means `name`. A grant's `as:`,
+    /// or, for a template's grant its caller maps to one of its secrets, the
+    /// template's own name.
     ///
     /// Field 3: `file`
     #[serde(

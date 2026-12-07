@@ -501,9 +501,9 @@ message StepSecret {
   string name = 1;
   // An environment variable the value is also put in. Empty: file only.
   string env = 2;
-  // The file's name in $HOD_SECRETS; empty means `name`. A template's
-  // grants keep the template's own name here when the caller maps them to
-  // one of its secrets.
+  // The file's name in $HOD_SECRETS; empty means `name`. A grant's `as:`,
+  // or, for a template's grant its caller maps to one of its secrets, the
+  // template's own name.
   string file = 3;
 }
 

@@ -12513,9 +12513,9 @@ pub struct StepSecretView<'a> {
     ///
     /// Field 2: `env`
     pub env: &'a str,
-    /// The file's name in $HOD_SECRETS; empty means `name`. A template's
-    /// grants keep the template's own name here when the caller maps them to
-    /// one of its secrets.
+    /// The file's name in $HOD_SECRETS; empty means `name`. A grant's `as:`,
+    /// or, for a template's grant its caller maps to one of its secrets, the
+    /// template's own name.
     ///
     /// Field 3: `file`
     pub file: &'a str,
@@ -12772,9 +12772,9 @@ impl StepSecretOwnedView {
     pub fn env(&self) -> &'_ str {
         self.0.reborrow().env
     }
-    /// The file's name in $HOD_SECRETS; empty means `name`. A template's
-    /// grants keep the template's own name here when the caller maps them to
-    /// one of its secrets.
+    /// The file's name in $HOD_SECRETS; empty means `name`. A grant's `as:`,
+    /// or, for a template's grant its caller maps to one of its secrets, the
+    /// template's own name.
     ///
     /// Field 3: `file`
     #[must_use]

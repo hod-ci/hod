@@ -2040,7 +2040,8 @@ fn warn_of_leftovers(
             format!("{whose}: {}", commands.join(", "))
         })
         .collect();
-    let names: Vec<&str> = step.secrets.iter().map(|s| s.name.as_str()).collect();
+    // The server's names, as the pipeline grants them, not the `as:` ones.
+    let names: Vec<&str> = step.secret_names.iter().map(String::as_str).collect();
     log(&format!(
         "hod: warning: processes earlier steps left running can read this step's secrets ({}): {}. \
          To keep a secret from them, give the step that needs it a job of its own",

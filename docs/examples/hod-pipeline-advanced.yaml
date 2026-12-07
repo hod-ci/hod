@@ -77,7 +77,7 @@ jobs:
     docker: true
     steps:
       - uses: hod/oci-login@v1          # manifest declares the secret it needs
-        with: { registry: ghcr.io }
+        with: { registry: ghcr.io, username: acme-bot }
         secrets: [{ name: GHCR_TOKEN, as: OCI_PASSWORD }]  # granted to this step only, under the name it reads
       - uses: hod/build-image@v1        # BuildKit + QEMU, layer cache in Hod's cache store
         with:
