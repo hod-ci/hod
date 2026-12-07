@@ -1631,6 +1631,26 @@ jobs:
     );
 }
 
+#[test]
+fn a_grant_with_as_puts_the_secret_under_that_name() {
+    let f = Fixture::new("secrets-as");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  deploy:
+    steps:
+      - run: |
+          test ! -e "$HOD_SECRETS/HOD_T_KEY"
+          echo "file $(cat "$HOD_SECRETS/HOD_T_SEEN")"
+          echo "env $HOD_T_TOKEN"
+        secrets: [{ name: HOD_T_KEY, as: HOD_T_SEEN, env: HOD_T_TOKEN }]
+"#;
+    let (r, logs) = f.run(pipeline, |o| secret(o, "HOD_T_KEY", "s3cret-value"));
+    assert!(r.success(), "{r:#?} {:?}", logs.logs("deploy"));
+    assert_eq!(logs.logs("deploy"), ["file ***", "env ***"]);
+}
+
 /// Tokens that expire in 1.5 s, numbered, so refreshes show.
 struct FakeIdentities(std::sync::atomic::AtomicU32);
 

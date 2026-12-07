@@ -557,8 +557,13 @@ struct StepWork {
     outputs: Vec<(String, String)>,
     /// Extra git config for this step alone ([`Options::step_git_config`]).
     git_config: Vec<(String, String)>,
-    /// The secrets it is granted, with their values ([`Options::secrets`]).
+    /// The secrets it is granted, with their values ([`Options::secrets`]),
+    /// each under the name the step sees it by: a grant's `as:`, or a
+    /// template's name for it.
     secrets: Vec<hod_executor::SecretFile>,
+    /// The server's names for `secrets`, in the same order: what seals and
+    /// exported files are keyed on.
+    secret_names: Vec<String>,
     /// The OIDC identities it is granted ([`Options::identities`]).
     identities: Vec<ir::StepIdentity>,
     /// Its `timeout:`.

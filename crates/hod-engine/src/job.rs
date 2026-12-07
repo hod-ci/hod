@@ -132,7 +132,7 @@ pub(crate) fn prepare(
             .map(|(k, t)| (k.clone(), t.clone()))
             .collect();
         env.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut secrets = Vec::new();
+        let (mut secrets, mut secret_names) = (Vec::new(), Vec::new());
         for g in &step.secrets {
             let Some(value) = ctx.opts.secrets.get(&g.name) else {
                 // A step that won't run doesn't need its secrets.
@@ -150,11 +150,12 @@ pub(crate) fn prepare(
                 ));
             };
             secrets.push(hod_executor::SecretFile {
-                // A template's grant keeps the template's name for its file.
+                // The grant's `as:`, or a template's name for its secret.
                 name: hod_pipeline::secret_file(g).to_string(),
                 value: value.clone(),
                 env: g.env.clone(),
             });
+            secret_names.push(g.name.clone());
         }
         if !step.identities.is_empty() && may_run && ctx.opts.identities.is_none() {
             return Err((
@@ -193,6 +194,7 @@ pub(crate) fn prepare(
                 .cloned()
                 .unwrap_or_default(),
             secrets,
+            secret_names,
             identities: step.identities.clone(),
             timeout: (step.timeout_ms > 0).then(|| Duration::from_millis(step.timeout_ms)),
             allow: step.allow_failure.as_option().cloned(),
@@ -1072,11 +1074,12 @@ impl JobRun<'_> {
         let upstream = self.upstream.as_slice();
         // A step granted a secret sealed to its component gets none of what
         // the pipeline could steer it with (design/components.md, section 8):
-        // only Hod's own variables, its inputs and its grants.
+        // only Hod's own variables, its inputs and its grants. Seals are on
+        // the server's names, not the ones the step sees.
         let sealed = step
-            .secrets
+            .secret_names
             .iter()
-            .any(|g| ctx.opts.sealed.contains(&g.name));
+            .any(|name| ctx.opts.sealed.contains(name));
         // The job's env, then what components exported, then the step's own
         // (the compiler keeps their names apart).
         let mut user_env: Vec<(String, String)> = if sealed {
@@ -1312,9 +1315,9 @@ impl JobRun<'_> {
         // container` component runs in, else in the job's environment.
         let granted: Vec<(&str, &secrecy::SecretString)> = files
             .iter()
-            // Matched on the file's name, which for a template's grant is the
-            // template's name for the secret, as the component knows it.
-            .filter(|(f, _)| step.secrets.iter().any(|g| g.name == f.secret))
+            // Matched on the server's name for the secret, whatever name
+            // each step sees it by (see for_the_server_secret).
+            .filter(|(f, _)| step.secret_names.contains(&f.secret))
             .map(|(f, contents)| (f.path.as_str(), contents))
             .collect();
         let own_container = runs_in_container(step.component.as_ref());
@@ -1346,7 +1349,7 @@ impl JobRun<'_> {
                     .files
                     .iter()
                     .map(|f| match env.take_export_file(&f.name) {
-                        Ok(Some(v)) => Ok((f.clone(), v)),
+                        Ok(Some(v)) => Ok((for_the_server_secret(f, step), v)),
                         Ok(None) => Err(format!(
                             "the component declares the file {} in exports: files, but didn't write $HOD_EXPORT_FILES/{}",
                             f.name, f.name
@@ -1789,6 +1792,20 @@ fn step_outputs(
         ),
         _ => (Beneath::root(outputs_dir), step.outputs.clone(), None),
     }
+}
+
+/// A file a component exported for one of its secrets, tied to the server's
+/// name for that secret instead of the component's: the step that ran it may
+/// have been granted it as `{name: GHCR_TOKEN, as: OCI_PASSWORD}` (or a
+/// template's caller mapped it), and later steps grant GHCR_TOKEN under
+/// names of their own. The compiler checks the step is granted it under the
+/// component's name.
+fn for_the_server_secret(f: &ir::ExportFile, step: &StepWork) -> ir::ExportFile {
+    let mut f = f.clone();
+    if let Some(i) = step.secrets.iter().position(|s| s.name == f.secret) {
+        f.secret.clone_from(&step.secret_names[i]);
+    }
+    f
 }
 
 /// Whether `c` runs in a container of its own.

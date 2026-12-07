@@ -1058,7 +1058,7 @@ jobs:
 
 /// A `runs: container` component keeps its image's PATH: exported PATH
 /// directories are in the job's container. A step granted a sealed secret
-/// gets none of the job's env: or earlier exports either.
+/// gets none of the job's env: or earlier exports either, under any `as:`.
 #[test]
 fn a_container_component_keeps_its_path_and_a_sealed_one_its_env() {
     let x = "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\nexports: {path: true, env: [XV]}\n";
@@ -1068,7 +1068,7 @@ fn a_container_component_keeps_its_path_and_a_sealed_one_its_env() {
     );
     let c_script = "echo \"$HOD_INPUT_TAG path=$PATH xv=$XV leak=$LEAK\"\n";
     let pipeline = format!(
-        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    env: {{LEAK: x}}\n    steps:\n      - uses: ./.hod/components/x\n      - uses: ./.hod/components/c\n        with: {{tag: plain}}\n      - uses: ./.hod/components/c\n        with: {{tag: sealed}}\n        secrets: [TOKEN]\n      - run: echo \"after path=$PATH xv=$XV leak=$LEAK\"\n"
+        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    env: {{LEAK: x}}\n    steps:\n      - uses: ./.hod/components/x\n      - uses: ./.hod/components/c\n        with: {{tag: plain}}\n      - uses: ./.hod/components/c\n        with: {{tag: sealed}}\n        secrets: [TOKEN]\n      - uses: ./.hod/components/c\n        with: {{tag: renamed}}\n        secrets: [{{name: TOKEN, as: C_TOKEN}}]\n      - run: echo \"after path=$PATH xv=$XV leak=$LEAK\"\n"
     );
     let Some((r, logs)) = run_in_docker_files(
         "component-sealed",
@@ -1110,6 +1110,9 @@ fn a_container_component_keeps_its_path_and_a_sealed_one_its_env() {
         "{sealed}"
     );
     assert!(sealed.ends_with("xv= leak="), "{sealed}");
+    // Sealed by the server's name, whatever name the step sees it by.
+    let renamed = line("renamed");
+    assert!(renamed.ends_with("xv= leak="), "{renamed}");
     let after = line("after");
     assert!(after.contains("path=/opt/x/bin:"), "{after}");
     assert!(after.ends_with("xv=1 leak=x"), "{after}");
@@ -1164,6 +1167,97 @@ jobs:
         "the token is masked: {out:?}"
     );
     assert!(out.iter().any(|l| l == "after old"), "{out:?}");
+}
+
+/// A component granted the server's ORG_TOKEN as its TOKEN exports a file
+/// for TOKEN: later steps get it when they're granted ORG_TOKEN, the
+/// server's name, under whatever name they see it by.
+#[test]
+fn an_exported_credential_file_follows_the_servers_name_for_the_secret() {
+    let manifest = "name: auth\nruns: job\nentrypoint: run.sh\nshell: sh\nneeds: {secrets: [TOKEN]}\nexports:\n  files: [{name: rc, path: ~/.testrc, secret: TOKEN}]\n";
+    let script =
+        "printf 'token=%s\\n' \"$(cat \"$HOD_SECRETS/TOKEN\")\" >\"$HOD_EXPORT_FILES/rc\"\n";
+    let pipeline = format!(
+        r#"version: 0
+on: [push]
+jobs:
+  a:
+    image: {IMAGE}
+    steps:
+      - uses: ./.hod/components/auth
+        secrets: [{{name: ORG_TOKEN, as: TOKEN}}]
+      - run: echo "ungranted $(cat ~/.testrc 2>/dev/null || echo none)"
+      - run: echo "granted $(cat ~/.testrc)" && test -e "$HOD_SECRETS/ORG_TOKEN" && test ! -e "$HOD_SECRETS/TOKEN"
+        secrets: [ORG_TOKEN]
+      - run: echo "renamed $(cat ~/.testrc)"
+        secrets: [{{name: ORG_TOKEN, as: OTHER}}]
+"#
+    );
+    let Some((r, logs)) = run_in_docker_files(
+        "component-files-as",
+        &pipeline,
+        false,
+        &[
+            (".hod/components/auth/component.yaml", manifest, false),
+            (".hod/components/auth/run.sh", script, false),
+        ],
+        |o| {
+            o.secrets.insert(
+                "ORG_TOKEN".into(),
+                secrecy::SecretString::from("token-value-1234".to_string()),
+            );
+        },
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    assert!(out.iter().any(|l| l == "ungranted none"), "{out:?}");
+    assert!(out.iter().any(|l| l == "granted ***"), "{out:?}");
+    assert!(out.iter().any(|l| l == "renamed ***"), "{out:?}");
+}
+
+/// The same inside a template whose caller maps its TOKEN to ORG_TOKEN: the
+/// template's later step, granted TOKEN, gets the file.
+#[test]
+fn an_exported_credential_file_reaches_a_templates_later_step() {
+    let manifest = "name: auth\nruns: job\nentrypoint: run.sh\nshell: sh\nneeds: {secrets: [TOKEN]}\nexports:\n  files: [{name: rc, path: ~/.testrc, secret: TOKEN}]\n";
+    let script =
+        "printf 'token=%s\\n' \"$(cat \"$HOD_SECRETS/TOKEN\")\" >\"$HOD_EXPORT_FILES/rc\"\n";
+    let template = format!(
+        r#"name: t
+secrets: [TOKEN]
+jobs:
+  j:
+    image: {IMAGE}
+    secrets: [TOKEN]
+    steps:
+      - uses: ./.hod/components/auth
+      - run: echo "granted $(cat ~/.testrc)"
+"#
+    );
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    uses: ./.hod/components/t\n    secrets: {TOKEN: ORG_TOKEN}\n";
+    let Some((r, logs)) = run_in_docker_files(
+        "component-files-template",
+        pipeline,
+        false,
+        &[
+            (".hod/components/auth/component.yaml", manifest, false),
+            (".hod/components/auth/run.sh", script, false),
+            (".hod/components/t/component.yaml", template.as_str(), false),
+        ],
+        |o| {
+            o.secrets.insert(
+                "ORG_TOKEN".into(),
+                secrecy::SecretString::from("token-value-1234".to_string()),
+            );
+        },
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a/j");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    assert!(out.iter().any(|l| l == "granted ***"), "{out:?}");
 }
 
 /// An exported file that is a link fails the step: it's read as the step
