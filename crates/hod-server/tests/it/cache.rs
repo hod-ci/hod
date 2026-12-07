@@ -36,11 +36,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new(name: &str) -> Option<Fixture> {
-        Fixture::with(name, CacheSettings::default()).await
-    }
-
-    async fn with(name: &str, cache: CacheSettings) -> Option<Fixture> {
-        Fixture::of(name, cache, PIPELINE).await
+        Fixture::of(name, CacheSettings::default(), PIPELINE).await
     }
 
     async fn of(name: &str, cache: CacheSettings, pipeline: &str) -> Option<Fixture> {
@@ -513,11 +509,10 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
 
 #[tokio::test]
 async fn garbage_collection_removes_unused_entries_and_orphaned_blobs() {
-    let cache = CacheSettings {
-        orphan_grace: Duration::ZERO,
-        ..Default::default()
-    };
-    let Some(f) = Fixture::with("cache-gc", cache).await else {
+    // The server keeps its default grace: its own collector runs once at
+    // start, and with no grace it could delete this test's uploads before
+    // they are committed. Only the round below has none.
+    let Some(f) = Fixture::new("cache-gc").await else {
         return;
     };
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -536,7 +531,13 @@ async fn garbage_collection_removes_unused_entries_and_orphaned_blobs() {
     .await
     .unwrap();
 
-    let c = hod_server::cache::collect_once(&f.s.app).await.unwrap();
+    let settings = CacheSettings {
+        orphan_grace: Duration::ZERO,
+        ..f.s.app.cache.clone()
+    };
+    let c = hod_server::cache::collect_once(&f.s.app, &settings)
+        .await
+        .unwrap();
     assert_eq!((c.entries, c.blobs), (1, 2));
     assert!(f.exists(&kept.key).await);
     assert!(!f.exists(&old.key).await);

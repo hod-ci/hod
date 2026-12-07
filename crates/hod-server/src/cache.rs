@@ -341,7 +341,7 @@ pub async fn collect(app: Arc<App>) {
                 continue;
             }
         };
-        match collect_once(&app).await {
+        match collect_once(&app, &app.cache).await {
             Ok(c) if c != Collected::default() => {
                 tracing::info!(
                     entries = c.entries,
@@ -358,9 +358,8 @@ pub async fn collect(app: Arc<App>) {
     }
 }
 
-/// One round of the garbage collector, without the lock.
-pub async fn collect_once(app: &App) -> Result<Collected, crate::Error> {
-    let s = &app.cache;
+/// One round of the garbage collector with settings `s`, without the lock.
+pub async fn collect_once(app: &App, s: &CacheSettings) -> Result<Collected, crate::Error> {
     let entries = app
         .store
         .collect_cache_entries(s.keep_unused, s.scope_limit)
