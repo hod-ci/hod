@@ -10,8 +10,11 @@ use super::{Container, docker, hod_executor_available, shared_container};
 pub const GARAGE_IMAGE: &str = "dxflrs/garage:v2.6.0";
 
 /// The S3 port of the shared test Garage, clear of the other test services;
-/// its RPC port is the next one.
-pub const GARAGE_PORT: u16 = 54348;
+/// its RPC port is the next one. Below Linux's ephemeral range (32768 and
+/// up): Garage starts with the first test that needs it, and in CI the
+/// job's network is shared by everything the tests start, so a port in the
+/// range can already be taken by then (in CI, one was).
+pub const GARAGE_PORT: u16 = 31348;
 const GARAGE_CONTAINER: &str = "hod-test-garage";
 const GARAGE_IMAGE_LABEL: &str = "sh.hod.garage-image";
 /// The bucket the store starts with.
@@ -124,7 +127,10 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
         let to = format!("{GARAGE_CONTAINER}:/etc/garage.toml");
         docker(["cp", from.as_str(), to.as_str()]).map(drop)
     };
-    match shared_container(GARAGE_CONTAINER, GARAGE_IMAGE, GARAGE_IMAGE_LABEL) {
+    // The label names the port too, so a Garage made with another port is
+    // replaced rather than reused.
+    let made_from = format!("{GARAGE_IMAGE} on port {GARAGE_PORT}");
+    match shared_container(GARAGE_CONTAINER, &made_from, GARAGE_IMAGE_LABEL) {
         Container::Running => Ok(()),
         Container::Stopped => {
             copy_config()?;
@@ -133,7 +139,7 @@ api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
         // Another test may create it at the same moment: then this fails
         // on the name, and the container is there anyway.
         Container::Missing => {
-            let label = format!("{GARAGE_IMAGE_LABEL}={GARAGE_IMAGE}");
+            let label = format!("{GARAGE_IMAGE_LABEL}={made_from}");
             let access_key = format!("GARAGE_DEFAULT_ACCESS_KEY={ACCESS_KEY}");
             let secret_key = format!("GARAGE_DEFAULT_SECRET_KEY={SECRET_KEY}");
             let bucket = format!("GARAGE_DEFAULT_BUCKET={GARAGE_BUCKET}");
