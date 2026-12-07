@@ -12,7 +12,6 @@ hod-proto = { path = "crates/hod-proto" }
 hod-runner-proto = { path = "crates/hod-runner-proto" }
 hod-cel = { path = "crates/hod-cel" }
 hod-pipeline = { path = "crates/hod-pipeline" }
-hod = { path = "crates/hod" }
 hod-executor = { path = "crates/hod-executor" }
 hod-engine = { path = "crates/hod-engine" }
 hod-api = { path = "crates/hod-api" }
@@ -74,6 +73,9 @@ getrandom = "0.4"
 # changes between releases.
 gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest", "blob-diff", "dirwalk", "excludes", "index", "revision", "sha1", "worktree-mutation"] }
 globset = "0.4.21"
+# DNS messages, parsed and written (hod-egress-guard); not a resolver: the
+# guard forwards allowed names to its own upstream.
+hickory-proto = { version = "0.26", default-features = false, features = ["std"] }
 hex = "0.4.3"
 # Verifying ID tokens at sign-in (docs/design/auth.md, section 4): on
 # aws-lc-rs, Hod's one crypto library.
@@ -98,7 +100,11 @@ strum = { version = "0.28.0", features = ["derive"] }
 jsonschema = { version = "0.63", default-features = false }
 # Snapshot filters in the test helpers (hod_server::testing::TestContext).
 regex = "1.13.2"
-object_store = { version = "0.14.2", features = ["aws"] }
+# OCI registries (hod-oci). Its reqwest gets no TLS provider of its own:
+# Registry::new installs Hod's provider as the process default
+# (hod_tls::install_default).
+oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
+object_store ={ version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
 # HTTP, the same version gix's transport uses. No TLS provider of its own:
 # every client is made by hod-tls, with its config (KIL-101).
@@ -125,6 +131,9 @@ croner = { version = "5.0.1", default-features = false, features = ["jiff"] }
 jiff = { version = "1.1.0", features = ["tzdb-bundle-always"] }
 # event.semver (hod-pipeline): strict semver.org parsing.
 semver = "1.0.28"
+# Keyless signatures and transparency-log entries (hod-oci). No TUF: the
+# trusted root is the one built into the crate.
+sigstore-verify = { version = "0.18.0", default-features = false, features = ["aws-lc-rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Terminal output to log rows (hod-log): the parser alone, not an emulator.

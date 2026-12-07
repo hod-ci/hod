@@ -20,18 +20,14 @@ futures-util.workspace = true
 globset.workspace = true
 hex.workspace = true
 # The manifest content type header, for oci-client's push_manifest_raw.
-http = "1"
+http.workspace = true
 jiff.workspace = true
-# Registries. Its reqwest (0.13) gets no TLS provider of its own: Registry::new
-# installs Hod's provider as the process default (hod_tls::install_default).
-oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
+oci-client.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# Keyless signatures and transparency-log entries. No TUF: the trusted root
-# is the one built into the crate.
-sigstore-verify = { version = "0.18.0", default-features = false, features = ["aws-lc-rs"] }
+sigstore-verify.workspace = true
 tar.workspace = true
 thiserror.workspace = true
 

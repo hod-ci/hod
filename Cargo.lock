@@ -3045,7 +3045,6 @@ dependencies = [
  "time",
  "tokio",
  "url",
- "wiremock",
  "yaml-rust2",
 ]
 
@@ -3293,7 +3292,6 @@ dependencies = [
  "tar",
  "tokio",
  "tokio-util",
- "url",
  "wiremock",
  "zeroize",
 ]
