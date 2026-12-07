@@ -18,7 +18,7 @@
 use std::fmt;
 
 use croner::Cron;
-use croner::parser::{CronParser, Seconds, Year};
+use croner::parser::{CronParser, FixedTimeRule, Seconds, Year};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use time::OffsetDateTime;
@@ -66,6 +66,9 @@ impl Spec {
         let parsed = CronParser::builder()
             .seconds(Seconds::Disallowed)
             .year(Year::Disallowed)
+            // Lists and ranges of fixed times are fixed-time jobs too, so
+            // `0 1,13 * * *` fires once when clocks fall back (Vixie cron).
+            .fixed_time_rule(FixedTimeRule::NoWildcard)
             .build()
             .parse(&expanded)
             .map_err(|e| format!("cron {cron:?}: {e}"))?;

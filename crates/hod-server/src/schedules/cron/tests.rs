@@ -150,6 +150,31 @@ fn time_zones_and_clock_changes() {
 }
 
 #[test]
+fn fixed_lists_fire_once_when_clocks_fall_back() {
+    // A list of fixed times is fixed-time too: 02:30 fires at the first
+    // of the two, as a single time does (Vixie cron).
+    let fold = spec("30 2,14 * * *", "Europe/Berlin");
+    assert_eq!(
+        fold.next_n(datetime!(2026-10-24 20:00 UTC), 2),
+        [
+            datetime!(2026-10-25 00:30 UTC),
+            datetime!(2026-10-25 13:30 UTC)
+        ]
+    );
+    // A step is an interval: it runs in both passes of the repeated hour.
+    let every = spec("*/30 * * * *", "Europe/Berlin");
+    assert_eq!(
+        every.next_n(datetime!(2026-10-25 00:00 UTC), 4),
+        [
+            datetime!(2026-10-25 00:30 UTC),
+            datetime!(2026-10-25 01:00 UTC),
+            datetime!(2026-10-25 01:30 UTC),
+            datetime!(2026-10-25 02:00 UTC)
+        ]
+    );
+}
+
+#[test]
 fn slots_between() {
     let s = spec("0 * * * *", "UTC");
     let first = datetime!(2026-12-01 01:00 UTC);
