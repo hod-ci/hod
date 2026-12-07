@@ -445,9 +445,11 @@ jobs:
   # latest green main. The infra repository's updater, on a timer on the
   # server, follows :edge: it deploys a new image, checks /readyz, and
   # rolls back to the previous image if that fails.
-  # OCI_PASSWORD is a classic GitHub token with write:packages only, with a
-  # rule limiting it to main on the server. One build at a time (the
-  # runner's memory); a newer push supersedes builds still waiting.
+  # GHCR_TOKEN is a classic GitHub token with write:packages only (ghcr.io
+  # takes no other kind outside GitHub Actions), with a rule limiting it to
+  # main on the server. It's granted to the push step only, the last one, so
+  # the build never sees it. One build at a time (the runner's memory); a
+  # newer push supersedes builds still waiting.
   image:
     needs: [build]
     if: event.type == "push" && event.branch == "main"
@@ -458,9 +460,6 @@ jobs:
       HOD_VERSION: ${{ vars.version }}
       REPO: ghcr.io/hod-ci/hod
     steps:
-      - uses: ./components/oci-login
-        with: {registry: ghcr.io, username: itayporezky}
-        secrets: [OCI_PASSWORD]
       - name: docker build
         run: |
           tag=$(printf %.12s "$HOD_SHA")
@@ -473,7 +472,9 @@ jobs:
       - name: docker push
         run: |
           tag=$(printf %.12s "$HOD_SHA")
+          docker login ghcr.io -u itayporezky --password-stdin < "$HOD_SECRETS/GHCR_TOKEN"
           docker push "$REPO:$tag"
           docker tag "$REPO:$tag" "$REPO:edge"
           docker push "$REPO:edge"
-        secrets: [OCI_PASSWORD]
+          docker logout ghcr.io
+        secrets: [GHCR_TOKEN]
