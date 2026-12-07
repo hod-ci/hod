@@ -1150,6 +1150,9 @@ impl JobEnv for Container {
         step: &StepSpec,
         log: &mut dyn FnMut(&str),
     ) -> Result<Exit, Error> {
+        // Kills an earlier component step left unasked for (its outcome
+        // wasn't a failure: it was stopped) aren't this step's.
+        self.oom_found.clear();
         let user = if root {
             "0:0".to_string()
         } else {

@@ -24,13 +24,15 @@ export function jobDetail(j: Job, now: number): string {
 export const isLive = (j: Job) => j.status !== 'ended'
 
 /** A short note beside a step's name. In a job that ran out of memory
- * (`code` `oom`), the failed step with a reason is the one: its reason says
- * what the kernel killed. */
+ * (`code` `oom`), the step that exited non-zero with a reason is the one:
+ * its reason says what the kernel killed. A step that couldn't run (a bad
+ * `dir:`) also ends `failure` with a reason, but without an exit code. */
 export function stepTag(
-  s: { outcome?: string | null; reason: string },
+  s: { outcome?: string | null; reason: string; exit_code?: number | null },
   code: string | null | undefined,
 ) {
   if (s.outcome === 'cached') return 'cached'
-  if (code === 'oom' && s.outcome === 'failure' && s.reason) return 'out of memory'
+  if (code === 'oom' && s.outcome === 'failure' && s.exit_code != null && s.reason)
+    return 'out of memory'
   return undefined
 }

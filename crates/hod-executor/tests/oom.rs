@@ -73,6 +73,7 @@ fn a_process_killed_in_the_job_container_is_reported_once() {
     assert_ne!(run(&mut env, HOG).code, 0);
     let kills = env.oom_kills();
     env.finish();
+    let _ = std::fs::remove_dir_all(&job.workspace);
     assert_eq!(kills.len(), 1, "{kills:?}");
     let kill = &kills[0];
     assert_eq!(kill.place, OomPlace::Job);
@@ -118,6 +119,7 @@ fn a_process_killed_in_a_service_is_reported_with_its_name() {
     let kills = env.oom_kills();
     assert_eq!(env.oom_kills(), Vec::new(), "each kill is reported once");
     env.finish();
+    let _ = std::fs::remove_dir_all(&job.workspace);
     assert_eq!(
         kills,
         vec![OomKill {

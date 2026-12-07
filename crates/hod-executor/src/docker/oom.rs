@@ -29,9 +29,10 @@ use crate::{OomKill, OomPlace};
 
 /// Prints the `oom` and `oom_kill` lines of the `memory.events` of the
 /// container whose full ID is `$1`, with `sh` builtins only: the cgroup in
-/// `/proc/self/cgroup` named after the ID, else the namespace's root. Exits
-/// 3 without a cgroup v2 entry.
-const PROBE: &str = r#"p=; while IFS= read -r l; do case $l in 0::*) p=${l#0::};; esac; done </proc/self/cgroup; [ -n "$p" ] || exit 3; case $p in *"$1"*) r=${p#*"$1"}; p=${p%%"$1"*}$1${r%%/*};; *) p=;; esac; while read -r k v; do case $k in oom|oom_kill) echo "$k $v";; esac; done <"/sys/fs/cgroup$p/memory.events""#;
+/// `/proc/self/cgroup` named after the ID, else the namespace's root.
+/// Prints `v1` where `/sys/fs/cgroup` isn't a cgroup v2 mount (cgroup v1 or
+/// hybrid), and exits 3 without a cgroup v2 entry.
+const PROBE: &str = r#"p=; [ -e /sys/fs/cgroup/cgroup.controllers ] || { echo v1; exit 0; }; while IFS= read -r l; do case $l in 0::*) p=${l#0::};; esac; done </proc/self/cgroup; [ -n "$p" ] || exit 3; case $p in *"$1"*) r=${p#*"$1"}; p=${p%%"$1"*}$1${r%%/*};; *) p=;; esac; while read -r k v; do case $k in oom|oom_kill) echo "$k $v";; esac; done <"/sys/fs/cgroup$p/memory.events""#;
 
 /// A container's counters, as last read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -109,9 +110,12 @@ impl Docker {
             .output(&[
                 "exec", "--user", "0", container, "sh", "-c", PROBE, "probe", id,
             ])
-            .ok()
-            .and_then(|out| parse(&out));
-        probed.or_else(|| {
+            .ok();
+        // cgroup v1 isn't read, nor is Docker's flag there.
+        if probed.as_deref() == Some("v1") {
+            return None;
+        }
+        probed.and_then(|out| parse(&out)).or_else(|| {
             let killed = killed == "true";
             Some(Events {
                 oom: u64::from(killed && memory != "0"),
