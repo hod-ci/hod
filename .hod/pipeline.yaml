@@ -460,7 +460,10 @@ jobs:
   image:
     needs: [build]
     if: event.type == "push" && event.branch == "main"
-    image: docker:29-cli
+    # docker: true brings the Docker CLI and buildx, so no docker image:
+    # Docker 26 (Debian 13's docker.io, on the CI runner) can't mount Hod's
+    # CLI over one the image already has.
+    image: alpine:3.22
     docker: true
     concurrency: {group: hod-image, policy: buffer_one}
     env:
