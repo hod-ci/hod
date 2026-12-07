@@ -438,3 +438,42 @@ jobs:
         secrets:
           - HOD_COMPONENTS_KEY
           - {name: HOD_REGISTRY_AUTH, env: HOD_REGISTRY_AUTH}
+
+  # The image app.hod.sh runs, from the repository's Dockerfile (the one
+  # self-hosters build), once everything else on main passes. It pushes
+  # ghcr.io/hod-ci/hod:<sha12>, then moves :edge to it, so :edge is the
+  # latest green main. The infra repository's updater, on a timer on the
+  # server, follows :edge: it deploys a new image, checks /readyz, and
+  # rolls back to the previous image if that fails.
+  # OCI_PASSWORD is a classic GitHub token with write:packages only, with a
+  # rule limiting it to main on the server. One build at a time (the
+  # runner's memory); a newer push supersedes builds still waiting.
+  image:
+    needs: [build]
+    if: event.type == "push" && event.branch == "main"
+    image: docker:29-cli
+    docker: true
+    concurrency: {group: hod-image, policy: buffer_one}
+    env:
+      HOD_VERSION: ${{ vars.version }}
+      REPO: ghcr.io/hod-ci/hod
+    steps:
+      - uses: ./components/oci-login
+        with: {registry: ghcr.io, username: itayporezky}
+        secrets: [OCI_PASSWORD]
+      - name: docker build
+        run: |
+          tag=$(printf %.12s "$HOD_SHA")
+          docker build \
+            --build-arg "HOD_VERSION=$HOD_VERSION" \
+            --label "org.opencontainers.image.revision=$HOD_SHA" \
+            --label org.opencontainers.image.source=https://github.com/hod-ci/hod \
+            -t "$REPO:$tag" .
+      # The SHA tag first: :edge only ever names an image that's pushed.
+      - name: docker push
+        run: |
+          tag=$(printf %.12s "$HOD_SHA")
+          docker push "$REPO:$tag"
+          docker tag "$REPO:$tag" "$REPO:edge"
+          docker push "$REPO:edge"
+        secrets: [OCI_PASSWORD]
