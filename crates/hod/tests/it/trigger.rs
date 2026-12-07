@@ -29,22 +29,20 @@ async fn trigger_queues_the_first_jobs() {
     ))
     .unwrap();
     // With the local components it uses.
-    let component = |f: &str| {
-        std::fs::read_to_string(format!(
-            "{}/../../.hod/components/install-squawk/{f}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap()
-    };
-    let (manifest, script) = (component("component.yaml"), component("install.sh"));
-    let repo = GitRepo::new(
-        "cli",
-        &[
-            (".hod/pipeline.yaml", &pipeline),
-            (".hod/components/install-squawk/component.yaml", &manifest),
-            (".hod/components/install-squawk/install.sh", &script),
-        ],
-    );
+    let paths = [
+        ".hod/components/install-squawk/component.yaml",
+        ".hod/components/install-squawk/install.sh",
+        "components/oci-login/component.yaml",
+        "components/oci-login/login.sh",
+    ];
+    let files: Vec<(&str, String)> = std::iter::once((".hod/pipeline.yaml", pipeline))
+        .chain(paths.iter().map(|p| {
+            let path = format!("{}/../../{p}", env!("CARGO_MANIFEST_DIR"));
+            (*p, std::fs::read_to_string(path).unwrap())
+        }))
+        .collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    let repo = GitRepo::new("cli", &files);
     let sha = repo.git(&["rev-parse", "HEAD"]);
     let url = repo.url();
 
