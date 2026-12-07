@@ -32,11 +32,13 @@ export function JoinAsOwner({
         }),
       ),
     onSuccess: async () => {
+      // Before the session refetches: the consent page needs the org picked
+      // by the time the membership shows, or it says there's no org.
+      onJoined?.()
       await Promise.all([
         qc.refetchQueries({ queryKey: currentSessionQuery.queryKey }),
         qc.invalidateQueries({ queryKey: membersQuery(org).queryKey }),
       ])
-      onJoined?.()
     },
   })
   return (

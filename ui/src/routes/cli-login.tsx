@@ -124,7 +124,10 @@ function CliLogin() {
       </Centered>
     )
   }
-  if (joinable && session?.user) {
+  const join = joinable && session?.user && (
+    <JoinAsOwner org={joinable} user={session.user.id} onJoined={() => setOrg(joinable)} />
+  )
+  if (join && orgs.length === 0) {
     return (
       <Centered>
         <div className="mb-4 flex items-center gap-2">
@@ -132,7 +135,7 @@ function CliLogin() {
           <h1 className="font-semibold text-[17px]">Log in to the Hod CLI?</h1>
         </div>
         <p className="pb-2 text-secondary">Personal tokens work in an org you're a member of.</p>
-        <JoinAsOwner org={joinable} user={session.user.id} onJoined={() => setOrg(joinable)} />
+        {join}
       </Centered>
     )
   }
@@ -158,6 +161,7 @@ function CliLogin() {
         Approve only if you just ran <code className="font-mono text-primary">hod login</code>{' '}
         yourself.
       </p>
+      {join && <div className="pt-2">{join}</div>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 py-2 text-[13px]">
         <dt className="text-secondary">Org</dt>
         <dd>

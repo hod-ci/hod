@@ -1,11 +1,11 @@
 // "/": the server's org, or the first org the user has a role in. Signed
-// out, the server's org too: its public projects read without a session,
-// and an org with none answers 401, which goes to /login (main.tsx). A user
+// out, the server's org too, for its public projects; an org with none
+// answers 401, and the visitor goes to /login instead. A user
 // nobody gave a role yet sees that here (design/auth.md, section 5).
 import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { api, isUnauthorized } from '~/api/client'
-import { currentSessionQuery, serverQuery } from '~/api/queries'
+import { currentSessionQuery, projectsQuery, serverQuery, signedOutOk } from '~/api/queries'
 import { Button } from '~/components/Button'
 import { Mark } from '~/components/Mark'
 import { Centered } from './__root'
@@ -20,7 +20,19 @@ export const Route = createFileRoute('/')({
       }),
     ])
     let org = server.org
-    if (!session) throw redirect({ to: '/$org', params: { org } })
+    if (!session) {
+      // An org with no public projects answers 401: sign in from here, so
+      // `/` then picks the user's own org, rather than coming back to this
+      // one. `signedOutOk`: this redirect, not main.tsx's, which would make
+      // the page the visitor came from `next`.
+      await context.queryClient
+        .ensureQueryData({ ...projectsQuery(org), meta: signedOutOk })
+        .catch((e: unknown) => {
+          if (isUnauthorized(e)) throw redirect({ to: '/login' })
+          throw e
+        })
+      throw redirect({ to: '/$org', params: { org } })
+    }
     if (!session.server_admin && !session.orgs.some((m) => m.org === org)) {
       const first = session.orgs[0]
       if (!first) return { name: session.user?.name }
