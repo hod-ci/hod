@@ -288,6 +288,10 @@ impl Docker {
         loop {
             self.remove_own_containers();
             if self.own_containers().is_some_and(|ids| ids.is_empty()) {
+                // Once more for the volumes and networks: a container
+                // whose removal was still in progress used them when they
+                // were removed above (a job's dind tmp volume, KIL-256).
+                self.remove_own_containers();
                 return true;
             }
             if Instant::now() >= deadline {
