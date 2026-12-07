@@ -17,6 +17,8 @@ pub enum AuditActor {
     AdminToken,
     /// A user.
     User(UserId),
+    /// Hod itself, such as seeding the default role rule.
+    Server,
 }
 
 /// An event to record.
@@ -77,6 +79,7 @@ impl Store {
         let (kind, user) = match e.actor {
             AuditActor::AdminToken => ("admin_token", None),
             AuditActor::User(u) => ("user", Some(u.as_uuid())),
+            AuditActor::Server => ("server", None),
         };
         sqlx::query!(
             "INSERT INTO audit_events (org_id, id, actor_kind, actor_user_id, action, target, details, ip)
@@ -108,6 +111,7 @@ impl Store {
             None => (None, None),
             Some(AuditActor::AdminToken) => (Some("admin_token"), None),
             Some(AuditActor::User(u)) => (Some("user"), Some(u.as_uuid())),
+            Some(AuditActor::Server) => (Some("server"), None),
         };
         // `LIKE` with the prefix's own wildcards escaped.
         let target = filter
@@ -145,6 +149,7 @@ impl Store {
                 at: r.at,
                 actor: match (r.actor_kind.as_str(), r.actor_user_id) {
                     ("user", Some(u)) => AuditActor::User(UserId::from_uuid(u)),
+                    ("server", _) => AuditActor::Server,
                     _ => AuditActor::AdminToken,
                 },
                 actor_name: r.actor_name,

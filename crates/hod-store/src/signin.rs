@@ -339,12 +339,58 @@ impl Store {
     }
 
     /// Sets or (with `None`) removes an org's role rule. Removing it leaves
-    /// the memberships it wrote: the next sign-ins don't change them.
+    /// the memberships it wrote: the next sign-ins don't change them. Either
+    /// way the org has had a rule, so [`Store::seed_role_rule`] leaves it be.
     pub async fn set_role_rule(&self, org: OrgId, rule: Option<&str>) -> Result<()> {
-        sqlx::query!("UPDATE orgs SET role_rule = $2 WHERE id = $1", org.0, rule)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query!(
+            "UPDATE orgs SET role_rule = $2, role_rule_set_at = hod_now() WHERE id = $1",
+            org.0,
+            rule
+        )
+        .execute(&self.pool)
+        .await?;
         Ok(())
+    }
+
+    /// Whether an org's role rule was ever set or removed.
+    pub async fn role_rule_ever_set(&self, org: OrgId) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT role_rule_set_at IS NOT NULL AS "set!" FROM orgs WHERE id = $1"#,
+            org.0
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Sets `rule` as the org's role rule if it has never had one (design/
+    /// auth.md, section 5, the default rule from GitHub), and records that
+    /// Hod did. Whether it did.
+    pub async fn seed_role_rule(&self, org: OrgId, rule: &str) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let seeded = sqlx::query!(
+            "UPDATE orgs SET role_rule = $2, role_rule_set_at = hod_now()
+             WHERE id = $1 AND role_rule_set_at IS NULL",
+            org.0,
+            rule
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if seeded {
+            let details = serde_json::json!({ "role_rule": rule, "seeded": true });
+            sqlx::query!(
+                "INSERT INTO audit_events (org_id, id, actor_kind, action, target, details)
+                 VALUES ($1, $2, 'server', 'OrgSettings', 'settings', $3::text::jsonb)",
+                org.0,
+                Uuid::now_v7(),
+                details.to_string()
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(seeded)
     }
 
     /// Writes what `org`'s role rule gave `user` at sign-in: `role`, or no

@@ -207,7 +207,7 @@
           {
             "name": "actor",
             "in": "query",
-            "description": "Only events done by this user (an ID), or by the admin token\n(`admin`).",
+            "description": "Only events done by this user (an ID), by the admin token\n(`admin`), or by Hod itself (`server`).",
             "required": false,
             "schema": {
               "type": "string"
@@ -6528,7 +6528,7 @@
           },
           "actor": {
             "type": "string",
-            "description": "Who did it: a user's ID, or `admin` for the admin token."
+            "description": "Who did it: a user's ID, `admin` for the admin token, or `server` for Hod\nitself (such as setting the default role rule)."
           },
           "actor_name": {
             "type": [

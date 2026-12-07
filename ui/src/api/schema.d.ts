@@ -1483,7 +1483,10 @@ export interface components {
     AuditEvent: {
       /** @description What they did, such as `RunTrigger` or `OrgMembers`. */
       action: string
-      /** @description Who did it: a user's ID, or `admin` for the admin token. */
+      /**
+       * @description Who did it: a user's ID, `admin` for the admin token, or `server` for Hod
+       *     itself (such as setting the default role rule).
+       */
       actor: string
       /** @description The user's name, if a user did it and still exists. */
       actor_name?: string | null
@@ -3530,8 +3533,8 @@ export interface operations {
         /** @description `next_cursor` from the previous page. */
         cursor?: string
         /**
-         * @description Only events done by this user (an ID), or by the admin token
-         *     (`admin`).
+         * @description Only events done by this user (an ID), by the admin token
+         *     (`admin`), or by Hod itself (`server`).
          */
         actor?: string
         /** @description Only these actions, comma-separated, such as `OrgMembers,Runners`. */

@@ -40,6 +40,9 @@ describe('audit events read as sentences', () => {
   })
 
   it('for settings and runs', () => {
+    expect(
+      auditText(ev('OrgSettings', 'settings', { role_rule: 'claims.iss == "x"', seeded: true })),
+    ).toBe('set the default role rule from GitHub')
     expect(auditText(ev('ProjectSettings', 'app', { public: true }))).toBe('made app public')
     expect(auditText(ev('OrgSettings', 'settings', { role_rule: null }))).toBe(
       'removed the role rule',
@@ -53,5 +56,8 @@ describe('audit events read as sentences', () => {
     expect(auditActor({ ...ev('RunTrigger', 'x'), actor: 'admin', actor_name: null })).toBe(
       'The admin token',
     )
+    expect(
+      auditActor({ ...ev('OrgSettings', 'settings'), actor: 'server', actor_name: null }),
+    ).toBe('Hod')
   })
 })

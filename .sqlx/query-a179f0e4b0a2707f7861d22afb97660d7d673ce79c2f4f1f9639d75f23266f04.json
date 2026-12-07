@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE orgs SET role_rule = $2, role_rule_set_at = hod_now()\n             WHERE id = $1 AND role_rule_set_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a179f0e4b0a2707f7861d22afb97660d7d673ce79c2f4f1f9639d75f23266f04"
+}

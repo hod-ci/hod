@@ -48,7 +48,10 @@ export function auditText(e: Event, names: Map<string, string> = new Map()): str
       if ('default_project_role' in d)
         return `set the default project role to ${str(d.default_project_role)}`
       if ('token_max_days' in d) return `set the longest token lifetime to ${d.token_max_days} days`
-      if ('role_rule' in d) return d.role_rule ? 'changed the role rule' : 'removed the role rule'
+      if ('role_rule' in d) {
+        if (d.seeded) return 'set the default role rule from GitHub'
+        return d.role_rule ? 'changed the role rule' : 'removed the role rule'
+      }
       return 'changed the org settings'
     case 'ProjectSettings':
       if ('public' in d) return d.public ? `made ${t} public` : `made ${t} private`
@@ -77,8 +80,9 @@ export function auditText(e: Event, names: Map<string, string> = new Map()): str
   }
 }
 
-/** Who did `e`: a name, the admin token, or a user since deleted. */
+/** Who did `e`: a name, the admin token, Hod itself, or a user since deleted. */
 export function auditActor(e: Event): string {
   if (e.actor === 'admin') return 'The admin token'
+  if (e.actor === 'server') return 'Hod'
   return e.actor_name ?? 'A deleted user'
 }

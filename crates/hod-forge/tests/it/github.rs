@@ -505,6 +505,57 @@ async fn probe_names_the_app() {
     assert!(jwt(&server.received_requests().await.unwrap()[0]).starts_with("Bearer ey"));
 }
 
+#[tokio::test]
+async fn the_apps_owner_and_its_installation_on_an_org() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "slug": "hod-acme",
+            "owner": {"login": "acme", "id": 77, "type": "Organization"}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/orgs/acme/installation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 9})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/orgs/other/installation"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"message": "Not Found"})))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    assert_eq!(
+        gh.app_owner().await.unwrap(),
+        hod_forge::AppOwner {
+            slug: "hod-acme".into(),
+            login: "acme".into(),
+            id: 77,
+            organization: true,
+        }
+    );
+    assert!(gh.installed_on_org("acme").await.unwrap());
+    assert!(!gh.installed_on_org("other").await.unwrap());
+}
+
+#[tokio::test]
+async fn an_app_a_user_owns_is_not_an_orgs() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "slug": "mine",
+            "owner": {"login": "octo", "id": 4242, "type": "User"}
+        })))
+        .mount(&server)
+        .await;
+    let owner = test_github(&server.uri()).app_owner().await.unwrap();
+    assert!(!owner.organization);
+    assert_eq!(owner.id, 4242);
+}
+
 // --- Webhooks ---
 
 fn headers(event: &str, body: &[u8], secret: &str) -> HeaderMap {

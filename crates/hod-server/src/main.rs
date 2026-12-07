@@ -127,6 +127,9 @@ async fn run(config: Config) -> Result<(), hod_server::Error> {
         "starting hod-server"
     );
     let app = Arc::new(App::start(&config).await?);
+    if let Some(g) = &config.github {
+        seed_default_rule(&app, g).await;
+    }
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     hod_server::serve(app, listener, shutdown_signal()).await?;
     tracing::info!("hod-server stopped");
@@ -267,6 +270,25 @@ fn init_tracing() {
 }
 
 /// Completes on Ctrl-C or SIGTERM.
+/// Seeds the org with the default role rule from the GitHub App's owner
+/// (design/auth.md, section 5), if it has never had a rule. GitHub being
+/// slow or down doesn't stop the server: it tries again at the next start.
+async fn seed_default_rule(app: &App, github: &hod_forge::GitHubApp) {
+    let seeded = async {
+        let github = hod_forge::GitHub::new(github)?;
+        hod_server::auth::default_rule::seed(app, &github).await
+    };
+    let failed = match tokio::time::timeout(std::time::Duration::from_secs(10), seeded).await {
+        Ok(Ok(_)) => return,
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => "GitHub didn't answer in 10 seconds".to_string(),
+    };
+    tracing::warn!(
+        error = %failed,
+        "the default role rule from GitHub wasn't set; the next start tries again"
+    );
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;

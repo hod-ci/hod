@@ -60,6 +60,7 @@ function Audit() {
         >
           <option value="">Anyone</option>
           <option value="admin">The admin token</option>
+          <option value="server">Hod</option>
           {members.map((m) => (
             <option key={m.user} value={m.user}>
               {m.name}

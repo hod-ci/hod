@@ -535,6 +535,20 @@ async fn fake_github(teams_calls: Arc<Mutex<usize>>) -> String {
                 ]))
             }),
         )
+        // The App, owned by the org `acme-gh` and installed there.
+        .route(
+            "/api/app",
+            get(|| async {
+                axum::Json(json!({
+                    "slug": "hod-acme",
+                    "owner": {"login": "acme-gh", "id": 77, "type": "Organization"}
+                }))
+            }),
+        )
+        .route(
+            "/api/orgs/acme-gh/installation",
+            get(|| async { axum::Json(json!({"id": 9})) }),
+        )
         .route(
             "/api/user/teams",
             get(move || {
@@ -633,6 +647,110 @@ async fn github_sign_in_reads_orgs_and_teams_only_when_a_rule_needs_them() {
     assert_eq!(
         current(&s, &cookie).await.orgs.first().map(|m| m.role),
         Some(hod_api::OrgRole::Member)
+    );
+}
+
+/// The GitHub App the tests sign in through, at `https://github.com`.
+fn test_app() -> hod_forge::GitHubApp {
+    hod_forge::GitHubApp {
+        app_id: "1".into(),
+        client_id: "Iv1.test".into(),
+        client_secret: Some("gh-secret".into()),
+        private_key: hod_server::testing::TEST_GITHUB_KEY.into(),
+        webhook_secret: hod_server::testing::TEST_WEBHOOK_SECRET.into(),
+        url: "https://github.com".into(),
+    }
+}
+
+/// A test server whose GitHub sign-in and App talk to the fake at `gh`.
+async fn github_server(gh: &str) -> Option<(TestServer, hod_forge::GitHub)> {
+    let s = TestServer::start_opts(TestOptions {
+        github: Some((test_app(), gh.to_string(), format!("{gh}/api"))),
+        ..Default::default()
+    })
+    .await?;
+    let github = hod_forge::GitHub::new(&test_app())
+        .unwrap()
+        .with_api_url(&format!("{gh}/api"));
+    Some((s, github))
+}
+
+/// Signs in through the fake GitHub as `octo`: the session cookie.
+async fn sign_in_github(s: &TestServer, c: &reqwest::Client) -> String {
+    let r = c
+        .get(format!("{}/login/github?next=/acme/app", s.url))
+        .send()
+        .await
+        .unwrap();
+    let state = url::Url::parse(&location(&r))
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .to_string();
+    let port = s.url.rsplit(':').next().unwrap();
+    let at = Returning {
+        callback: format!("{}/login/github/callback?code=good&state={state}", s.url),
+        login_cookie: set_cookie(&r, &format!("hod_login_{port}")).unwrap(),
+    };
+    finish(s, c, &at).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_default_rule_from_github_is_set_once_for_the_apps_org() {
+    let gh = fake_github(Arc::new(Mutex::new(0))).await;
+    let Some((s, github)) = github_server(&gh).await else {
+        return;
+    };
+    let seed = || hod_server::auth::default_rule::seed(&s.app, &github);
+
+    let rule = seed().await.unwrap().expect("a fresh org gets the rule");
+    assert!(rule.contains(r#""acme-gh" in claims.org_roles"#), "{rule}");
+    assert_eq!(
+        s.app.store.role_rule(s.app.org).await.unwrap().as_deref(),
+        Some(rule.as_str())
+    );
+    let by_hod = hod_store::AuditFilter {
+        actor: Some(hod_store::AuditActor::Server),
+        ..Default::default()
+    };
+    let events = s
+        .app
+        .store
+        .audit_events(s.app.org, &by_hod, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].details["seeded"], json!(true));
+
+    // octo is a member of acme-gh on GitHub.
+    let cookie = sign_in_github(&s, &client()).await;
+    assert_eq!(
+        current(&s, &cookie).await.orgs.first().map(|m| m.role),
+        Some(hod_api::OrgRole::Member)
+    );
+
+    // Seeded once: an owner who removes it keeps it removed.
+    assert_eq!(seed().await.unwrap(), None);
+    assert!(set_rule(&s, "").await.status().is_success());
+    assert_eq!(seed().await.unwrap(), None);
+    assert_eq!(s.app.store.role_rule(s.app.org).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_org_with_a_rule_of_its_own_keeps_it() {
+    let gh = fake_github(Arc::new(Mutex::new(0))).await;
+    let Some((s, github)) = github_server(&gh).await else {
+        return;
+    };
+    let mine = r#"claims.login == "octo" ? "viewer" : """#;
+    assert!(set_rule(&s, mine).await.status().is_success());
+    let seeded = hod_server::auth::default_rule::seed(&s.app, &github).await;
+    assert_eq!(seeded.unwrap(), None);
+    assert_eq!(
+        s.app.store.role_rule(s.app.org).await.unwrap().as_deref(),
+        Some(mine)
     );
 }
 

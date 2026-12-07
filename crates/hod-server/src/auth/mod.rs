@@ -8,6 +8,7 @@
 
 mod admin;
 mod caller;
+pub mod default_rule;
 mod login;
 mod oidc;
 pub(crate) mod rule;

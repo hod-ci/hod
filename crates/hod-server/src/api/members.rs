@@ -723,8 +723,8 @@ pub(super) struct AuditQuery {
     limit: Option<u32>,
     /// `next_cursor` from the previous page.
     cursor: Option<String>,
-    /// Only events done by this user (an ID), or by the admin token
-    /// (`admin`).
+    /// Only events done by this user (an ID), by the admin token
+    /// (`admin`), or by Hod itself (`server`).
     actor: Option<String>,
     /// Only these actions, comma-separated, such as `OrgMembers,Runners`.
     action: Option<String>,
@@ -765,8 +765,10 @@ pub(super) async fn list_audit(
     let actor = match q.actor.as_deref().filter(|a| !a.is_empty()) {
         None => None,
         Some("admin") => Some(AuditActor::AdminToken),
+        Some("server") => Some(AuditActor::Server),
         Some(a) => Some(AuditActor::User(UserId::from_uuid(
-            Uuid::parse_str(a).map_err(|_| ApiError::bad_request("actor: a user ID or `admin`"))?,
+            Uuid::parse_str(a)
+                .map_err(|_| ApiError::bad_request("actor: a user ID, `admin` or `server`"))?,
         ))),
     };
     let actions = q
@@ -805,6 +807,7 @@ pub(super) async fn list_audit(
             at: e.at,
             actor: match e.actor {
                 AuditActor::AdminToken => "admin".to_string(),
+                AuditActor::Server => "server".to_string(),
                 AuditActor::User(u) => u.to_string(),
             },
             actor_name: e.actor_name,

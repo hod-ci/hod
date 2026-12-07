@@ -86,6 +86,12 @@ impl SignIn {
         self
     }
 
+    /// The issuer of GitHub identities (GitHub's web URL), when people can
+    /// sign in with GitHub.
+    pub fn github_issuer(&self) -> Option<&str> {
+        self.github.as_ref().map(|(_, issuer)| issuer.as_str())
+    }
+
     /// The providers, GitHub first.
     pub fn providers(&self) -> Vec<Provider> {
         self.github
@@ -357,7 +363,11 @@ async fn callback_inner(
                 tracing::warn!(provider, error = %e, "GitHub sign-in failed");
                 Fail("failed")
             })?;
+        // `iss` and `sub` as OIDC claims have them, so a rule can tell
+        // GitHub's sign-ins from a provider's that sends the same names.
         let mut claims = json!({
+            "iss": issuer,
+            "sub": u.id.to_string(),
             "id": u.id,
             "login": u.login,
             "name": u.name,

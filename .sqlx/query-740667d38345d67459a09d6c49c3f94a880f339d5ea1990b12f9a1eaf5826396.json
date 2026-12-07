@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE orgs SET role_rule = $2 WHERE id = $1",
+  "query": "UPDATE orgs SET role_rule = $2, role_rule_set_at = hod_now() WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "099484efd2fc4c0773f6c4588437304ff9742ea1e28b50603df7231e33408a82"
+  "hash": "740667d38345d67459a09d6c49c3f94a880f339d5ea1990b12f9a1eaf5826396"
 }

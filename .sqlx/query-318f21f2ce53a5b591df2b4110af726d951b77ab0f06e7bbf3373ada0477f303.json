@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_events (org_id, id, actor_kind, action, target, details)\n                 VALUES ($1, $2, 'server', 'OrgSettings', 'settings', $3::text::jsonb)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "318f21f2ce53a5b591df2b4110af726d951b77ab0f06e7bbf3373ada0477f303"
+}

@@ -2287,7 +2287,8 @@ pub struct AuditEvent {
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub at: OffsetDateTime,
-    /// Who did it: a user's ID, or `admin` for the admin token.
+    /// Who did it: a user's ID, `admin` for the admin token, or `server` for Hod
+    /// itself (such as setting the default role rule).
     pub actor: String,
     /// The user's name, if a user did it and still exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
