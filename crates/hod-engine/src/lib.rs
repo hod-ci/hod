@@ -148,6 +148,9 @@ pub enum RunEvent {
         allowed: bool,
         /// How long it ran.
         duration: Duration,
+        /// It failed after the kernel's OOM killer killed processes of the
+        /// job: what it killed, where and why (`JobEnv::oom_kills`).
+        oom: Option<String>,
     },
     /// A job ended, or was decided without running (skipped, cancelled).
     JobFinished {
@@ -190,6 +193,9 @@ pub struct StepReport {
     /// When it started, by the clock: a guard's report is matched to the
     /// steps by time.
     pub started: std::time::SystemTime,
+    /// It failed after the kernel's OOM killer killed processes of the job:
+    /// what it killed, where and why.
+    pub oom: Option<String>,
 }
 
 /// What happened to one job.

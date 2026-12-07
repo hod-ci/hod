@@ -531,6 +531,7 @@ impl Reporter for Events {
                 outcome,
                 allowed,
                 duration,
+                oom,
                 ..
             } => {
                 use ir::StepOutcome as O;
@@ -538,7 +539,7 @@ impl Reporter for Events {
                     StepOutcome::Success => (O::STEP_OUTCOME_SUCCESS, Some(0), String::new()),
                     StepOutcome::Cached => (O::STEP_OUTCOME_CACHED, None, String::new()),
                     StepOutcome::Failure(code) => {
-                        (O::STEP_OUTCOME_FAILURE, Some(code), String::new())
+                        (O::STEP_OUTCOME_FAILURE, Some(code), oom.unwrap_or_default())
                     }
                     StepOutcome::Error(e) => (O::STEP_OUTCOME_FAILURE, None, e),
                     StepOutcome::Skipped(r) => (O::STEP_OUTCOME_SKIPPED, None, r),

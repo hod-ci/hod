@@ -1083,6 +1083,36 @@ async fn retries_requeue_a_job_until_its_rule_runs_out() {
 }
 
 #[tokio::test]
+async fn when_oom_retries_a_job_that_ran_out_of_memory_and_no_other_failure() {
+    let Some(store) = hod_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let src = r#"version: 0
+on: [push]
+jobs:
+  build:
+    retry: [{when: oom, max: 1}]
+    steps: [{run: x}]
+  lint:
+    retry: [{when: oom, max: 1}]
+    steps: [{run: x}]
+"#;
+    let run = plan_in(&store, org, "web", src, push("main")).await;
+    finish(&store, org, run, r, "build", Some(ReasonCode::Oom)).await;
+    finish(&store, org, run, r, "lint", Some(ReasonCode::Script)).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["build"], "queued", "retried");
+    assert_eq!(jobs["lint"], "failure", "not out of memory");
+    finish(&store, org, run, r, "build", Some(ReasonCode::Oom)).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["build"], "failure", "its retry is used up");
+    let (code, _) = reason(&store, org, run, "build").await;
+    assert_eq!(code.as_deref(), Some("oom"));
+}
+
+#[tokio::test]
 async fn a_config_failure_is_neither_retried_nor_allowed() {
     let Some(store) = hod_store::testing::database().await else {
         return;

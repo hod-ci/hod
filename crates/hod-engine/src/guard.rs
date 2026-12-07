@@ -181,6 +181,7 @@ mod tests {
             allowed: false,
             duration: Duration::from_secs(secs),
             started,
+            oom: None,
         };
         let steps = [step(t0, 2), step(t0 + Duration::from_secs(3), 2)];
         let ms = |s: u64| 1_000_000_000 + s;

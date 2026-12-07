@@ -729,7 +729,10 @@ fn execute(
             .iter()
             .filter(|s| !s.allowed)
             .find_map(|s| match &s.outcome {
-                StepOutcome::Failure(code) => Some(format!(" failed with exit code {code}")),
+                StepOutcome::Failure(code) => Some(match &s.oom {
+                    Some(oom) => format!(" failed with exit code {code}: {oom}"),
+                    None => format!(" failed with exit code {code}"),
+                }),
                 StepOutcome::Error(e) => Some(format!(" failed: {e}")),
                 StepOutcome::TimedOut => Some(" ran out of time".into()),
                 _ => None,
@@ -886,6 +889,7 @@ impl JobRun<'_> {
             }
             let duration = start.elapsed();
             self.service_exits(env, index);
+            let oom = self.oom_kills(env, index, &outcome);
             // A step that succeeded (or was cached) must have written its
             // outputs; a problem with them fails the job, and neither
             // `retry:` nor `allow_failure:` applies: running it again
@@ -908,6 +912,7 @@ impl JobRun<'_> {
             }
             let cause = match &outcome {
                 _ if bad_output.is_some() => None,
+                StepOutcome::Failure(code) if oom.is_some() => Some(Cause::Oom(Some(*code))),
                 StepOutcome::Failure(code) => Some(Cause::Failure(Some(*code))),
                 StepOutcome::Error(_) => Some(Cause::Failure(None)),
                 StepOutcome::TimedOut => Some(Cause::TimedOut),
@@ -948,6 +953,7 @@ impl JobRun<'_> {
                 outcome: outcome.clone(),
                 allowed,
                 duration,
+                oom: oom.clone(),
             });
             reports.push(StepReport {
                 name: step.name.clone(),
@@ -955,6 +961,7 @@ impl JobRun<'_> {
                 allowed,
                 duration,
                 started: wall,
+                oom,
             });
         }
         (reports, failed)
@@ -1017,6 +1024,7 @@ impl JobRun<'_> {
                 failed = Some(format!("step {index} ({name})"));
             }
             let duration = start.elapsed();
+            let oom = self.oom_kills(env, index, &outcome);
             ctx.reporter.report(RunEvent::StepFinished {
                 job: job.clone(),
                 index,
@@ -1024,6 +1032,7 @@ impl JobRun<'_> {
                 outcome: outcome.clone(),
                 allowed: false,
                 duration,
+                oom: oom.clone(),
             });
             reports.push(StepReport {
                 name,
@@ -1031,6 +1040,7 @@ impl JobRun<'_> {
                 allowed: false,
                 duration,
                 started: wall,
+                oom,
             });
         }
         (reports, failed)
@@ -1457,6 +1467,25 @@ impl JobRun<'_> {
         }
     }
 
+    /// After step `index` failed (`outcome`): what the kernel's OOM killer
+    /// killed of the job since the last check, logged on the step and
+    /// returned for its report. `None` if nothing was, or it can't be told.
+    fn oom_kills(
+        &self,
+        env: &mut dyn hod_executor::JobEnv,
+        index: usize,
+        outcome: &StepOutcome,
+    ) -> Option<String> {
+        if !matches!(outcome, StepOutcome::Failure(_)) {
+            return None;
+        }
+        let kills = env.oom_kills();
+        for kill in &kills {
+            (self.log)(Some(index), &format!("hod: out of memory: {kill}"), true);
+        }
+        oom_text(&kills)
+    }
+
     /// The reason code of `step`'s failure, which fails the job. A failure
     /// that ends the job (not one a retry or allow_failure takes care of)
     /// cancels its matrix's other instances with `fail_fast`.
@@ -1471,6 +1500,8 @@ impl JobRun<'_> {
             ReasonCode::Expression
         } else if cause == Cause::TimedOut {
             ReasonCode::Timeout
+        } else if matches!(cause, Cause::Oom(_)) {
+            ReasonCode::Oom
         } else {
             ReasonCode::Script
         }
@@ -2001,6 +2032,21 @@ fn warn_of_leftovers(
     ));
 }
 
+/// `kills` for a step's report and the job's reason: what was killed,
+/// where and why, and what to do about it. `None` without kills.
+fn oom_text(kills: &[hod_executor::OomKill]) -> Option<String> {
+    if kills.is_empty() {
+        return None;
+    }
+    let what: Vec<String> = kills.iter().map(ToString::to_string).collect();
+    let hint = if kills.iter().all(|k| k.limit) {
+        "use less memory, or raise the limit"
+    } else {
+        "run fewer jobs at once on this machine, or give it more memory or swap"
+    };
+    Some(format!("{}; {hint}", what.join("; ")))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2019,6 +2065,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn oom_text_says_what_was_killed_where_and_what_to_do() {
+        use hod_executor::{OomKill, OomPlace};
+        assert_eq!(oom_text(&[]), None);
+        let kill = |place, processes, limit| OomKill {
+            place,
+            processes,
+            at_least: false,
+            limit,
+        };
+        assert_eq!(
+            oom_text(&[kill(OomPlace::Job, 1, false)]).unwrap(),
+            "the kernel killed 1 process in the job's container because the machine ran out of memory; run fewer jobs at once on this machine, or give it more memory or swap"
+        );
+        assert_eq!(
+            oom_text(&[
+                kill(OomPlace::Service("db".into()), 2, true),
+                OomKill {
+                    at_least: true,
+                    ..kill(OomPlace::Docker, 1, false)
+                },
+            ])
+            .unwrap(),
+            "the kernel killed 2 processes in service db because it reached a memory limit; the kernel killed at least 1 process in the job's Docker daemon or its containers because the machine ran out of memory; run fewer jobs at once on this machine, or give it more memory or swap"
+        );
+        assert!(
+            oom_text(&[kill(OomPlace::Component("b:1".into()), 1, true)])
+                .unwrap()
+                .ends_with("in the component container from b:1 because it reached a memory limit; use less memory, or raise the limit")
+        );
+    }
 
     #[test]
     fn git_config_is_added_after_whats_there() {

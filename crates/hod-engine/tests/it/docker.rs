@@ -276,6 +276,112 @@ jobs:
     );
 }
 
+/// Starts jobs as `inner` does, then gives each job container a 32 MiB
+/// memory limit without swap, so only it runs out of memory.
+struct Limited(Arc<dyn hod_executor::Executor>);
+
+impl hod_executor::Executor for Limited {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn start(
+        &self,
+        job: &hod_executor::JobSpec,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<Box<dyn hod_executor::JobEnv>, hod_executor::Error> {
+        let env = self.0.start(job, log)?;
+        let out = std::process::Command::new("docker")
+            .args([
+                "update",
+                "--memory",
+                "32m",
+                "--memory-swap",
+                "32m",
+                &job.name,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(env)
+    }
+
+    fn stop_step(&self, name: &str) {
+        self.0.stop_step(name);
+    }
+
+    fn interrupt(&self, name: &str) {
+        self.0.interrupt(name);
+    }
+}
+
+#[test]
+fn a_step_that_runs_out_of_memory_fails_its_job_with_oom_which_when_oom_retries() {
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  hog:
+    image: {IMAGE}
+    retry: [{{when: [oom], max: 1}}]
+    steps:
+      - run: echo before
+      - run: tail /dev/zero; exit 101
+  plain:
+    image: {IMAGE}
+    retry: [{{when: [oom], max: 1}}]
+    steps: [{{run: exit 3}}]
+  timeouts_only:
+    image: {IMAGE}
+    retry: [{{when: [timeout], max: 1}}]
+    steps: [{{run: tail /dev/zero; exit 101}}]
+"#
+    );
+    let Some((r, logs)) = run_in_docker_with("oom", &pipeline, false, |o| {
+        o.docker = Arc::new(Limited(o.docker.clone()));
+    }) else {
+        return;
+    };
+    let hog = r.job("hog").unwrap();
+    assert_eq!(
+        (hog.result, hog.code, hog.attempts),
+        (JobResult::Failure, Some(ReasonCode::Oom), 2),
+        "{hog:#?}"
+    );
+    // The kernel may pick the step's shell (exit 137) or `tail` (101).
+    assert!(
+        hog.reason
+            .starts_with("step 2 (tail /dev/zero; exit 101) failed with exit code 1")
+            && hog.reason.contains(": the kernel killed ")
+            && hog.reason.ends_with(
+                " in the job's container because it reached a memory limit; use less memory, or raise the limit"
+            ),
+        "{}",
+        hog.reason
+    );
+    assert!(hog.steps[1].oom.is_some() && hog.steps[0].oom.is_none());
+    assert!(
+        lines(&logs, "hog")
+            .iter()
+            .any(|l| l.starts_with("hod: out of memory: the kernel killed")),
+        "{:?}",
+        lines(&logs, "hog")
+    );
+    let plain = r.job("plain").unwrap();
+    assert_eq!(
+        (plain.code, plain.attempts),
+        (Some(ReasonCode::Script), 1),
+        "a plain failure isn't oom"
+    );
+    let other = r.job("timeouts_only").unwrap();
+    assert_eq!((other.code, other.attempts), (Some(ReasonCode::Oom), 1));
+}
+
 /// Docker resources this test process created that are still there.
 fn leftovers() -> Vec<String> {
     let own = format!("label=sh.hod.pid={}", std::process::id());

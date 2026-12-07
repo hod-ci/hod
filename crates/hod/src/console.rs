@@ -270,9 +270,13 @@ impl Reporter for Console {
                 outcome,
                 allowed: true,
                 duration,
+                oom,
                 ..
             } => {
                 let what = match outcome {
+                    StepOutcome::Failure(code) if oom.is_some() => {
+                        format!("exit {code}, out of memory")
+                    }
                     StepOutcome::Failure(code) => format!("exit {code}"),
                     StepOutcome::TimedOut => "timed out".into(),
                     StepOutcome::Error(e) => e,
@@ -292,6 +296,7 @@ impl Reporter for Console {
                 name,
                 outcome,
                 duration,
+                oom,
                 ..
             } => match outcome {
                 StepOutcome::Success => self.line(
@@ -300,11 +305,14 @@ impl Reporter for Console {
                     &format!("{name} ({})", fmt_duration(duration)),
                 ),
                 StepOutcome::Cached => self.line(&job, &self.ok(), &format!("{name} (cached)")),
-                StepOutcome::Failure(code) => self.line(
-                    &job,
-                    &self.bad(),
-                    &format!("{name} (exit {code}, {})", fmt_duration(duration)),
-                ),
+                StepOutcome::Failure(code) => {
+                    let oom = if oom.is_some() { ", out of memory" } else { "" };
+                    self.line(
+                        &job,
+                        &self.bad(),
+                        &format!("{name} (exit {code}{oom}, {})", fmt_duration(duration)),
+                    )
+                }
                 StepOutcome::Error(e) => self.line(&job, &self.bad(), &format!("{name}: {e}")),
                 StepOutcome::Skipped(reason) => {
                     self.line(&job, &self.skip(), &format!("{name} (skipped: {reason})"))
