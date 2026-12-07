@@ -100,6 +100,31 @@ fn a_component_compiles_into_its_step() {
     assert!(n.exports.as_option().is_none());
 }
 
+#[test]
+fn a_step_grants_a_component_its_secret_under_the_components_name() {
+    let src = pipeline(
+        r#"      - uses: ./.hod/components/notify
+        with: {message: hi}
+        secrets: [{name: TEAM_SLACK, as: SLACK_TOKEN, env: SLACK}]
+      - run: x
+        secrets: [{name: TEAM_SLACK, as: TEAM_SLACK}]
+"#,
+    );
+    let p = compile(&src, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
+    let steps = &p.ir.jobs[0].steps;
+    let g = &steps[0].secrets[0];
+    assert_eq!(
+        (
+            g.name.as_str(),
+            hod_pipeline::secret_file(g),
+            g.env.as_str()
+        ),
+        ("TEAM_SLACK", "SLACK_TOKEN", "SLACK")
+    );
+    // `as:` its own name is the plain grant.
+    assert_eq!(steps[1].secrets[0].file, "");
+}
+
 /// Each case: the steps of job a (or a whole pipeline, starting with
 /// "version"), extra files, and substrings the diagnostics must contain.
 /// A file in the repository: path, contents, executable.

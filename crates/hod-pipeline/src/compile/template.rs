@@ -429,8 +429,9 @@ impl Compiler<'_> {
     }
 
     /// A template's own grants, renamed to the caller's secrets. The file
-    /// in `$HOD_SECRETS` keeps the template's name, and so does the env
-    /// var, so the template's scripts don't change with the caller.
+    /// in `$HOD_SECRETS` keeps the template's name (or the grant's `as:`),
+    /// and so does the env var, so the template's scripts don't change with
+    /// the caller.
     pub(super) fn rename_grants(
         &mut self,
         grants: &mut [ir::StepSecret],
@@ -458,7 +459,11 @@ impl Compiler<'_> {
                 continue;
             }
             if let Some(name) = secrets.get(&g.name) {
-                g.file = std::mem::replace(&mut g.name, name.clone());
+                let own = std::mem::replace(&mut g.name, name.clone());
+                // An `as:` in the template is already the name it reads.
+                if g.file.is_empty() {
+                    g.file = own;
+                }
             }
         }
     }

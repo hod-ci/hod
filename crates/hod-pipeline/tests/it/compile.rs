@@ -336,6 +336,24 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"unknown key "file""#],
     ),
     (
+        "secret as is an identifier",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, as: a-b}]\n",
+        &[r#"step 1: secrets: as "a-b" is not a valid secret name"#],
+    ),
+    (
+        "secret as empty",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, as: ' '}]\n",
+        &["step 1: secrets: as must not be empty"],
+    ),
+    (
+        "two secrets granted as one name",
+        "version: 0\non: [push]\njobs:\n  a:\n    secrets: [B_KEY]\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, as: B_KEY}]\n      - run: y\n        secrets: [{name: A_KEY, as: C_KEY}, {name: D_KEY, as: C_KEY}]\n",
+        &[
+            "step 1: secrets B_KEY and A_KEY are both granted as B_KEY",
+            "step 2: secrets A_KEY and D_KEY are both granted as C_KEY",
+        ],
+    ),
+    (
         "two secrets set one variable",
         "version: 0\non: [push]\njobs:\n  a:\n    secrets: [{name: A_KEY, env: TOKEN}]\n    steps:\n      - run: x\n        secrets: [{name: B_KEY, env: TOKEN}]\n",
         &["step 1: secrets A_KEY and B_KEY both set TOKEN"],

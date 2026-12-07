@@ -536,7 +536,11 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "description": "The secret's name.",
+          "description": "The secret's name on the server.",
+          "$ref": "#/definitions/ident"
+        },
+        "as": {
+          "description": "The name the step sees it by, its file in $HOD_SECRETS, such as the name a component asks for. Default: name.",
           "$ref": "#/definitions/ident"
         },
         "env": {
@@ -549,7 +553,7 @@
       ]
     },
     "secrets": {
-      "description": "Secrets granted by name: each is a file in $HOD_SECRETS, and with env also a variable.",
+      "description": "Secrets granted by name: each is a file in $HOD_SECRETS, named as (default: the secret's name), and with env also a variable.",
       "type": "array",
       "minItems": 1,
       "items": {

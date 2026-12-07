@@ -236,14 +236,14 @@ impl Compiler<'_> {
                 .as_option()
                 .and_then(|c| self.components.get(&c.origin).cloned().flatten());
             if let Some(m) = manifest {
-                // Matched on the file name: a template's grant keeps the
-                // template's name there when the caller maps it.
+                // Matched on the file name, the name the step sees: a grant's
+                // `as:`, or a template's name when its caller maps it.
                 for name in &m.secrets {
                     if !step.secrets.iter().any(|g| crate::secret_file(g) == name) {
                         self.diags.add(
                             pos,
                             format!(
-                                "{what}: {} needs secret {name}; grant it with secrets: [{name}]",
+                                "{what}: {} needs secret {name}; grant it with secrets: [{name}], or one of yours as it: secrets: [{{name: MY_SECRET, as: {name}}}]",
                                 m.ir.origin
                             ),
                         );
@@ -277,6 +277,21 @@ impl Compiler<'_> {
                     ),
                 );
             }
+            let mut files: Vec<&ir::StepSecret> = Vec::new();
+            for g in &step.secrets {
+                let file = crate::secret_file(g);
+                if let Some(other) = files.iter().find(|o| crate::secret_file(o) == file) {
+                    self.diags.add(
+                        pos,
+                        format!(
+                            "{what}: secrets {} and {} are both granted as {file}; a name in $HOD_SECRETS is one secret",
+                            other.name, g.name
+                        ),
+                    );
+                } else {
+                    files.push(g);
+                }
+            }
             let mut seen: Vec<(&str, &str)> = Vec::new();
             for g in step.secrets.iter().filter(|g| !g.env.is_empty()) {
                 if let Some((_, other)) = seen.iter().find(|(env, _)| *env == g.env) {
@@ -301,8 +316,10 @@ impl Compiler<'_> {
         }
     }
 
-    /// `secrets:` grants, on a job or a step: names, or `{ name, env }` to
-    /// also put the value in a variable.
+    /// `secrets:` grants, on a job or a step: names, or `{ name, as, env }`
+    /// to give the step the secret under another name (`as`: its file in
+    /// `$HOD_SECRETS`, such as the name a component asks for) or to also put
+    /// the value in a variable.
     pub(super) fn secrets(&mut self, n: &Node, what: &str) -> Vec<ir::StepSecret> {
         let items = match &n.kind {
             Kind::Seq(items) if !items.is_empty() => items,
@@ -321,13 +338,14 @@ impl Compiler<'_> {
         };
         let mut out: Vec<ir::StepSecret> = Vec::new();
         for item in items {
-            let (name, env) = if matches!(item.kind, Kind::Map(_)) {
+            let (name, file, env) = if matches!(item.kind, Kind::Map(_)) {
                 let entries = self.mapping(item, what);
                 self.check_keys(&entries, super::keys::SECRET_KEYS, &[], what);
-                let (mut name, mut env) = (None, None);
+                let (mut name, mut file, mut env) = (None, None, None);
                 for e in &entries {
                     match e.key.as_str() {
                         "name" => name = self.scalar(&e.value, &format!("{what}: name")),
+                        "as" => file = self.scalar(&e.value, &format!("{what}: as")),
                         "env" => env = self.scalar(&e.value, &format!("{what}: env")),
                         _ => {}
                     }
@@ -339,10 +357,10 @@ impl Compiler<'_> {
                     }
                     continue;
                 };
-                (name, env)
+                (name, file, env)
             } else {
                 match self.scalar(item, &format!("{what} item")) {
-                    Some(name) => (name, None),
+                    Some(name) => (name, None, None),
                     None => continue,
                 }
             };
@@ -358,6 +376,24 @@ impl Compiler<'_> {
                     .add(item.pos, format!("{what}: {name} is granted twice"));
                 continue;
             }
+            // No `as:` keeps the secret's own name, and so does `as:` it.
+            let file = match file {
+                None => String::new(),
+                Some(f) if f.trim().is_empty() => {
+                    self.diags
+                        .add(item.pos, format!("{what}: as must not be empty"));
+                    continue;
+                }
+                Some(f) if !is_ident(&f) => {
+                    self.diags.add(
+                        item.pos,
+                        format!("{what}: as {f:?} is not a valid secret name, such as NPM_TOKEN"),
+                    );
+                    continue;
+                }
+                Some(f) if f == name => String::new(),
+                Some(f) => f,
+            };
             // No `env:` is a file-only grant; an empty one is a mistake.
             if env.as_deref().is_some_and(|e| e.trim().is_empty()) {
                 self.diags
@@ -384,6 +420,7 @@ impl Compiler<'_> {
             out.push(ir::StepSecret {
                 name,
                 env,
+                file,
                 ..Default::default()
             });
         }

@@ -50,7 +50,7 @@ A pipeline is the YAML file `.hod/pipeline.yaml` at the root of a repository. Th
 | `timeout` | duration | `6h` (the server's `HOD_JOB_TIMEOUT`) | How long the job may run ([Timeouts](../pipelines/failures.md#timeouts)) |
 | `retry` | int or list of `{when, exit_codes, max}` | | Run a failed job again ([Retries](../pipelines/failures.md#retries)) |
 | `allow_failure` | `true` or `{exit_codes}` | `false` | A failure doesn't fail the run ([Allowed failures](../pipelines/failures.md#allowed-failures)) |
-| `secrets` | list of names or `{name, env}` | | Secrets for every step ([Secrets](../pipelines/secrets.md#secrets)) |
+| `secrets` | list of names or `{name, as, env}` | | Secrets for every step ([Secrets](../pipelines/secrets.md#secrets)) |
 | `identity` | `{audience}` or list of `{name, audience}` | | OIDC tokens for every step ([Cloud identity](../pipelines/secrets.md#cloud-identity)) |
 | `guards` | list of `{uses, with}` | | Components that run for the whole job, such as an egress guard |
 | `uses` | component reference | | Make the job from a template ([Components](../pipelines/components.md#templates)) |
@@ -88,7 +88,7 @@ A job with `uses` takes only `uses`, `with`, `needs`, `if`, `matrix` and `secret
 | `push` | list of ref globs | | Refs the step may push to ([Pushing](../pipelines/jobs.md#pushing-to-the-repository)) |
 | `timeout` | duration | the job's | How long the step may run |
 | `allow_failure` | `true` or `{exit_codes}` | `false` | The step's failure doesn't fail the job |
-| `secrets` | list of names or `{name, env}` | the job's | Secrets for this step |
+| `secrets` | list of names or `{name, as, env}` | the job's | Secrets for this step; `as` is the name it sees one by, such as the name a component asks for |
 | `identity` | `{audience}` or list of `{name, audience}` | the job's | OIDC tokens for this step |
 
 ## Services

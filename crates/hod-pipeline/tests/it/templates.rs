@@ -247,6 +247,32 @@ jobs:
     );
 }
 
+#[test]
+fn a_template_grant_keeps_its_as_when_the_caller_maps_it() {
+    let t = r#"name: t
+secrets: [registry]
+jobs:
+  j:
+    steps:
+      - run: x
+        secrets: [{name: registry, as: REGISTRY_TOKEN}]
+"#;
+    let src = r#"version: 0
+on: [push]
+jobs:
+  x:
+    uses: ./.hod/components/t
+    secrets: {registry: ORG_REGISTRY}
+"#;
+    let p = compile(src, &files(&[(".hod/components/t/component.yaml", t)]))
+        .unwrap_or_else(|d| panic!("{d}"));
+    let g = &job(&p, "x/j").steps[0].secrets[0];
+    assert_eq!(
+        (g.name.as_str(), g.file.as_str()),
+        ("ORG_REGISTRY", "REGISTRY_TOKEN")
+    );
+}
+
 /// Each case: the pipeline's jobs, extra files, and substrings the
 /// diagnostics must contain.
 const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[

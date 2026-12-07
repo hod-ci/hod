@@ -111,8 +111,9 @@ pub const CACHE_ENTRY_KEYS: &[&str] = &["paths", "key_files"];
 /// A step's `cache:`.
 pub const STEP_CACHE_KEYS: &[&str] = &["inputs"];
 
-/// A `secrets:` grant, as a mapping.
-pub const SECRET_KEYS: &[&str] = &["name", "env"];
+/// A `secrets:` grant, as a mapping: the server's secret, the name the step
+/// sees it by (its file in `$HOD_SECRETS`), and a variable it's also put in.
+pub const SECRET_KEYS: &[&str] = &["name", "env", "as"];
 
 /// An `identity:` grant.
 pub const IDENTITY_KEYS: &[&str] = &["name", "audience"];
