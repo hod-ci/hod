@@ -46,7 +46,7 @@ The rule's role replaces the one it gave before; `""` takes it away. A role gran
 
 With GitHub sign-in on, the server sets a role rule for you the first time it starts, if the org has never had one: the GitHub org that owns the App gives its admins `owner` and its members `member` (what members may do in projects is the org's default project role). For an App owned by a person rather than an org, that person becomes the owner. The rule only counts GitHub sign-ins:
 
-```cel
+```text
 claims.iss == "https://github.com" && "acme" in claims.org_roles ? (claims.org_roles["acme"] == "admin" ? "owner" : "member") : ""
 ```
 
