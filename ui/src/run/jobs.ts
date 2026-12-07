@@ -22,3 +22,15 @@ export function jobDetail(j: Job, now: number): string {
 
 /** Whether `j` might still change, so its time counts up. */
 export const isLive = (j: Job) => j.status !== 'ended'
+
+/** A short note beside a step's name. In a job that ran out of memory
+ * (`code` `oom`), the failed step with a reason is the one: its reason says
+ * what the kernel killed. */
+export function stepTag(
+  s: { outcome?: string | null; reason: string },
+  code: string | null | undefined,
+) {
+  if (s.outcome === 'cached') return 'cached'
+  if (code === 'oom' && s.outcome === 'failure' && s.reason) return 'out of memory'
+  return undefined
+}

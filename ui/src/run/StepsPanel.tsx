@@ -7,6 +7,7 @@ import type { Schemas } from '~/api/client'
 import { jobLook, StatusIcon, stepLook } from '~/components/StatusBadge'
 import { cn } from '~/lib/cn'
 import { duration } from '~/lib/duration'
+import { stepTag } from './jobs'
 
 type Job = Schemas['Job']
 type Attempt = Schemas['JobAttempt']
@@ -87,7 +88,7 @@ export function StepsPanel({
                 onClick={() => onTarget({ kind: 'job', step: s.index })}
                 icon={<StatusIcon look={look} size={13} />}
                 label={s.name}
-                tag={s.outcome === 'cached' ? 'cached' : undefined}
+                tag={stepTag(s, attempt?.reason_code)}
                 right={s.duration_ms != null ? duration(s.duration_ms) : look.label}
                 title={s.reason || undefined}
               />
