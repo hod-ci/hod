@@ -360,7 +360,7 @@ Decided with the user on 2026-12-02:
 - **`/account`:** your name and identities, your orgs and roles, and your tokens across all orgs: name, org, role cap, created, expiry (amber under 7 days), last used, Revoke. "New token" asks the name, org (the current one first), role (no higher than yours) and days, then shows the token once. No regenerate: make a new one and revoke the old.
 - **`/admin/users`**, for server admins: users with identities, orgs, admin flags and last sign-in; disable, enable, make admin.
 - **Read-only callers:** Settings, members and audit are hidden from those who can't open them; a direct URL shows a "not allowed" page naming the role needed. Rerun, Cancel, Run pipeline and `r` are disabled with a tooltip on hover and focus ("Needs the run role on app. Ask an owner of acme."), and ⌘K leaves them out.
-- **Signed out on a public project:** the frame with a Sign in button, no org navigation beyond the public projects, no ⌘K actions, run actions hidden. A private project or org sends to `/login`.
+- **Signed out on a public project:** the frame with a Sign in button, no org navigation beyond the public projects, no ⌘K actions, run actions hidden. A private project or org sends to `/login`. `/` opens the server's org, not `/login`, so a visitor finds its public projects.
 - **Live:** membership and role changes already end open streams (`hod_access`); on reconnect the UI refetches the session and `my_role`, so buttons follow a role change without a reload.
 
 **Checklist:**

@@ -121,3 +121,10 @@ test('signed out, a public project reads and a private one asks to sign in', asy
   await page.goto('/acme/api')
   await expect(page).toHaveURL(/\/login/)
 })
+
+test("signed out, / opens the server's org", async ({ page }) => {
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/acme$/)
+  await expect(page.getByRole('link', { name: 'web', exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+})

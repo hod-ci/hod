@@ -1,6 +1,7 @@
 // "/": the server's org, or the first org the user has a role in. Signed
-// out, the login page. A user nobody gave a role yet sees that here
-// (design/auth.md, section 5).
+// out, the server's org too: its public projects read without a session,
+// and an org with none answers 401, which goes to /login (main.tsx). A user
+// nobody gave a role yet sees that here (design/auth.md, section 5).
 import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { api, isUnauthorized } from '~/api/client'
@@ -13,12 +14,13 @@ export const Route = createFileRoute('/')({
   beforeLoad: async ({ context }) => {
     const [server, session] = await Promise.all([
       context.queryClient.ensureQueryData(serverQuery),
-      context.queryClient.fetchQuery(currentSessionQuery),
-    ]).catch((e: unknown) => {
-      if (isUnauthorized(e)) throw redirect({ to: '/login' })
-      throw e
-    })
+      context.queryClient.fetchQuery(currentSessionQuery).catch((e: unknown) => {
+        if (isUnauthorized(e)) return undefined
+        throw e
+      }),
+    ])
     let org = server.org
+    if (!session) throw redirect({ to: '/$org', params: { org } })
     if (!session.server_admin && !session.orgs.some((m) => m.org === org)) {
       const first = session.orgs[0]
       if (!first) return { name: session.user?.name }
