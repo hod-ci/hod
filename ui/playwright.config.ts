@@ -5,7 +5,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const port = 5199
-export const infoFile = new URL('./test-results/e2e-server.json', import.meta.url).pathname
+// Not in test-results/, which Playwright empties as the tests start.
+export const infoFile = new URL('./e2e-server.json', import.meta.url).pathname
 
 export default defineConfig({
   testDir: 'e2e',
@@ -17,7 +18,10 @@ export default defineConfig({
   webServer: {
     command:
       'cargo run --quiet -p hod-server --features ui,testing --example ui_e2e --manifest-path ../Cargo.toml',
-    url: `http://127.0.0.1:${port}/healthz`,
+    // Ready when it prints its info, after seeding the org and writing
+    // infoFile. Not `url`: Playwright takes whichever comes first, and
+    // /healthz answers before the seeding.
+    wait: { stdout: /"idp":/ },
     env: { HOD_E2E_PORT: String(port), HOD_E2E_INFO: infoFile },
     timeout: 600_000,
     reuseExistingServer: false,
