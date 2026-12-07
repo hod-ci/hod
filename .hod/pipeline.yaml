@@ -333,9 +333,11 @@ jobs:
         files: [mutants.out/]
 
   # Coverage of the test suite (design/testing.md, section 6), on main
-  # and every night: a report as job files, not a gate.
+  # and every night: a report as job files, not a gate. After test, never
+  # beside it: each starts its own GitLab and runs the whole suite, and
+  # the two together don't fit in the runner's memory.
   coverage:
-    needs: [celcheck]
+    needs: [celcheck, test]
     if: >-
       (event.type == "push" && event.branch == "main")
       || (event.type == "schedule" && event.name == "nightly")
