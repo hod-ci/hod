@@ -104,7 +104,7 @@ regex = "1.13.2"
 # Registry::new installs Hod's provider as the process default
 # (hod_tls::install_default).
 oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
-object_store ={ version = "0.14.2", features = ["aws"] }
+object_store = { version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
 # HTTP, the same version gix's transport uses. No TLS provider of its own:
 # every client is made by hod-tls, with its config (KIL-101).

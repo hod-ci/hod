@@ -42,52 +42,53 @@ ignore = true
 [bans]
 # Two versions of one crate cost build time, binary size and a second thing
 # to audit. A dependency that brings in a new one fails here: update ours to
-# match, or add a skip below. Each skip names the version that only someone
-# else's crate still holds, and why; cargo-deny warns once it no longer
-# matches, so it is removed when upstream catches up.
+# match, or add a skip below. Each skip names the semver series that only
+# someone else's crate still holds (base64@0.22, syn@2), and why: patch
+# updates still match, and cargo-deny warns once upstream moves off it, so
+# the skip is removed then.
 multiple-versions = "deny"
 wildcards = "allow"
 skip = [
     # base64 0.22: cel, sqlx, oci-client, connectrpc and buffa.
-    "base64@0.22.1",
+    "base64@0.22",
     # The RustCrypto 0.10 digest stack: cranelift-codegen's incremental
     # cache (wasmtime) and crc-fast (object_store).
-    "block-buffer@0.10.4",
-    "cpufeatures@0.2.17",
-    "crypto-common@0.1.6",
-    "digest@0.10.7",
-    "sha2@0.10.9",
+    "block-buffer@0.10",
+    "cpufeatures@0.2",
+    "crypto-common@0.1",
+    "digest@0.10",
+    "sha2@0.10",
     # const-oid 0.9: der 0.7 and x509-cert (sigstore-verify).
-    "const-oid@0.9.6",
+    "const-oid@0.9",
     # hashbrown 0.14: dashmap (gix-tempfile). 0.15 and foldhash 0.1: buffa.
     # 0.16: hashlink 0.11 (sqlx), gimli and clru.
-    "hashbrown@0.14.5",
-    "hashbrown@0.15.5",
-    "hashbrown@0.16.1",
-    "foldhash@0.1.5",
-    "hashlink@0.11.1",
+    "hashbrown@0.14",
+    "hashbrown@0.15",
+    "hashbrown@0.16",
+    "foldhash@0.1",
+    "hashlink@0.11",
     # io-lifetimes 2: fs-set-times (cap-std).
-    "io-lifetimes@2.0.4",
+    "io-lifetimes@2",
     # itertools 0.14: wasmtime's Cranelift.
-    "itertools@0.14.0",
+    "itertools@0.14",
     # parking_lot 0.12: sqlx (futures-intrusive), cel (antlr4rust) and
     # object_store; gix is on 0.13.
-    "parking_lot@0.12.5",
-    "parking_lot_core@0.9.12",
-    "lock_api@0.4.14",
-    "redox_syscall@0.5.18",
+    "parking_lot@0.12",
+    "parking_lot_core@0.9",
+    "lock_api@0.4",
+    "redox_syscall@0.5",
     # syn 2: proc macros not yet on syn 3.
-    "syn@2.0.119",
+    "syn@2",
     # thiserror 1: witx (wasmtime-wasi's wiggle macros).
-    "thiserror@1.0.69",
-    "thiserror-impl@1.0.69",
+    "thiserror@1",
+    "thiserror-impl@1",
     # tower-http 0.6: reqwest. hod-server is on 0.7.
-    "tower-http@0.6.11",
+    "tower-http@0.6",
     # untrusted 0.7: aws-lc-rs.
-    "untrusted@0.7.1",
+    "untrusted@0.7",
     # Windows only: Hod ships for Linux.
-    "windows-link@0.2.1",
-    "windows-sys@0.61.2",
+    "windows-link@0.2",
+    "windows-sys@0.61",
 ]
 # The CLI and hod-runner are Apache-2.0 and must never link the AGPL server
 # crates (LICENSE): only hod-server may depend on hod-store, hod-forge and
