@@ -122,6 +122,27 @@ test('signed out, a public project reads and a private one asks to sign in', asy
   await expect(page).toHaveURL(/\/login/)
 })
 
+test('a server admin with no role joins the org as owner, then logs the CLI in', async ({
+  page,
+}) => {
+  await signInAs(page, 'ada', 'Ada', '/acme/settings/members')
+  const join = page.getByRole('button', { name: 'Join acme as owner' })
+  await expect(join).toBeVisible()
+  await expect(page.getByTestId('member-Ada')).toHaveCount(0)
+
+  // hod login's consent page, as the CLI opens it; Approve would go to the
+  // CLI on 127.0.0.1, so the test stops before it.
+  await page.goto('/cli-login?port=40000&state=s&code_challenge=c&name=laptop&org=acme')
+  await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0)
+  await join.click()
+  await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
+  await expect(page.getByText('whatever your role (owner) allows')).toBeVisible()
+
+  await page.goto('/acme/settings/members')
+  await expect(page.getByTestId('member-Ada')).toBeVisible()
+  await expect(join).toHaveCount(0)
+})
+
 test("signed out, / opens the server's org", async ({ page }) => {
   await page.goto('/')
   await expect(page).toHaveURL(/\/acme$/)

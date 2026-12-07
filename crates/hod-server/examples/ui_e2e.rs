@@ -89,13 +89,17 @@ async fn main() {
         .and_then(|p| p.parse().ok())
         .unwrap_or(0);
     // People sign in through a fake OIDC provider named `idp`; Playwright
-    // picks who with its `/next` (design/auth.md, phase A4).
+    // picks who with its `/next` (design/auth.md, phase A4). `ada` is a
+    // server admin with no role in acme.
     let idp = FakeIdp::start().await;
     let Some(server) = TestServer::start_opts(TestOptions {
         port,
         auth: hod_server::config::AuthConfig {
             providers: vec![idp.provider("idp")],
-            server_admins: Vec::new(),
+            server_admins: vec![hod_server::config::IdentityRef {
+                issuer: idp.issuer(),
+                subject: "ada".into(),
+            }],
         },
         ..Default::default()
     })

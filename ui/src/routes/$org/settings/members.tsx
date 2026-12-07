@@ -1,12 +1,14 @@
 // An org's members and invite links (design/auth.md, phase A4). Owners
 // change roles and remove people here; new people join through an invite
-// link, since Hod keeps no directory of the server's users.
+// link, since Hod keeps no directory of the server's users. A server admin
+// who isn't a member can join as an owner, which a fresh server needs for
+// its first owner.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { UserMinus } from 'lucide-react'
 import { useState } from 'react'
 import { api, call, type Schemas } from '~/api/client'
-import { invitesQuery, membersQuery } from '~/api/queries'
+import { currentSessionQuery, invitesQuery, membersQuery } from '~/api/queries'
 import { isReauth } from '~/api/reauth'
 import { Button } from '~/components/Button'
 import { Dialog } from '~/components/Dialog'
@@ -20,6 +22,7 @@ import {
   Td,
   TextInput,
 } from '~/components/Form'
+import { JoinAsOwner } from '~/components/JoinAsOwner'
 import { EmptyState, ErrorPanel } from '~/components/Panels'
 import type { OrgRole } from '~/lib/access'
 import { identitiesText } from '~/lib/identities'
@@ -35,6 +38,8 @@ function Members() {
   const { org } = Route.useParams()
   const qc = useQueryClient()
   const q = useQuery(membersQuery(org))
+  const session = useQuery(currentSessionQuery).data
+  const me = session?.server_admin ? session.user?.id : undefined
   const [removing, setRemoving] = useState<Member>()
   const refresh = () => qc.invalidateQueries({ queryKey: membersQuery(org).queryKey })
   const setRole = useMutation({
@@ -58,6 +63,9 @@ function Members() {
 
   return (
     <>
+      {me && q.data && !q.data.members.some((m) => m.user === me) && (
+        <JoinAsOwner org={org} user={me} />
+      )}
       <Section
         title="Members"
         description="Roles in the org: viewers read every project, members get the default project role, owners manage the org."

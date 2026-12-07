@@ -2,14 +2,16 @@
 // it with the port it listens on, a state and a PKCE challenge, and the
 // token it asks for. Approving makes a one-time code and sends the browser
 // back to the CLI on 127.0.0.1, which trades the code for the token. The
-// page itself never sees the token.
+// page itself never sees the token. A token belongs to a membership: a
+// server admin who isn't a member of the org can join it as an owner here.
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api, call, isUnauthorized, type Schemas } from '~/api/client'
-import { currentSessionQuery } from '~/api/queries'
+import { currentSessionQuery, serverQuery } from '~/api/queries'
 import { isReauth } from '~/api/reauth'
 import { Button } from '~/components/Button'
+import { JoinAsOwner } from '~/components/JoinAsOwner'
 import { Mark } from '~/components/Mark'
 import { ErrorPanel } from '~/components/Panels'
 import { Centered } from './__root'
@@ -45,7 +47,10 @@ export const Route = createFileRoute('/cli-login')({
     return out
   },
   beforeLoad: async ({ context, location }) => {
-    await context.queryClient.fetchQuery(currentSessionQuery).catch((e: unknown) => {
+    await Promise.all([
+      context.queryClient.fetchQuery(currentSessionQuery),
+      context.queryClient.ensureQueryData(serverQuery),
+    ]).catch((e: unknown) => {
       if (isUnauthorized(e)) throw redirect({ to: '/login', search: { next: location.href } })
       throw e
     })
@@ -64,8 +69,20 @@ const roleText: Record<TokenRole, string> = {
 function CliLogin() {
   const search = Route.useSearch()
   const session = useQuery(currentSessionQuery).data
+  const server = useQuery(serverQuery).data
   const orgs = session?.orgs ?? []
   const [org, setOrg] = useState(orgs.some((m) => m.org === search.org) ? search.org : orgs[0]?.org)
+  // A server admin can join the org the CLI asked for, or with no org at
+  // all, the server's.
+  const member = (o: string) => orgs.some((m) => m.org === o)
+  const joinable =
+    session?.server_admin && session.user
+      ? search.org && !member(search.org)
+        ? search.org
+        : orgs.length === 0
+          ? server?.org
+          : undefined
+      : undefined
   const valid =
     Number.isInteger(search.port) &&
     search.port >= 1024 &&
@@ -104,6 +121,18 @@ function CliLogin() {
           title="This link isn't from hod login"
           error="Run hod login again, and open the address it prints."
         />
+      </Centered>
+    )
+  }
+  if (joinable && session?.user) {
+    return (
+      <Centered>
+        <div className="mb-4 flex items-center gap-2">
+          <Mark className="size-6" />
+          <h1 className="font-semibold text-[17px]">Log in to the Hod CLI?</h1>
+        </div>
+        <p className="pb-2 text-secondary">Personal tokens work in an org you're a member of.</p>
+        <JoinAsOwner org={joinable} user={session.user.id} onJoined={() => setOrg(joinable)} />
       </Centered>
     )
   }
