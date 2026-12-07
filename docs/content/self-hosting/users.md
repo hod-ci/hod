@@ -32,7 +32,7 @@ Someone who signs in for the first time gets an account with no access: "You're 
 
 ## Role rules
 
-An org can also give roles at every sign-in with a **role rule**, CEL over the sign-in's claims (the ID token's and userinfo's; for GitHub, `id`, `login`, `name`, `email`, `orgs` (orgs they're an active member of, not an outside collaborator, among those where the App is installed), `org_roles` (`{"acme": "admin"}`), and `teams` as `org/slug`, read only when the rule names `teams`):
+An org can also give roles at every sign-in with a **role rule**, CEL over the sign-in's claims (the ID token's and userinfo's; for GitHub, `iss` (GitHub's URL, such as `https://github.com`), `sub` (the numeric user ID, as a string), `id`, `login`, `name`, `email`, `orgs` (orgs they're an active member of, not an outside collaborator, among those where the App is installed), `org_roles` (`{"acme": "admin"}`), and `teams` as `org/slug`, read only when the rule names `teams`):
 
 ```sh
 API=localhost:8080/api/v1; AUTH="Authorization: Bearer $HOD_ADMIN_TOKEN"
@@ -41,6 +41,16 @@ curl -H "$AUTH" -X PATCH $API/orgs/default -H 'content-type: application/json' \
 ```
 
 The rule's role replaces the one it gave before; `""` takes it away. A role granted by hand stays, and the person gets the higher of the two. A rule that fails (a missing claim, say) changes nothing and is logged. Before saving a rule, an owner can try it in the web UI ("Try with my sign-in", or `POST /orgs/{org}/role-rule/try`): it runs on the claims of their own latest sign-in, which Hod keeps with their session and nowhere else, and shows those claims and the role they'd get.
+
+### The default rule from GitHub
+
+With GitHub sign-in on, the server sets a role rule for you the first time it starts, if the org has never had one: the GitHub org that owns the App gives its admins `owner` and its members `member` (what members may do in projects is the org's default project role). For an App owned by a person rather than an org, that person becomes the owner. The rule only counts GitHub sign-ins:
+
+```cel
+claims.iss == "https://github.com" && "acme" in claims.org_roles ? (claims.org_roles["acme"] == "admin" ? "owner" : "member") : ""
+```
+
+It's an ordinary rule: change it or remove it in the org's settings. Hod sets it once, so a rule you removed stays removed. The audit log shows it as set by Hod. Only the App's own org counts, never every org the App is installed on, since anyone can install a public App on their own org; the App must be installed on its own org too, or sign-in can't see who is a member there (the server log warns). If GitHub can't be reached when the server starts, the next start tries again.
 
 ## With the admin token
 
