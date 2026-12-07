@@ -450,9 +450,11 @@ jobs:
   # fails.
   # GHCR_TOKEN is a classic GitHub token with write:packages only (ghcr.io
   # takes no other kind outside GitHub Actions), with a rule limiting it to
-  # main on the server. It's granted to the push step only, the last one, so
-  # the build never sees it. One build at a time (the runner's memory); a
-  # newer push supersedes builds still waiting.
+  # main on the server. The build never sees it: oci-login, granted it as the
+  # OCI_PASSWORD it reads, writes ~/.docker/config.json after the build, and
+  # the file is there only while the push step, granted GHCR_TOKEN, runs.
+  # One build at a time (the runner's memory); a newer push supersedes
+  # builds still waiting.
   image:
     needs: [build]
     if: event.type == "push" && event.branch == "main"
@@ -471,11 +473,14 @@ jobs:
             --label "org.opencontainers.image.revision=$HOD_SHA" \
             --label org.opencontainers.image.source=https://github.com/hod-ci/hod \
             -t "$REPO:$tag" .
+      - name: docker login
+        uses: ./components/oci-login
+        with: {registry: ghcr.io, username: itayporezky}
+        secrets: [{name: GHCR_TOKEN, as: OCI_PASSWORD}]
       # The SHA tag first: :edge only ever names an image that's pushed.
       - name: docker push
         run: |
           tag=$(printf %.12s "$HOD_SHA")
-          docker login ghcr.io -u itayporezky --password-stdin < "$HOD_SECRETS/GHCR_TOKEN"
           docker push "$REPO:$tag"
           main=$(wget -qO- --header 'Accept: application/vnd.github.sha' https://api.github.com/repos/hod-ci/hod/commits/main)
           if [ "$main" = "$HOD_SHA" ]; then
@@ -484,5 +489,4 @@ jobs:
           else
             echo "main is at $main now, not $HOD_SHA: :edge stays where it is"
           fi
-          docker logout ghcr.io
         secrets: [GHCR_TOKEN]
