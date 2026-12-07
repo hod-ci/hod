@@ -1648,6 +1648,7 @@ case "$*" in
   *"{{{{.State.Running}}}}"*) echo true ;;
   "network create"*) echo net-id ;;
   "run --detach"*) echo container-id ;;
+  *"{{{{.Id}}}} {{{{.State.OOMKilled}}}}"*) echo "$4-id false 0" ;;
   *"hod-t-job-c1 sh -c p="*) echo oom 0; echo oom_kill 2 ;;
 esac
 exit 0

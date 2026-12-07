@@ -382,6 +382,36 @@ jobs:
     assert_eq!((other.code, other.attempts), (Some(ReasonCode::Oom), 1));
 }
 
+#[test]
+fn a_container_a_docker_job_starts_that_runs_out_of_memory_fails_it_with_oom() {
+    // The job's daemon puts its containers below its own cgroup, whose
+    // counters count them too.
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    image: {IMAGE}
+    docker: true
+    steps:
+      - run: docker run --rm --memory 32m --memory-swap 32m {IMAGE} tail /dev/zero || exit 101
+"#
+    );
+    let Some((r, logs)) = run_in_docker("dind-oom", &pipeline, false) else {
+        return;
+    };
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::Oom), "{a:#?}\n{logs:#?}");
+    assert!(
+        a.reason.ends_with(
+            " in the job's Docker daemon or its containers because it reached a memory limit; use less memory, or raise the limit"
+        ),
+        "{}",
+        a.reason
+    );
+}
+
 /// Docker resources this test process created that are still there.
 fn leftovers() -> Vec<String> {
     let own = format!("label=sh.hod.pid={}", std::process::id());

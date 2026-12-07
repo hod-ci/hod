@@ -11,10 +11,13 @@
 //!
 //! The runner may not see the host's cgroups (it runs in a container, or
 //! Docker is remote or rootless), so the counters are read from inside the
-//! container with `docker exec`, from the cgroup `/proc/self/cgroup` names.
-//! Under Docker's default private cgroup namespace that is `/`, the
-//! container's own; with `cgroupns=host` it is the container's full path.
-//! A container without `sh` (a scratch service image) is asked through
+//! container with `docker exec`. Under Docker's default private cgroup
+//! namespace, the container's own cgroup is the namespace's root, though
+//! `docker exec` may land below it: dind's entrypoint moves its processes
+//! to `/init`, so the root can hold the containers' cgroups. With
+//! `cgroupns=host`, `/proc/self/cgroup` names the full path, and the
+//! container's cgroup is the one named after its ID (`docker-<id>.scope`,
+//! `docker/<id>`). A container without `sh` (a scratch service image) is asked through
 //! Docker's `State.OOMKilled` instead, which containerd sets when the same
 //! counter rises; it only says whether anything was killed. cgroup v1 isn't
 //! read: nothing is reported there.
@@ -24,10 +27,11 @@ use std::collections::HashMap;
 use super::Docker;
 use crate::{OomKill, OomPlace};
 
-/// Prints the `oom` and `oom_kill` lines of the calling process's cgroup's
-/// `memory.events`, with `sh` builtins only. Exits 3 without a cgroup v2
-/// entry.
-const PROBE: &str = r#"p=; while IFS= read -r l; do case $l in 0::*) p=${l#0::};; esac; done </proc/self/cgroup; [ -n "$p" ] || exit 3; p=${p%/}; while read -r k v; do case $k in oom|oom_kill) echo "$k $v";; esac; done <"/sys/fs/cgroup$p/memory.events""#;
+/// Prints the `oom` and `oom_kill` lines of the `memory.events` of the
+/// container whose full ID is `$1`, with `sh` builtins only: the cgroup in
+/// `/proc/self/cgroup` named after the ID, else the namespace's root. Exits
+/// 3 without a cgroup v2 entry.
+const PROBE: &str = r#"p=; while IFS= read -r l; do case $l in 0::*) p=${l#0::};; esac; done </proc/self/cgroup; [ -n "$p" ] || exit 3; case $p in *"$1"*) r=${p#*"$1"}; p=${p%%"$1"*}$1${r%%/*};; *) p=;; esac; while read -r k v; do case $k in oom|oom_kill) echo "$k $v";; esac; done <"/sys/fs/cgroup$p/memory.events""#;
 
 /// A container's counters, as last read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,23 +95,26 @@ impl Watch {
 impl Docker {
     /// `container`'s OOM counters: from its cgroup, else from Docker's flag.
     fn memory_events(&self, container: &str) -> Option<Events> {
+        let out = self
+            .output(&[
+                "inspect",
+                "--format",
+                "{{.Id}} {{.State.OOMKilled}} {{.HostConfig.Memory}}",
+                container,
+            ])
+            .ok()?;
+        let mut fields = out.split_whitespace();
+        let (id, killed, memory) = (fields.next()?, fields.next()?, fields.next()?);
         let probed = self
-            .output(&["exec", "--user", "0", container, "sh", "-c", PROBE])
+            .output(&[
+                "exec", "--user", "0", container, "sh", "-c", PROBE, "probe", id,
+            ])
             .ok()
             .and_then(|out| parse(&out));
         probed.or_else(|| {
-            let out = self
-                .output(&[
-                    "inspect",
-                    "--format",
-                    "{{.State.OOMKilled}} {{.HostConfig.Memory}}",
-                    container,
-                ])
-                .ok()?;
-            let (killed, memory) = out.split_once(' ')?;
             let killed = killed == "true";
             Some(Events {
-                oom: u64::from(killed && memory.trim() != "0"),
+                oom: u64::from(killed && memory != "0"),
                 oom_kill: u64::from(killed),
                 flag: true,
             })
