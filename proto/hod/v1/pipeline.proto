@@ -232,6 +232,10 @@ enum RetryWhen {
   // Hod's or the infrastructure's fault (`error`): setup, checkout, the
   // runner.
   RETRY_WHEN_ERROR = 3;
+  // A step failed after the kernel's OOM killer killed one of the job's
+  // processes (reason `oom`, result `failure`: `RETRY_WHEN_FAILURE`
+  // matches it too).
+  RETRY_WHEN_OOM = 4;
 }
 
 // AllowFailure says which failures of a job or step are allowed: they

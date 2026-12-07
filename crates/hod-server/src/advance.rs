@@ -442,6 +442,7 @@ fn after_failure(
         return AfterFailure::FAIL;
     }
     let cause = match end.result {
+        JobResult::Failure if end.code == Some(ReasonCode::Oom) => Cause::Oom(facts.exit_code),
         JobResult::Failure => Cause::Failure(facts.exit_code),
         JobResult::TimedOut => Cause::TimedOut,
         JobResult::Error => Cause::Error,

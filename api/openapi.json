@@ -8743,6 +8743,7 @@
         "description": "Why a job didn't succeed, for programs; `reason` says it for people.\nThe code decides the job's result ([`ReasonCode::result`]).",
         "enum": [
           "script",
+          "oom",
           "missing_output",
           "bad_output",
           "bad_export",

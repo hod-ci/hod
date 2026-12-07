@@ -1320,6 +1320,11 @@ status_enum! {
     ReasonCode {
         /// A step failed.
         Script = "script",
+        /// A step failed, and the kernel's OOM killer had killed a process
+        /// of the job (in its container, a service, its Docker daemon or a
+        /// component's container) since the last check: the machine, or a
+        /// memory limit, ran out of memory.
+        Oom = "oom",
         /// A step's declared file or output doesn't exist.
         MissingOutput = "missing_output",
         /// A step wrote an output that isn't of its declared type, or is too
@@ -1382,7 +1387,7 @@ impl ReasonCode {
     pub fn result(self) -> JobResult {
         use ReasonCode::*;
         match self {
-            Script | MissingOutput | BadOutput | BadExport | OutputConflict | Secret
+            Script | Oom | MissingOutput | BadOutput | BadExport | OutputConflict | Secret
             | Expression | Post | Config | LogLimit => JobResult::Failure,
             Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,

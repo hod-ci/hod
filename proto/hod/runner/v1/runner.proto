@@ -442,6 +442,9 @@ enum JobOutcome {
   // tag its registry doesn't have, an invalid image reference, docker: true
   // or services on a host job. A failure, never retried.
   JOB_OUTCOME_CONFIG = 16;
+  // A step failed, and the kernel's OOM killer had killed one of the job's
+  // processes: a failure.
+  JOB_OUTCOME_OOM = 17;
 }
 
 // CompleteJobResponse acknowledges a completed job.

@@ -39,6 +39,7 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
     match code {
         None => O::JOB_OUTCOME_SUCCESS,
         Some(ReasonCode::Script) => O::JOB_OUTCOME_SCRIPT,
+        Some(ReasonCode::Oom) => O::JOB_OUTCOME_OOM,
         Some(ReasonCode::MissingOutput) => O::JOB_OUTCOME_MISSING_OUTPUT,
         Some(ReasonCode::BadOutput) => O::JOB_OUTCOME_BAD_OUTPUT,
         Some(ReasonCode::BadExport) => O::JOB_OUTCOME_BAD_EXPORT,

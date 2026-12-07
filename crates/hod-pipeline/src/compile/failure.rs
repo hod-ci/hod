@@ -262,6 +262,7 @@ impl Compiler<'_> {
                                 "failure" => W::RETRY_WHEN_FAILURE,
                                 "timeout" => W::RETRY_WHEN_TIMEOUT,
                                 "error" => W::RETRY_WHEN_ERROR,
+                                "oom" => W::RETRY_WHEN_OOM,
                                 other => {
                                     self.diags.add(
                                         e.value.pos,
@@ -280,17 +281,19 @@ impl Compiler<'_> {
                 }
             }
             // Exit codes come from failed steps, so a rule with them can
-            // only match failures.
+            // only match failures, out of memory or not.
+            let failures = [
+                ir::RetryWhen::RETRY_WHEN_FAILURE,
+                ir::RetryWhen::RETRY_WHEN_OOM,
+            ];
             if !rule.exit_codes.is_empty()
                 && !rule.when.is_empty()
-                && !rule
-                    .when
-                    .contains(&ir::RetryWhen::RETRY_WHEN_FAILURE.into())
+                && !failures.iter().any(|w| rule.when.contains(&(*w).into()))
             {
                 self.diags.add(
                     item.pos,
                     format!(
-                        "{rwhat}: exit_codes only match failures, so when must include failure"
+                        "{rwhat}: exit_codes only match failures, so when must include failure or oom"
                     ),
                 );
             }

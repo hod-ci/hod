@@ -15,6 +15,10 @@ pub enum RetryWhen {
     /// Hod's or the infrastructure's fault (`error`): setup, checkout, the
     /// runner.
     RETRY_WHEN_ERROR = 3i32,
+    /// A step failed after the kernel's OOM killer killed one of the job's
+    /// processes (reason `oom`, result `failure`: `RETRY_WHEN_FAILURE`
+    /// matches it too).
+    RETRY_WHEN_OOM = 4i32,
 }
 impl RetryWhen {
     ///Idiomatic alias for [`Self::RETRY_WHEN_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -29,6 +33,9 @@ impl RetryWhen {
     ///Idiomatic alias for [`Self::RETRY_WHEN_ERROR`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Error: Self = Self::RETRY_WHEN_ERROR;
+    ///Idiomatic alias for [`Self::RETRY_WHEN_OOM`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Oom: Self = Self::RETRY_WHEN_OOM;
 }
 impl ::core::default::Default for RetryWhen {
     fn default() -> Self {
@@ -128,6 +135,7 @@ impl ::buffa::Enumeration for RetryWhen {
             1i32 => ::core::option::Option::Some(Self::RETRY_WHEN_FAILURE),
             2i32 => ::core::option::Option::Some(Self::RETRY_WHEN_TIMEOUT),
             3i32 => ::core::option::Option::Some(Self::RETRY_WHEN_ERROR),
+            4i32 => ::core::option::Option::Some(Self::RETRY_WHEN_OOM),
             _ => ::core::option::Option::None,
         }
     }
@@ -140,6 +148,7 @@ impl ::buffa::Enumeration for RetryWhen {
             Self::RETRY_WHEN_FAILURE => "RETRY_WHEN_FAILURE",
             Self::RETRY_WHEN_TIMEOUT => "RETRY_WHEN_TIMEOUT",
             Self::RETRY_WHEN_ERROR => "RETRY_WHEN_ERROR",
+            Self::RETRY_WHEN_OOM => "RETRY_WHEN_OOM",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -154,6 +163,7 @@ impl ::buffa::Enumeration for RetryWhen {
                 ::core::option::Option::Some(Self::RETRY_WHEN_TIMEOUT)
             }
             "RETRY_WHEN_ERROR" => ::core::option::Option::Some(Self::RETRY_WHEN_ERROR),
+            "RETRY_WHEN_OOM" => ::core::option::Option::Some(Self::RETRY_WHEN_OOM),
             _ => ::core::option::Option::None,
         }
     }
@@ -163,6 +173,7 @@ impl ::buffa::Enumeration for RetryWhen {
             Self::RETRY_WHEN_FAILURE,
             Self::RETRY_WHEN_TIMEOUT,
             Self::RETRY_WHEN_ERROR,
+            Self::RETRY_WHEN_OOM,
         ]
     }
 }

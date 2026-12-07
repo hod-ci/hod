@@ -2597,6 +2597,7 @@ export interface components {
      */
     ReasonCode:
       | 'script'
+      | 'oom'
       | 'missing_output'
       | 'bad_output'
       | 'bad_export'

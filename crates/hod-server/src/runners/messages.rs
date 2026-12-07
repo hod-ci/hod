@@ -80,6 +80,7 @@ pub(super) fn reported_ending(
     let code = match outcome {
         EnumValue::Known(O::JOB_OUTCOME_SUCCESS) => return Ok(Ending::success()),
         EnumValue::Known(O::JOB_OUTCOME_SCRIPT) => ReasonCode::Script,
+        EnumValue::Known(O::JOB_OUTCOME_OOM) => ReasonCode::Oom,
         EnumValue::Known(O::JOB_OUTCOME_MISSING_OUTPUT) => ReasonCode::MissingOutput,
         EnumValue::Known(O::JOB_OUTCOME_BAD_OUTPUT) => ReasonCode::BadOutput,
         EnumValue::Known(O::JOB_OUTCOME_BAD_EXPORT) => ReasonCode::BadExport,

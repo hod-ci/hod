@@ -235,12 +235,17 @@ impl JobReport {
             return None;
         }
         match self.result {
-            JobResult::Failure => Some(Cause::Failure(self.steps.iter().find_map(
-                |s| match s.outcome {
+            JobResult::Failure => {
+                let code = self.steps.iter().find_map(|s| match s.outcome {
                     StepOutcome::Failure(code) if !s.allowed => Some(code),
                     _ => None,
-                },
-            ))),
+                });
+                Some(if self.code == Some(ReasonCode::Oom) {
+                    Cause::Oom(code)
+                } else {
+                    Cause::Failure(code)
+                })
+            }
             JobResult::TimedOut => Some(Cause::TimedOut),
             JobResult::Error => Some(Cause::Error),
             _ => None,

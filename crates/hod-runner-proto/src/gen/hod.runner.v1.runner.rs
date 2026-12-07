@@ -51,6 +51,9 @@ pub enum JobOutcome {
     /// tag its registry doesn't have, an invalid image reference, docker: true
     /// or services on a host job. A failure, never retried.
     JOB_OUTCOME_CONFIG = 16i32,
+    /// A step failed, and the kernel's OOM killer had killed one of the job's
+    /// processes: a failure.
+    JOB_OUTCOME_OOM = 17i32,
 }
 impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -104,6 +107,9 @@ impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_CONFIG`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Config: Self = Self::JOB_OUTCOME_CONFIG;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_OOM`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Oom: Self = Self::JOB_OUTCOME_OOM;
 }
 impl ::core::default::Default for JobOutcome {
     fn default() -> Self {
@@ -216,6 +222,7 @@ impl ::buffa::Enumeration for JobOutcome {
             14i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_EXPORT),
             15i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_POST),
             16i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CONFIG),
+            17i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_OOM),
             _ => ::core::option::Option::None,
         }
     }
@@ -241,6 +248,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_BAD_EXPORT => "JOB_OUTCOME_BAD_EXPORT",
             Self::JOB_OUTCOME_POST => "JOB_OUTCOME_POST",
             Self::JOB_OUTCOME_CONFIG => "JOB_OUTCOME_CONFIG",
+            Self::JOB_OUTCOME_OOM => "JOB_OUTCOME_OOM",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -292,6 +300,7 @@ impl ::buffa::Enumeration for JobOutcome {
             "JOB_OUTCOME_CONFIG" => {
                 ::core::option::Option::Some(Self::JOB_OUTCOME_CONFIG)
             }
+            "JOB_OUTCOME_OOM" => ::core::option::Option::Some(Self::JOB_OUTCOME_OOM),
             _ => ::core::option::Option::None,
         }
     }
@@ -314,6 +323,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_BAD_EXPORT,
             Self::JOB_OUTCOME_POST,
             Self::JOB_OUTCOME_CONFIG,
+            Self::JOB_OUTCOME_OOM,
         ]
     }
 }

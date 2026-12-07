@@ -14,34 +14,49 @@ pub enum Cause {
     TimedOut,
     /// Hod's or the infrastructure's fault (`error`).
     Error,
+    /// A failure after the kernel's OOM killer killed one of the job's
+    /// processes (`oom`, and `failure` too): with the failed step's exit
+    /// code, as [`Cause::Failure`].
+    Oom(Option<i32>),
 }
 
 impl Cause {
     fn exit_code(self) -> Option<i32> {
         match self {
-            Cause::Failure(code) => code,
+            Cause::Failure(code) | Cause::Oom(code) => code,
             _ => None,
         }
     }
 }
 
-/// Whether `rule` matches `cause`: its `when` (all three when empty), and
-/// its exit codes, which only failed steps have.
+/// Whether `rule` matches `cause`: its `when` (every kind when empty), and
+/// its exit codes, which only failed steps have. `failure` also matches
+/// failures out of memory.
 pub fn matches(rule: &ir::RetryRule, cause: Cause) -> bool {
     use ir::RetryWhen as W;
     let when = |w: W| rule.when.contains(&buffa::EnumValue::Known(w));
-    let kind = match cause {
-        Cause::Failure(_) => W::RETRY_WHEN_FAILURE,
-        Cause::TimedOut => W::RETRY_WHEN_TIMEOUT,
-        Cause::Error => W::RETRY_WHEN_ERROR,
+    let kind = |w: W| match cause {
+        Cause::Failure(_) => w == W::RETRY_WHEN_FAILURE,
+        Cause::Oom(_) => w == W::RETRY_WHEN_FAILURE || w == W::RETRY_WHEN_OOM,
+        Cause::TimedOut => w == W::RETRY_WHEN_TIMEOUT,
+        Cause::Error => w == W::RETRY_WHEN_ERROR,
     };
+    let when_matches = rule.when.is_empty()
+        || [
+            W::RETRY_WHEN_FAILURE,
+            W::RETRY_WHEN_TIMEOUT,
+            W::RETRY_WHEN_ERROR,
+            W::RETRY_WHEN_OOM,
+        ]
+        .into_iter()
+        .any(|w| when(w) && kind(w));
     if !rule.exit_codes.is_empty() {
         return cause
             .exit_code()
             .is_some_and(|c| rule.exit_codes.contains(&c))
-            && (rule.when.is_empty() || when(W::RETRY_WHEN_FAILURE));
+            && when_matches;
     }
-    rule.when.is_empty() || when(kind)
+    when_matches
 }
 
 /// The rule that runs a job again after `cause`: the first that matches
@@ -55,7 +70,8 @@ pub fn retry_rule(rules: &[ir::RetryRule], cause: Cause, used: &[u32]) -> Option
 }
 
 /// Whether `allow` allows `cause`: `true` allows every failure, timeout and
-/// error; exit codes only failures of a step with one of them.
+/// error; exit codes only failures (out of memory or not) of a step with
+/// one of them.
 pub fn allowed(allow: Option<&ir::AllowFailure>, cause: Cause) -> bool {
     let Some(a) = allow else { return false };
     a.any || cause.exit_code().is_some_and(|c| a.exit_codes.contains(&c))
@@ -117,6 +133,38 @@ mod tests {
         let errors = rule(&[W::RETRY_WHEN_ERROR, W::RETRY_WHEN_TIMEOUT], &[], 2);
         assert!(matches(&errors, Cause::Error) && matches(&errors, Cause::TimedOut));
         assert!(!matches(&errors, Cause::Failure(Some(1))));
+        assert!(!matches(&errors, Cause::Oom(Some(1))));
+    }
+
+    #[test]
+    fn oom_matches_oom_failure_and_every_kind_but_failure_alone_does_not_match_oom() {
+        let oom = rule(&[W::RETRY_WHEN_OOM], &[], 1);
+        assert!(matches(&oom, Cause::Oom(Some(101))));
+        assert!(matches(&oom, Cause::Oom(None)));
+        assert!(!matches(&oom, Cause::Failure(Some(101))));
+        assert!(!matches(&oom, Cause::Error));
+        assert!(matches(
+            &rule(&[W::RETRY_WHEN_FAILURE], &[], 1),
+            Cause::Oom(Some(1))
+        ));
+        assert!(matches(&rule(&[], &[], 1), Cause::Oom(None)));
+        // Exit codes are the failed step's, out of memory or not.
+        assert!(matches(&rule(&[], &[137], 1), Cause::Oom(Some(137))));
+        assert!(matches(
+            &rule(&[W::RETRY_WHEN_OOM], &[137], 1),
+            Cause::Oom(Some(137))
+        ));
+        assert!(!matches(
+            &rule(&[W::RETRY_WHEN_OOM], &[137], 1),
+            Cause::Failure(Some(137))
+        ));
+        assert!(!matches(
+            &rule(&[W::RETRY_WHEN_OOM], &[1], 1),
+            Cause::Oom(Some(137))
+        ));
+        let rules = [rule(&[W::RETRY_WHEN_OOM], &[], 1), rule(&[], &[], 1)];
+        assert_eq!(retry_rule(&rules, Cause::Oom(Some(1)), &[]), Some(0));
+        assert_eq!(retry_rule(&rules, Cause::Failure(Some(1)), &[]), Some(1));
     }
 
     #[test]
@@ -134,6 +182,8 @@ mod tests {
         assert!(allowed(Some(&codes), Cause::Failure(Some(1))));
         assert!(!allowed(Some(&codes), Cause::Failure(Some(2))));
         assert!(!allowed(Some(&codes), Cause::TimedOut));
+        assert!(allowed(Some(&codes), Cause::Oom(Some(1))));
+        assert!(allowed(Some(&any), Cause::Oom(None)));
         assert!(!allowed(None, Cause::Failure(Some(1))));
     }
 

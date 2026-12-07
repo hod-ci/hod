@@ -305,7 +305,8 @@
       "enum": [
         "failure",
         "timeout",
-        "error"
+        "error",
+        "oom"
       ]
     },
     "retry_rule": {
@@ -313,7 +314,7 @@
       "additionalProperties": false,
       "properties": {
         "when": {
-          "description": "failure (a step failed), timeout, error (setup, storage, checkout, a lost runner). All three by default.",
+          "description": "failure (a step failed), timeout, error (setup, storage, checkout, a lost runner), oom (a step failed after the kernel killed one of the job's processes for lack of memory; failure matches it too). Every one by default.",
           "anyOf": [
             {
               "$ref": "#/definitions/retry_when"

@@ -633,8 +633,8 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "version: 0\non: [push]\njobs:\n  a:\n    retry: 11\n    steps: [{run: x}]\n  b:\n    retry: [{when: timeout, exit_codes: [137]}, {when: [flaky]}, {max: 0, tries: 2}]\n    steps: [{run: x}]\n",
         &[
             r#"job a: retry is at most 10"#,
-            r#"job b: retry: rule 1: exit_codes only match failures, so when must include failure"#,
-            r#"job b: retry: rule 2: when: unknown "flaky"; use failure, timeout or error"#,
+            r#"job b: retry: rule 1: exit_codes only match failures, so when must include failure or oom"#,
+            r#"job b: retry: rule 2: when: unknown "flaky"; use failure, timeout, error or oom"#,
             r#"job b: retry: rule 3: max must be a whole number of at least 1"#,
             r#"job b: retry: rule 3: unknown key "tries""#,
         ],

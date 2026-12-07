@@ -94,7 +94,7 @@ pub const CONCURRENCY_POLICIES: &[&str] =
 pub const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
 
 /// A retry rule's `when` values.
-pub const RETRY_WHEN: &[&str] = &["failure", "timeout", "error"];
+pub const RETRY_WHEN: &[&str] = &["failure", "timeout", "error", "oom"];
 
 /// `allow_failure:` as a mapping.
 pub const ALLOW_FAILURE_KEYS: &[&str] = &["exit_codes"];
