@@ -78,7 +78,7 @@ jobs:
     steps:
       - uses: hod/oci-login@v1          # manifest declares the secret it needs
         with: { registry: ghcr.io }
-        secrets: [GHCR_TOKEN]           # granted to this step only
+        secrets: [{ name: GHCR_TOKEN, as: OCI_PASSWORD }]  # granted to this step only, under the name it reads
       - uses: hod/build-image@v1        # BuildKit + QEMU, layer cache in Hod's cache store
         with:
           context: .
@@ -86,6 +86,7 @@ jobs:
           platforms: [linux/amd64, linux/arm64]
           push: ${{ vars.is_tag }}
           tags: ["ghcr.io/acme/app:${{ vars.version }}"]
+        secrets: [GHCR_TOKEN]           # the login's ~/.docker/config.json is there for this step
 
   # --- Publish to npm: replaces setup-node registry-url + NODE_AUTH_TOKEN ----------
   # hod/npm-auth writes .npmrc. Its manifest declares the secret it needs and a `post:`

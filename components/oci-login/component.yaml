@@ -1,14 +1,15 @@
 # hod/oci-login: ~/.docker/config.json with a registry's credentials,
-# present only while the steps granted OCI_PASSWORD run, and gone after
+# present only while the steps granted its secret run, and gone after
 # each of them: that is the logout (design/components.md, section 4).
+# It reads the password as OCI_PASSWORD; grant yours under that name:
 #
 #   - uses: hod/oci-login@v1
 #     with: {registry: ghcr.io, username: acme-bot}
-#     secrets: [OCI_PASSWORD]
+#     secrets: [{name: GHCR_TOKEN, as: OCI_PASSWORD}]
 #   - run: docker push ghcr.io/acme/app:1.0
-#     secrets: [OCI_PASSWORD]
+#     secrets: [GHCR_TOKEN]
 name: oci-login
-description: Log in to an OCI registry, only for the steps granted OCI_PASSWORD
+description: Log in to an OCI registry, only for the steps granted its secret
 runs: job
 entrypoint: login.sh
 shell: sh

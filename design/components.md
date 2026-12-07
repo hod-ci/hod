@@ -179,6 +179,7 @@ jobs:
 - **`with:`** values are templates, type-checked against the inputs when the pipeline compiles, CEL expressions included. They may use `steps.<id>.outputs` of earlier steps.
 - **A `uses:` step takes** `id`, `name`, `with`, `env`, `dir`, `if`, `secrets`, `identity`, `timeout`, `allow_failure`, `files` and `outputs` (to re-declare a component output as the job's). It never takes `run:`, `image:` or `cache:`: caching is the manifest's to declare. Nor `push:` for now (decided 2026-11-28): push grants would go to the component's code; push from a `run:` step until a publishing component needs it.
 - **Grants are checked** against `needs:`. A missing secret is a compile error naming the component and the secret. A grant the component doesn't need is allowed: the step may be a wrapper's.
+- **A grant may rename** (KIL-270, decided 2026-12-07): `secrets: [{name: GHCR_TOKEN, as: OCI_PASSWORD}]` gives the step the org's `GHCR_TOKEN` as `$HOD_SECRETS/OCI_PASSWORD`, so a secret is named after what it is, not after a component, and two registries can share `oci-login`. `needs:` is checked against the `as` name. `as` is allowed on any grant, job or step, as Compose's `{source, target}` is. The release, the seal, `secret_releases` and `hod local run --secret` go by the org's name.
 
 ## 4. Inputs, outputs and exports
 
@@ -204,7 +205,7 @@ jobs:
 - **Exports that hold a secret** (`exports: { files: [{ name: npmrc, path: ~/.npmrc, secret: NPM_TOKEN }] }`):
   - the component writes the file's content to `$HOD_EXPORT_FILES/<name>`;
   - the engine keeps it with the job's secrets (the tmpfs on Docker, the 0700 directory on the host);
-  - it's placed at its path (`~` is the step's home) only before steps granted that secret, as a writable copy with mode 0600, since `docker` writes to its config. A file already there is moved aside and put back after the step;
+  - it's placed at its path (`~` is the step's home) only before steps granted that secret, by the org's name for it whatever `as` each grant has (decided 2026-12-07), as a writable copy with mode 0600, since `docker` writes to its config. A file already there is moved aside and put back after the step;
   - it's removed after each one, whether the step passed, failed or was cancelled;
   - the step running the component must be granted the secret too;
   - masking covers the content as it covers the secret.

@@ -9,7 +9,7 @@ description: "Reuse steps and whole jobs: step components and templates, local o
 
 ## Step components
 
-A step component takes its inputs in `with:` and declares its outputs, which a step with an `id:` reads as `steps.<id>.outputs.<name>`. It runs in a container of its own (`runs: container`, the default) or inside the job (`runs: job`), and declares the secrets and hosts it needs; the step must grant them.
+A step component takes its inputs in `with:` and declares its outputs, which a step with an `id:` reads as `steps.<id>.outputs.<name>`. It runs in a container of its own (`runs: container`, the default) or inside the job (`runs: job`), and declares the secrets and hosts it needs; the step must grant them, a secret of yours under the component's name with `secrets: [{name: MY_SECRET, as: ITS_NAME}]` ([Secrets for a component](secrets.md#secrets-for-a-component)).
 
 A step component's `component.yaml`, which posts to a chat webhook:
 
@@ -18,7 +18,7 @@ A step component's `component.yaml`, which posts to a chat webhook:
 
 ## Templates
 
-A template is a `component.yaml` with `jobs:` and typed inputs. The job that uses one takes `uses`, `with`, `needs`, `if`, `matrix` and `secrets` (mapping the template's secret names to yours), and becomes the template's jobs, named `<job>/<template job>` even when there's only one. Inside the template, a job names its siblings by their short names, in `needs:` and in expressions (`jobs.build.outputs.version`). `hod plan --expand` shows every job they make.
+A template is a `component.yaml` with `jobs:` and typed inputs. The job that uses one takes `uses`, `with`, `needs`, `if`, `matrix` and `secrets` (mapping the template's secret names to yours, such as `{registry: CRATES_TOKEN}`), and becomes the template's jobs, named `<job>/<template job>` even when there's only one. Inside the template, a job names its siblings by their short names, in `needs:` and in expressions (`jobs.build.outputs.version`). `hod plan --expand` shows every job they make.
 
 A template for a Rust service:
 
