@@ -2174,6 +2174,7 @@ dependencies = [
  "cel",
  "globset",
  "prost-reflect",
+ "rustix",
  "serde",
  "serde_json",
  "wasmtime",
@@ -2189,12 +2190,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hod-egress"
+version = "0.0.0"
+dependencies = [
+ "ipnet",
+ "reqwest",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "hod-engine"
 version = "0.0.0"
 dependencies = [
  "buffa",
  "cap-fs-ext",
  "cap-std",
+ "hex",
  "hod-api",
  "hod-cel",
  "hod-executor",
@@ -2214,7 +2226,7 @@ dependencies = [
  "aho-corasick",
  "base64 0.23.1",
  "ctrlc",
- "libc",
+ "rustix",
  "secrecy",
  "thiserror 2.0.21",
 ]
@@ -2257,6 +2269,7 @@ dependencies = [
  "hod-log",
  "hod-pipeline",
  "hod-proto",
+ "hod-runner-proto",
  "http",
  "libfuzzer-sys",
 ]
@@ -2266,6 +2279,7 @@ name = "hod-git"
 version = "0.0.0"
 dependencies = [
  "gix",
+ "hod-egress",
  "hod-tls",
  "reqwest",
  "rustls",
@@ -2301,6 +2315,15 @@ name = "hod-proto"
 version = "0.0.0"
 dependencies = [
  "buffa",
+ "serde",
+]
+
+[[package]]
+name = "hod-runner-proto"
+version = "0.0.0"
+dependencies = [
+ "buffa",
+ "hod-proto",
  "serde",
 ]
 
@@ -3660,6 +3683,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "simd_cesu8"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3893,8 +3926,21 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
+ "tokio-macros",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

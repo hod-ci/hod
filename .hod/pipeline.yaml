@@ -170,7 +170,12 @@ jobs:
         run: sh .hod/no-old-name.sh
       - name: the runner links no CEL checker
         run: sh .hod/runner-deps.sh
-      - run: cargo clippy --workspace --all-targets -- -D warnings && sh .hod/trim-target.sh target/debug
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # fuzz/ isn't in the workspace (libFuzzer needs nightly and its own
+      # flags), so clippy doesn't see it: check it builds, on stable.
+      - name: the fuzz targets build
+        run: cargo check --locked --manifest-path fuzz/Cargo.toml --target-dir target --bins
+      - run: sh .hod/trim-target.sh target/debug
 
   # Docker and Postgres tests start containers: the job gets its own Docker
   # daemon, and the tests fail instead of skipping without one. The step is

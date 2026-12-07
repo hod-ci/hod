@@ -25,6 +25,8 @@ hod-api = { path = "../crates/hod-api" }
 hod-log = { path = "../crates/hod-log" }
 hod-pipeline = { path = "../crates/hod-pipeline" }
 hod-proto = { path = "../crates/hod-proto" }
+# proto_decode: the runner protocol.
+hod-runner-proto = { path = "../crates/hod-runner-proto" }
 # client_ip: the client-IP walk behind trusted proxies.
 hod-client-ip = { path = "../crates/hod-client-ip" }
 

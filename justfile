@@ -223,6 +223,7 @@ lint: runner-deps
     {{buf}} format --diff --exit-code
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo check --locked --manifest-path fuzz/Cargo.toml --target-dir target --bins
     sh .hod/no-string-errors.sh
     sh .hod/no-git-cli.sh
     sh .hod/no-old-name.sh
