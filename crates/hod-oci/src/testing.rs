@@ -33,43 +33,66 @@ fn docker(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
+/// The zot container's settings, in its `sh.hod.test.config` label: a
+/// container with another value (or none) was made by older code, and is
+/// replaced. Bump it when the container's arguments or config change.
+const ZOT_CONFIG: &str = "2";
+
 /// Starts zot if it isn't running, and waits until it answers. `None`
-/// without Docker.
+/// without Docker. A zot that doesn't answer is made again, once; if it
+/// still doesn't, this panics when `HOD_REQUIRE_DOCKER` is set, so CI can't
+/// skip the registry tests silently.
 pub fn zot() -> Option<&'static str> {
     if !docker_available() {
         return None;
     }
-    let label = "{{index .Config.Labels \"sh.hod.zot-image\"}}";
+    // One test process at a time starts or replaces the container: without
+    // the lock, one could remove it while another waits for it.
+    let lock = std::fs::File::create(std::env::temp_dir().join("hod-test-zot.lock")).ok()?;
+    lock.lock().ok()?;
+    if start_zot() && wait(ZOT) {
+        return Some(ZOT);
+    }
+    docker(&["rm", "--force", ZOT_NAME]);
+    if start_zot() && wait(ZOT) {
+        return Some(ZOT);
+    }
+    if std::env::var_os("HOD_REQUIRE_DOCKER").is_some() {
+        let logs = Command::new("docker")
+            .args(["logs", "--tail", "5", ZOT_NAME])
+            .output()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr)
+            })
+            .unwrap_or_default();
+        panic!(
+            "zot doesn't answer on {ZOT}, even made again: {}",
+            logs.trim()
+        );
+    }
+    None
+}
+
+/// Starts the zot container, making it if it's missing or was made by
+/// older code; returns whether it started.
+fn start_zot() -> bool {
+    let labels = r#"{{index .Config.Labels "sh.hod.zot-image"}} {{index .Config.Labels "sh.hod.test.config"}}"#;
+    let wanted = format!("{ZOT_IMAGE} {ZOT_CONFIG}");
     match docker(&[
         "inspect",
         "--format",
-        &format!("{label} {{{{.State.Running}}}}"),
+        &format!("{labels} {{{{.State.Running}}}}"),
         ZOT_NAME,
-    ])
-    .as_deref()
-    {
-        Some(s) if s == format!("{ZOT_IMAGE} true") => {}
-        Some(s) if s.starts_with(ZOT_IMAGE) => {
-            docker(&["start", ZOT_NAME]);
-        }
+    ]) {
+        Some(s) if s == format!("{wanted} true") => return true,
+        Some(s) if s == format!("{wanted} false") => {}
         found => {
             if found.is_some() {
-                docker(&["rm", "-f", ZOT_NAME]);
+                docker(&["rm", "--force", ZOT_NAME]);
             }
-            let config = format!(
-                r#"{{"storage":{{"rootDirectory":"/var/lib/registry"}},"http":{{"address":"127.0.0.1","port":"{}"}},"log":{{"level":"warn"}}}}"#,
-                ZOT.rsplit_once(':').map_or("", |(_, p)| p)
-            );
-            // The image has no shell: the config goes in as a file.
-            let file = std::env::temp_dir().join("hod-test-zot.json");
-            if std::fs::write(&file, config).is_err() {
-                return None;
-            }
-            // A race with another test process ends with one container;
-            // the loser's name clash is fine.
-            docker(&[
-                "run",
-                "--detach",
+            let made = docker(&[
+                "create",
                 "--name",
                 ZOT_NAME,
                 "--network",
@@ -78,13 +101,39 @@ pub fn zot() -> Option<&'static str> {
                 "sh.hod.test=true",
                 "--label",
                 &format!("sh.hod.zot-image={ZOT_IMAGE}"),
-                "-v",
-                &format!("{}:/etc/zot/config.json:ro", file.display()),
+                "--label",
+                &format!("sh.hod.test.config={ZOT_CONFIG}"),
                 ZOT_IMAGE,
             ]);
+            if made.is_none() {
+                return false;
+            }
         }
     }
-    wait(ZOT).then_some(ZOT)
+    copy_zot_config() && docker(&["start", ZOT_NAME]).is_some()
+}
+
+/// Copies zot's config into its container. The image has no shell, so the
+/// config goes in as a file. It's copied, not bind-mounted: in CI the
+/// Docker daemon is the job's dind sidecar, which can't see this
+/// container's files, and a mount from a temporary directory breaks once
+/// the directory is cleared.
+fn copy_zot_config() -> bool {
+    let config = format!(
+        r#"{{"storage":{{"rootDirectory":"/var/lib/registry"}},"http":{{"address":"127.0.0.1","port":"{}"}},"log":{{"level":"warn"}}}}"#,
+        ZOT.rsplit_once(':').map_or("", |(_, p)| p)
+    );
+    let file = std::env::temp_dir().join(format!("hod-test-zot-{}.json", std::process::id()));
+    if std::fs::write(&file, config).is_err() {
+        return false;
+    }
+    let copied = docker(&[
+        "cp",
+        &file.display().to_string(),
+        &format!("{ZOT_NAME}:/etc/zot/config.json"),
+    ]);
+    let _ = std::fs::remove_file(&file);
+    copied.is_some()
 }
 
 /// The registry:3 of `dev/start-test-services.sh`, if it answers.
