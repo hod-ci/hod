@@ -390,7 +390,7 @@ impl Caller {
     ) -> Result<ProjectAccess, ApiError> {
         let missing = || {
             format!(
-                "no project {project:?}: projects are created by their first run (hod run trigger)"
+                "no project {project:?}: projects are created by `hod project add` or by their first run"
             )
         };
         let org_id = self.find_org(app, org).await?;

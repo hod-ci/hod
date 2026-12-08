@@ -21,6 +21,9 @@ pub enum Error {
     Invalid(String),
     /// The repository or commit couldn't be fetched.
     Fetch(String),
+    /// The forge has no such repository, or none Hod can see: on GitHub,
+    /// one the App isn't installed on that isn't public.
+    NotVisible(String),
     /// The commit has no pipeline file.
     NoPipeline(String),
     /// The pipeline doesn't compile, or its vars don't evaluate.
@@ -40,6 +43,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Invalid(m)
             | Error::Fetch(m)
+            | Error::NotVisible(m)
             | Error::NoPipeline(m)
             | Error::Pipeline(m)
             | Error::Internal(m) => f.write_str(m),
@@ -137,7 +141,7 @@ pub async fn resolve(app: &App, target: Target<'_>) -> Result<Resolved, Error> {
                 .await
                 .map_err(|e| Error::Fetch(format!("looking up {name} on {}: {e}", forge.kind())))?;
             let repo = found.ok_or_else(|| {
-                Error::Invalid(match id {
+                Error::NotVisible(match id {
                     Some(id) => format!(
                         "{name} (ID {id}) is no longer on {}, or Hod can't see it",
                         forge.kind()
@@ -307,6 +311,23 @@ async fn fetcher(
     // addresses, unless the admin allows more.
     let egress = on_forge.is_none().then(|| app.egress.clone());
     Ok(app.git.clone().with_auth(auth).guarded(egress))
+}
+
+/// The default branch of `repo`, from its forge if the forge said, else
+/// from the repository's `HEAD`, read as a run's fetch reads it: empty if
+/// the repository has none.
+pub async fn default_branch(app: &App, repo: &Resolved) -> Result<String, Error> {
+    if let Some((_, r)) = &repo.forge
+        && !r.default_branch.is_empty()
+    {
+        return Ok(r.default_branch.clone());
+    }
+    let on_forge = repo.forge.as_ref().map(|(f, r)| (f, &r.name));
+    Ok(fetcher(app, on_forge)
+        .await
+        .map_err(Error::Fetch)?
+        .default_branch(&repo.repo_url)
+        .await?)
 }
 
 /// Fetches, compiles and checks the pipeline for `src`, then plans the run.
@@ -620,7 +641,7 @@ pub(crate) fn full_name(repo_url: &str) -> String {
 
 /// A project name from a repository's "owner/name": the last segment, with
 /// characters that can't appear in API paths replaced by `-`.
-fn project_name(full_name: &str) -> String {
+pub(crate) fn project_name(full_name: &str) -> String {
     let last = full_name.rsplit('/').next().unwrap_or_default();
     let name: String = last
         .chars()

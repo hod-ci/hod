@@ -944,7 +944,15 @@ impl Forge for TestForge {
             })
         })
     }
+
+    fn install_url(&self) -> BoxFuture<'_, Result<Option<String>, StatusError>> {
+        let url = self.github.as_ref().map(|_| TEST_INSTALL_URL.to_string());
+        Box::pin(async move { Ok(url) })
+    }
 }
+
+/// The GitHub App install page a GitHub [`TestForge`] gives.
+pub const TEST_INSTALL_URL: &str = "https://github.com/apps/hod-test/installations/new";
 
 /// The throwaway private key of the GitHub App in tests
 /// (crates/hod-forge/tests/fixtures/github/README.md).

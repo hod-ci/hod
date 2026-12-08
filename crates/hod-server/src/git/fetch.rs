@@ -205,6 +205,31 @@ impl Git {
         .await
     }
 
+    /// The default branch of `repo_url`, from its `HEAD`: empty if `HEAD`
+    /// names no branch, as in an empty repository. Fails as a fetch would
+    /// when the repository can't be read.
+    pub async fn default_branch(&self, repo_url: &str) -> Result<String, Error> {
+        let mut git = self.clone();
+        git.guard = self.egress.as_ref().map(hod_egress::Policy::guard);
+        git.check_url(repo_url)?;
+        let url = repo_url.to_string();
+        tokio::task::spawn_blocking(move || {
+            let interrupt = Interrupt::at(Instant::now() + DEADLINE);
+            let mut session = git.connect(&url, &interrupt)?;
+            let refs = session
+                .ls_refs(&["HEAD"])
+                .map_err(|e| git.failed(&interrupt, e))?;
+            Ok(refs
+                .iter()
+                .find(|r| r.name == "HEAD")
+                .and_then(|h| h.target.as_deref()?.strip_prefix("refs/heads/"))
+                .unwrap_or_default()
+                .to_string())
+        })
+        .await
+        .map_err(|e| Error::Fetch(format!("reading the default branch: {e}")))?
+    }
+
     /// Fetches [`PIPELINE_FILE`] at a commit, and the files it changes.
     pub async fn fetch(&self, req: &Request<'_>) -> Result<Fetched, Error> {
         let mut git = self.clone();

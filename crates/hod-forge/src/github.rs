@@ -112,6 +112,8 @@ pub struct GitHub {
     /// Repositories looked up ([`Forge::repository`]), by ID or lowercased
     /// name, and when.
     repos: Mutex<HashMap<String, (ForgeRepo, Instant)>>,
+    /// The App's slug, once `GET /app` has said it (the probe at startup).
+    slug: std::sync::OnceLock<String>,
 }
 
 /// The API URL for a GitHub web URL.
@@ -152,6 +154,7 @@ impl GitHub {
             installations: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             repos: Mutex::new(HashMap::new()),
+            slug: std::sync::OnceLock::new(),
         })
     }
 
@@ -200,11 +203,25 @@ impl GitHub {
             .send()
             .await
             .map_err(|e| network(&self.api, e))?;
-        ok(r, "checking the GitHub App (are its ID and key right?)")
+        let app: AppInfo = ok(r, "checking the GitHub App (are its ID and key right?)")
             .await?
             .json()
             .await
-            .map_err(|e| bad_answer("an App", e))
+            .map_err(|e| bad_answer("an App", e))?;
+        let _ = self.slug.set(app.slug.clone());
+        Ok(app)
+    }
+
+    /// The page that installs the App, or adds repositories to an
+    /// installation: `{github}/apps/{slug}/installations/new`. For an App
+    /// already installed on the account, GitHub goes straight to that
+    /// installation's settings.
+    pub async fn install_page(&self) -> Result<String, StatusError> {
+        let slug = match self.slug.get() {
+            Some(s) => s.clone(),
+            None => self.app().await?.slug,
+        };
+        Ok(format!("{}/apps/{slug}/installations/new", self.url))
     }
 
     /// Who owns the App (`GET /app`): the GitHub org or user it was
@@ -699,6 +716,10 @@ impl Forge for GitHub {
                 user: app.owner.map(|o| o.login).unwrap_or_default(),
             })
         })
+    }
+
+    fn install_url(&self) -> BoxFuture<'_, Result<Option<String>, StatusError>> {
+        Box::pin(async move { self.install_page().await.map(Some) })
     }
 }
 

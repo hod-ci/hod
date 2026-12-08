@@ -268,7 +268,8 @@ async fn a_missing_secret_fails_the_job_naming_it() {
     );
     assert!(
         reason.contains("secret SLACK_TOKEN isn't set for project app or org-wide")
-            && reason.contains("step 2 (npm publish) is granted SLACK_TOKEN"),
+            && reason.contains("step 2 (npm publish) is granted SLACK_TOKEN")
+            && reason.ends_with(". Set it with `hod secret set SLACK_TOKEN --project app`"),
         "{reason}"
     );
 }

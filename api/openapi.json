@@ -925,6 +925,105 @@
             "session_cookie": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Add a repository as a project, before its first run.",
+        "description": "The repository is looked up as a run's is: on its forge when it is on a\nconfigured one (by name, then kept by the forge's ID), else by its URL.\nA repository that has a project already gets that project back, with\n`created: false` and its `public` setting as it is. Needs the org's\n`owner` role.",
+        "operationId": "create_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The repository's project, which existed already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedProject"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "A new project",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The project's URL path"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a repository URL, or one whose name another project holds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The repository couldn't be read, or isn't on its forge as far as Hod can see. For a GitHub repository the App can't see, `code` is `not_installed` and `install_url` is where to add it to the App",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/orgs/{org}/projects/{project}": {
@@ -6683,6 +6782,24 @@
         },
         "additionalProperties": false
       },
+      "CreateProject": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/projects`: a project for a repository, before\nits first run.",
+        "required": [
+          "repo_url"
+        ],
+        "properties": {
+          "public": {
+            "type": "boolean",
+            "description": "Anyone, signed in or not, may read its runs, logs and files. Only\nfor a new project: an existing one keeps its setting."
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "The repository's URL, for example `https://github.com/acme/app`. A\nrepository on a configured forge is looked up there, as for a run."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateRunnerToken": {
         "type": "object",
         "description": "Create a registration token, which runners register with\n(runner-protocol.md, section 2).",
@@ -6829,6 +6946,24 @@
           "url": {
             "type": "string",
             "description": "The link to send: the server's `/invite#` and the secret."
+          }
+        }
+      },
+      "CreatedProject": {
+        "type": "object",
+        "description": "The answer to `POST /api/v1/orgs/{org}/projects`.",
+        "required": [
+          "project",
+          "created"
+        ],
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "description": "Whether this request created it: `false` when the repository had a\nproject already, which is returned as it is."
+          },
+          "project": {
+            "$ref": "#/components/schemas/Project",
+            "description": "The repository's project."
           }
         }
       },
@@ -8552,11 +8687,18 @@
               "string",
               "null"
             ],
-            "description": "What went wrong, for programs, when they can do something about it.\n`reauth`: a 401 for a session whose sign-in is too old for this\nchange (step-up, design/auth.md section 6); sign in again through\nthe session's provider and retry."
+            "description": "What went wrong, for programs, when they can do something about it.\n`reauth`: a 401 for a session whose sign-in is too old for this\nchange (step-up, design/auth.md section 6); sign in again through\nthe session's provider and retry. `not_installed`: a GitHub\nrepository the server's GitHub App can't see; `install_url` is where\nto add it to the App."
           },
           "detail": {
             "type": "string",
             "description": "What went wrong, for people."
+          },
+          "install_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `code` `not_installed`: the GitHub App's install page, where the\nrepository is added to the App."
           },
           "status": {
             "type": "integer",
@@ -8576,7 +8718,7 @@
       },
       "Project": {
         "type": "object",
-        "description": "A project: one repository's pipeline, created on the first run for its\nrepository URL.",
+        "description": "A project: one repository's pipeline. It is created by\n`POST /orgs/{org}/projects`, or by the first run of its repository.",
         "required": [
           "name",
           "repo_url",

@@ -15,6 +15,7 @@ expression: table(false)
 | ProjectSettings | the manage role on the project |  | 401 | 404 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 404 |
 | ProjectMembers | the manage role on the project | step-up | 401 | 404 | 403 | yes | 403 | 403 | yes | yes | yes | 403 | 403 | yes | yes | 403 | 404 |
 | ProjectCreate | the member role in the org |  | 401 | 404 | 403 | 403 | yes | yes | yes | yes | yes | 403 | yes | yes | yes | 403 | 404 |
+| ProjectAdd | the owner role in the org |  | 401 | 404 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 404 |
 | OrgBrowse | read access to a project in the org |  | 401 | 404 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | 404 |
 | OrgRead | the viewer role in the org |  | 401 | 404 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | 404 |
 | OrgSecrets | the owner role in the org | step-up | 401 | 404 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 404 |

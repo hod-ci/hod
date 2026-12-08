@@ -20,6 +20,7 @@ mod limits;
 mod oidc;
 mod openapi;
 mod outbound;
+mod projects;
 mod rows;
 mod runners;
 mod runs;

@@ -581,8 +581,8 @@ pub struct RunPage {
     pub next_cursor: Option<String>,
 }
 
-/// A project: one repository's pipeline, created on the first run for its
-/// repository URL.
+/// A project: one repository's pipeline. It is created by
+/// `POST /orgs/{org}/projects`, or by the first run of its repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Project {
@@ -694,6 +694,32 @@ pub struct SlowJob {
     pub name: String,
     /// Its mean duration, in whole seconds.
     pub seconds: i64,
+}
+
+/// `POST /api/v1/orgs/{org}/projects`: a project for a repository, before
+/// its first run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateProject {
+    /// The repository's URL, for example `https://github.com/acme/app`. A
+    /// repository on a configured forge is looked up there, as for a run.
+    pub repo_url: String,
+    /// Anyone, signed in or not, may read its runs, logs and files. Only
+    /// for a new project: an existing one keeps its setting.
+    #[serde(default)]
+    pub public: bool,
+}
+
+/// The answer to `POST /api/v1/orgs/{org}/projects`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreatedProject {
+    /// The repository's project.
+    pub project: Project,
+    /// Whether this request created it: `false` when the repository had a
+    /// project already, which is returned as it is.
+    pub created: bool,
 }
 
 /// `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.
@@ -1053,9 +1079,15 @@ pub struct Problem {
     /// What went wrong, for programs, when they can do something about it.
     /// `reauth`: a 401 for a session whose sign-in is too old for this
     /// change (step-up, design/auth.md section 6); sign in again through
-    /// the session's provider and retry.
+    /// the session's provider and retry. `not_installed`: a GitHub
+    /// repository the server's GitHub App can't see; `install_url` is where
+    /// to add it to the App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// With `code` `not_installed`: the GitHub App's install page, where the
+    /// repository is added to the App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
 }
 
 macro_rules! status_enum {

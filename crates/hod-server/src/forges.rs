@@ -238,7 +238,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
                 )
                 .await?;
         }
-        Err(trigger::Error::Invalid(why)) => {
+        Err(trigger::Error::Invalid(why) | trigger::Error::NotVisible(why)) => {
             store
                 .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
                 .await?;

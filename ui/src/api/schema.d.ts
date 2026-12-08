@@ -219,7 +219,15 @@ export interface paths {
     /** List an org's projects, sorted by name. */
     get: operations['list_projects']
     put?: never
-    post?: never
+    /**
+     * Add a repository as a project, before its first run.
+     * @description The repository is looked up as a run's is: on its forge when it is on a
+     *     configured one (by name, then kept by the forge's ID), else by its URL.
+     *     A repository that has a project already gets that project back, with
+     *     `created: false` and its `public` setting as it is. Needs the org's
+     *     `owner` role.
+     */
+    post: operations['create_project']
     delete?: never
     options?: never
     head?: never
@@ -1563,6 +1571,22 @@ export interface components {
       role: components['schemas']['OrgRole']
     }
     /**
+     * @description `POST /api/v1/orgs/{org}/projects`: a project for a repository, before
+     *     its first run.
+     */
+    CreateProject: {
+      /**
+       * @description Anyone, signed in or not, may read its runs, logs and files. Only
+       *     for a new project: an existing one keeps its setting.
+       */
+      public?: boolean
+      /**
+       * @description The repository's URL, for example `https://github.com/acme/app`. A
+       *     repository on a configured forge is looked up there, as for a run.
+       */
+      repo_url: string
+    }
+    /**
      * @description Create a registration token, which runners register with
      *     (runner-protocol.md, section 2).
      */
@@ -1640,6 +1664,16 @@ export interface components {
       info: components['schemas']['Invite']
       /** @description The link to send: the server's `/invite#` and the secret. */
       url: string
+    }
+    /** @description The answer to `POST /api/v1/orgs/{org}/projects`. */
+    CreatedProject: {
+      /**
+       * @description Whether this request created it: `false` when the repository had a
+       *     project already, which is returned as it is.
+       */
+      created: boolean
+      /** @description The repository's project. */
+      project: components['schemas']['Project']
     }
     /** @description A new personal token, shown this once. */
     CreatedToken: {
@@ -2510,11 +2544,18 @@ export interface components {
        * @description What went wrong, for programs, when they can do something about it.
        *     `reauth`: a 401 for a session whose sign-in is too old for this
        *     change (step-up, design/auth.md section 6); sign in again through
-       *     the session's provider and retry.
+       *     the session's provider and retry. `not_installed`: a GitHub
+       *     repository the server's GitHub App can't see; `install_url` is where
+       *     to add it to the App.
        */
       code?: string | null
       /** @description What went wrong, for people. */
       detail: string
+      /**
+       * @description With `code` `not_installed`: the GitHub App's install page, where the
+       *     repository is added to the App.
+       */
+      install_url?: string | null
       /**
        * Format: int32
        * @description HTTP status code.
@@ -2526,8 +2567,8 @@ export interface components {
       type: string
     }
     /**
-     * @description A project: one repository's pipeline, created on the first run for its
-     *     repository URL.
+     * @description A project: one repository's pipeline. It is created by
+     *     `POST /orgs/{org}/projects`, or by the first run of its repository.
      */
     Project: {
       /** @description The repository's default branch. */
@@ -4044,6 +4085,80 @@ export interface operations {
       }
       /** @description No such org */
       404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  create_project: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateProject']
+      }
+    }
+    responses: {
+      /** @description The repository's project, which existed already */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CreatedProject']
+        }
+      }
+      /** @description A new project */
+      201: {
+        headers: {
+          /** @description The project's URL path */
+          location?: string
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CreatedProject']
+        }
+      }
+      /** @description Not a repository URL, or one whose name another project holds */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description The repository couldn't be read, or isn't on its forge as far as Hod can see. For a GitHub repository the App can't see, `code` is `not_installed` and `install_url` is where to add it to the App */
+      422: {
         headers: {
           [name: string]: unknown
         }

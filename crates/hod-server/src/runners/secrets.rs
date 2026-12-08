@@ -77,9 +77,10 @@ pub(super) async fn release(
             .map_err(Refusal::setup)?
             .ok_or_else(|| {
                 denied(format!(
-                    "secret {name} isn't set for project {} or org-wide; {}",
-                    job.project,
-                    granted_to(name, steps, job.def)
+                    "secret {name} isn't set for project {project} or org-wide; {}. \
+                     Set it with `hod secret set {name} --project {project}`",
+                    granted_to(name, steps, job.def),
+                    project = job.project,
                 ))
             })?;
         if !rule_holds(job, &row)? {

@@ -326,7 +326,8 @@ async fn roles_give_what_the_table_says() {
         ),
     ];
     let trigger = t.trigger_body();
-    let checks: [(Method, &str, Option<Value>, Action); 13] = [
+    let add = json!({"repo_url": t.repo.url()});
+    let checks: [(Method, &str, Option<Value>, Action); 14] = [
         (
             Method::GET,
             "/orgs/acme/projects/APP/runs",
@@ -362,6 +363,13 @@ async fn roles_give_what_the_table_says() {
             "/orgs/acme/projects/APP/members",
             None,
             Action::ProjectMembers,
+        ),
+        // The project exists already: an owner gets it back.
+        (
+            Method::POST,
+            "/orgs/acme/projects",
+            Some(add),
+            Action::ProjectAdd,
         ),
         (Method::GET, "/orgs/acme/runners", None, Action::OrgRead),
         (

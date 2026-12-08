@@ -12,6 +12,7 @@ mod events;
 mod invites;
 mod logs;
 mod members;
+mod projects;
 mod rows;
 mod runner_downloads;
 mod runners;
@@ -124,7 +125,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(tokens::create_cli_code))
         .routes(routes!(tokens::exchange_cli_code))
         .routes(routes!(runs::trigger_run, runs::list_runs))
-        .routes(routes!(runs::list_projects))
+        .routes(routes!(projects::create_project, runs::list_projects))
         .routes(routes!(runs::list_project_runs))
         .routes(routes!(search::search))
         .routes(routes!(runs::get_run))
@@ -235,6 +236,8 @@ pub(crate) struct ApiError {
     code: Option<&'static str>,
     /// Seconds to wait before trying again (`Retry-After`).
     retry_after: Option<u32>,
+    /// [`Problem::install_url`].
+    install_url: Option<String>,
 }
 
 impl ApiError {
@@ -244,6 +247,7 @@ impl ApiError {
             detail: detail.into(),
             code: None,
             retry_after: None,
+            install_url: None,
         }
     }
 
@@ -259,6 +263,15 @@ impl ApiError {
     pub(crate) fn with_code(self, code: &'static str) -> Self {
         ApiError {
             code: Some(code),
+            ..self
+        }
+    }
+
+    /// The same error, with where to install the GitHub App
+    /// ([`Problem::install_url`]).
+    pub(crate) fn with_install_url(self, url: String) -> Self {
+        ApiError {
+            install_url: Some(url),
             ..self
         }
     }
@@ -304,6 +317,7 @@ impl IntoResponse for ApiError {
             status: self.status.as_u16(),
             detail: self.detail,
             code: self.code.map(str::to_string),
+            install_url: self.install_url,
         };
         let mut r = (self.status, Json(problem)).into_response();
         r.headers_mut()

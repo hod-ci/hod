@@ -506,6 +506,29 @@ async fn probe_names_the_app() {
 }
 
 #[tokio::test]
+async fn the_install_link_names_the_apps_slug_asked_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug": "hod-acme", "owner": {"login": "acme"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    gh.probe().await.unwrap();
+    // The probe at startup said the slug: no second GET /app.
+    for _ in 0..2 {
+        assert_eq!(
+            gh.install_url().await.unwrap().as_deref(),
+            Some("https://github.com/apps/hod-acme/installations/new")
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_apps_owner_and_its_installation_on_an_org() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

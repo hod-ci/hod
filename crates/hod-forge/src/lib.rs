@@ -83,6 +83,13 @@ pub trait Forge: Send + Sync {
     /// Checks that the forge answers and the token works, at startup.
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>>;
 
+    /// Where people give Hod access to more repositories, for forges where
+    /// that is a page of the forge's own: a GitHub App's install page.
+    /// `None` for forges Hod reaches with a token of its own.
+    fn install_url(&self) -> BoxFuture<'_, Result<Option<String>, StatusError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Whether the server can authenticate git to this forge's
     /// repositories, so runners clone them through its proxy (ADR-0014).
     fn proxies_git(&self) -> bool {

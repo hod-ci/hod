@@ -301,6 +301,9 @@ actions! {
     ProjectMembers,
     /// Create a project, by triggering the first run of a repository.
     ProjectCreate,
+    /// Add a repository as a project before its first run
+    /// (`POST /orgs/{org}/projects`): its owner then stores its secrets.
+    ProjectAdd,
     /// List an org's projects and runs, or follow its events: the
     /// results are filtered to the projects the caller can read.
     OrgBrowse,
@@ -384,9 +387,8 @@ pub fn required(action: Action) -> Need {
         OrgBrowse => Need::Browse,
         OrgRead | TokenCreate | OwnTokens => Need::Org(Role::Viewer),
         ProjectCreate => Need::Org(Role::Member),
-        OrgSecrets | Runners | OrgMembers | OrgSettings | Deliveries | Audit | OrgTokens => {
-            Need::Org(Role::Owner)
-        }
+        ProjectAdd | OrgSecrets | Runners | OrgMembers | OrgSettings | Deliveries | Audit
+        | OrgTokens => Need::Org(Role::Owner),
         Users | LoginCodes => Need::ServerAdmin,
         ServerInfo => Need::Anyone,
         Whoami => Need::SignedIn,
@@ -431,8 +433,10 @@ pub fn freshness(action: Action) -> Freshness {
         TokenCreate => Freshness::RecentBrowser,
         InviteAccept | OwnAccount => Freshness::Browser,
         RunRead | RunTrigger | RunCancel | RunRerun | ScheduleRead | ScheduleWrite
-        | ProjectSecretRead | ProjectSettings | ProjectCreate | OrgBrowse | OrgRead
-        | Deliveries | Audit | ServerInfo | Whoami | OwnTokens | OrgTokens => Freshness::Any,
+        | ProjectSecretRead | ProjectSettings | ProjectCreate | ProjectAdd | OrgBrowse
+        | OrgRead | Deliveries | Audit | ServerInfo | Whoami | OwnTokens | OrgTokens => {
+            Freshness::Any
+        }
     }
 }
 

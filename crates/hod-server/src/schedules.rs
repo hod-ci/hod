@@ -404,6 +404,7 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), h
         Err(trigger::Error::AlreadyDone) => {}
         Err(
             e @ (trigger::Error::Invalid(_)
+            | trigger::Error::NotVisible(_)
             | trigger::Error::NoPipeline(_)
             | trigger::Error::Pipeline(_)),
         ) => {

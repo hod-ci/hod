@@ -144,7 +144,9 @@ pub(super) async fn trigger_run(
 /// What a manual trigger's failure tells the caller.
 fn trigger_error(e: trigger::Error) -> ApiError {
     match e {
-        trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
+        trigger::Error::Invalid(m)
+        | trigger::Error::NotVisible(m)
+        | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
         trigger::Error::Fetch(m) | trigger::Error::NoPipeline(m) => {
             ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m)
         }
