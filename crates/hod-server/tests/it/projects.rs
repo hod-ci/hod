@@ -55,6 +55,10 @@ async fn a_forge_repository_becomes_a_project_once() {
     );
     let first = added(r, StatusCode::CREATED).await;
     assert!(first.created);
+    assert_eq!(
+        first.webhook_url,
+        Some(format!("{}/api/v1/orgs/acme/webhooks/forgejo", s.url))
+    );
     let p = &first.project;
     assert_eq!(
         (p.name.as_str(), p.default_branch.as_str(), p.public),
@@ -128,7 +132,7 @@ async fn a_url_on_no_forge_is_found_by_its_url() {
     .await;
     assert!(first.created && !first.project.public);
     assert_eq!(first.project.default_branch, "trunk");
-    assert!(first.project.forge.is_none());
+    assert!(first.project.forge.is_none() && first.webhook_url.is_none());
     let again = added(
         add(&s, json!({"repo_url": repo.url()})).await,
         StatusCode::OK,
@@ -178,4 +182,15 @@ async fn a_github_repository_the_app_cant_see_gets_the_install_link() {
     let r = add(&s, json!({"repo_url": forge.clone_url("acme", "hidden")})).await;
     let p = added(r, StatusCode::CREATED).await;
     assert_eq!(p.project.forge.unwrap().kind, "github");
+    assert_eq!((p.install_url, p.webhook_url), (None, None));
+
+    // A public repository the App isn't installed on is read without it:
+    // it is added, with the install page, since its pushes reach nobody.
+    let _public = forge.repo("acme", "public", &[("README", "hi")]);
+    forge
+        .no_installation
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let r = add(&s, json!({"repo_url": forge.clone_url("acme", "public")})).await;
+    let p = added(r, StatusCode::CREATED).await;
+    assert_eq!(p.install_url.as_deref(), Some(TEST_INSTALL_URL));
 }

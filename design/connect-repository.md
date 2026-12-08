@@ -1,6 +1,6 @@
 # Connect a Repository
 
-Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7); S2–S4 not built. Section 10 says how to build it.
+Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); S2–S4 not built. Section 10 says how to build it.
 
 ---
 
@@ -43,9 +43,10 @@ None of them create a project when the App is installed. Choosing repositories o
 - **Org admins only,** through a new `Action::ProjectAdd` (org `owner`). Recorded in the audit log under the action's name, `ProjectAdd`, as every audit row is.
   - *Built differently (S1):* `ProjectCreate` was taken: it is the org `member`'s right to create a project by a first trigger, which stays. Audit rows are named after their action, so `project.create` became `ProjectAdd`.
 - **The repository is looked up as a run's is:** `trigger::resolve` asks the forge (`Forge::repository`), and `Store::ensure_project` finds or creates the project. A repository on no forge is found by its URL key, as today.
-- **Running it twice is safe.** An existing project is returned with `created: false`, and its `public` setting is left as it is.
+- **Running it twice is safe.** An existing project is returned with `created: false`, and its `public` setting is left as it is (the CLI warns when `--public` was asked for). A new project is created public or private in one transaction.
 - **A GitHub repository the App can't see** is refused with `422`, and the error carries the App's install link (section 5): `code` `not_installed` and `install_url` on the problem details.
-  - "Can't see" is what a run's lookup can't find: a private repository the App isn't installed on, or none at all. A public repository the App isn't installed on is found without credentials (ADR-0023) and added, though its pushes send Hod nothing until the App is installed there.
+  - "Can't see" is what a run's lookup can't find: a private repository the App isn't installed on, or none at all. A public repository the App isn't installed on is found without credentials (ADR-0023) and added; since its pushes send Hod nothing until the App is installed there, the answer carries `install_url` too, and `hod project add` prints it as the next step.
+- **The answer names the webhook** for a repository on Forgejo or GitLab (`webhook_url`, at the server's `HOD_PUBLIC_URL`), so the CLI prints the URL the forge must reach, not the one the CLI used.
 - **Its default branch** comes from the forge, or else from the repository's `HEAD`, which a repository on no forge must answer (`422` otherwise).
 - The OpenAPI description of projects ("created on the first run for its repository URL") changes to say both.
 
@@ -192,7 +193,7 @@ Four stages, each in its own worktree, reviewed with `/code-review --fix` and th
 
 | Stage | Linear | What | Docs it updates |
 |---|---|---|---|
-| **S1. Projects before runs** (built: 36910b1..a7b59f7) | KIL-274 (part) | `POST /orgs/{org}/projects`, `Action::ProjectCreate`, `hod project add` and `hod project list`, the `secret` failure hint | OpenAPI; forges.md §1 ("Projects are created on the first run"); docs.hod.sh CLI reference |
+| **S1. Projects before runs** (built: 36910b1..a7b59f7 and the review fixes after them) | KIL-274 (part) | `POST /orgs/{org}/projects`, `Action::ProjectAdd`, `hod project add` and `hod project list`, the `secret` failure hint | OpenAPI; forges.md §1 ("Projects are created on the first run"); docs.hod.sh CLI reference |
 | **S2. "Add repository"** | KIL-273 | `GET /orgs/{org}/forges`, the GitHub repository list (installations, `mint` by installation ID), the dialog, the ⌘K action, `setup_url` and `setup_on_update` in the manifest, KIL-166 | forges.md §8 (setup); docs.hod.sh `docs/content/self-hosting/forges/github.md` |
 | **S3. Webhooks and Not connected** | KIL-274 (rest) | `Hook::Repositories`, the table in section 7, `projects.disconnected_at`, the badge | forges.md §8 (the payload table: `installation` is no longer ignored), §10 |
 | **S4. Checklist and docs** | KIL-275 | Section 8's checklist; the docs page "Connect a repository", linked from the GitHub, GitLab and Forgejo pages and from start/first-pipeline | the new page; its worked example: a static site with a check job and a deploy job limited to `main` |

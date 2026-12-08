@@ -556,9 +556,9 @@ async fn ensure_project_in(
     org: OrgId,
     repo: RepoIdentity<'_>,
     key: &str,
-    name: &str,
-    default_branch: &str,
+    new: &NewProject<'_>,
 ) -> Result<(Project, bool)> {
+    let default_branch = new.default_branch;
     let RepoIdentity::Forge {
         forge,
         id,
@@ -592,7 +592,7 @@ async fn ensure_project_in(
                 repo.url()
             ))),
             Some(p) => Ok((p, false)),
-            None => insert_project(tx, org, repo, key, name, default_branch)
+            None => insert_project(tx, org, repo, key, new)
                 .await
                 .map(|p| (p, true)),
         };
@@ -659,7 +659,7 @@ async fn ensure_project_in(
         .await?;
     }
     let Some(target) = target else {
-        return insert_project(tx, org, repo, key, name, default_branch)
+        return insert_project(tx, org, repo, key, new)
             .await
             .map(|p| (p, true));
     };
@@ -684,16 +684,24 @@ async fn ensure_project_in(
     Ok((p, false))
 }
 
-/// A new project for `repo`, named `name`, or `name-<n>` if another
+/// What a new project is made with.
+struct NewProject<'a> {
+    /// Its name, unless another repository has it.
+    name: &'a str,
+    default_branch: &'a str,
+    public: bool,
+}
+
+/// A new project for `repo`, named `new.name`, or `name-<n>` if another
 /// repository already has that name.
 async fn insert_project(
     tx: &mut sqlx::PgConnection,
     org: OrgId,
     repo: RepoIdentity<'_>,
     key: &str,
-    name: &str,
-    default_branch: &str,
+    new: &NewProject<'_>,
 ) -> Result<Project> {
+    let name = new.name;
     let mut n = 1;
     let candidate = loop {
         let candidate = if n == 1 {
@@ -722,18 +730,19 @@ async fn insert_project(
     Ok(sqlx::query_as!(
         Project,
         "INSERT INTO projects (org_id, id, name, repo_url, repo_key, default_branch, forge,
-                               forge_repo_id, forge_repo)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                               forge_repo_id, forge_repo, public)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
         org.0,
         Uuid::now_v7(),
         candidate,
         repo.url(),
         key,
-        default_branch,
+        new.default_branch,
         forge,
         id,
-        forge_repo
+        forge_repo,
+        new.public
     )
     .fetch_one(&mut *tx)
     .await?)
@@ -764,11 +773,31 @@ impl Store {
         name: &str,
         default_branch: &str,
     ) -> Result<(Project, bool)> {
+        self.ensure_project_as(org, repo, name, default_branch, false)
+            .await
+    }
+
+    /// [`Store::ensure_project`], making a new project `public` if it
+    /// creates one, in the same transaction. An existing project keeps its
+    /// own setting.
+    pub async fn ensure_project_as(
+        &self,
+        org: OrgId,
+        repo: RepoIdentity<'_>,
+        name: &str,
+        default_branch: &str,
+        public: bool,
+    ) -> Result<(Project, bool)> {
         let key = crate::repo_key(repo.url())?;
+        let new = NewProject {
+            name,
+            default_branch,
+            public,
+        };
         let mut tries = 0;
         loop {
             let mut tx = self.pool.begin().await?;
-            match ensure_project_in(&mut tx, org, repo, &key, name, default_branch).await {
+            match ensure_project_in(&mut tx, org, repo, &key, &new).await {
                 Ok(found) => {
                     tx.commit().await?;
                     return Ok(found);

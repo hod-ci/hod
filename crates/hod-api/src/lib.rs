@@ -720,6 +720,17 @@ pub struct CreatedProject {
     /// Whether this request created it: `false` when the repository had a
     /// project already, which is returned as it is.
     pub created: bool,
+    /// For a public GitHub repository the server's GitHub App isn't
+    /// installed on: the App's install page. Hod can read the repository,
+    /// but its pushes and pull requests start no runs until the App is
+    /// installed there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
+    /// For a repository on Forgejo or GitLab: the URL of the webhook to add
+    /// there, at the server's public URL. Its events and secret are in the
+    /// server's docs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_url: Option<String>,
 }
 
 /// `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.

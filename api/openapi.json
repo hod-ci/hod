@@ -6961,9 +6961,23 @@
             "type": "boolean",
             "description": "Whether this request created it: `false` when the repository had a\nproject already, which is returned as it is."
           },
+          "install_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a public GitHub repository the server's GitHub App isn't\ninstalled on: the App's install page. Hod can read the repository,\nbut its pushes and pull requests start no runs until the App is\ninstalled there."
+          },
           "project": {
             "$ref": "#/components/schemas/Project",
             "description": "The repository's project."
+          },
+          "webhook_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a repository on Forgejo or GitLab: the URL of the webhook to add\nthere, at the server's public URL. Its events and secret are in the\nserver's docs."
           }
         }
       },

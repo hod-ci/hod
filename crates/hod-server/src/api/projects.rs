@@ -62,18 +62,12 @@ pub(super) async fn create_project(
         .await
         .map_err(lookup_error)?;
     let name = trigger::project_name(&repo.name);
-    let (mut project, created) = app
+    let (project, created) = app
         .store
-        .ensure_project(org_id, repo.identity(), &name, &default_branch)
+        .ensure_project_as(org_id, repo.identity(), &name, &default_branch, req.public)
         .await
         .map_err(|e| lookup_error(trigger::project_error(e)))?;
     if created {
-        if req.public {
-            app.store
-                .set_project_public(org_id, project.id, true)
-                .await?;
-            project.public = true;
-        }
         tracing::info!(project = %project.name, repo = %repo.repo_url, "project added");
         caller
             .audit(
@@ -92,15 +86,57 @@ pub(super) async fn create_project(
         hod_api::path_segment(&org),
         hod_api::path_segment(&project.name)
     );
+    let (install_url, webhook_url) = next_step(&app, &org, &repo).await;
     let body = Json(CreatedProject {
         project: super::members::project_to_api(project, role),
         created,
+        install_url,
+        webhook_url,
     });
     Ok(if created {
         (StatusCode::CREATED, [(header::LOCATION, location)], body).into_response()
     } else {
         (StatusCode::OK, body).into_response()
     })
+}
+
+/// What the repository still needs before its pushes start runs: the
+/// GitHub App installed on it, or a webhook on Forgejo and GitLab.
+async fn next_step(
+    app: &App,
+    org: &str,
+    repo: &trigger::Resolved,
+) -> (Option<String>, Option<String>) {
+    let Some((forge, r)) = &repo.forge else {
+        return (None, None);
+    };
+    let install = match forge.install_url().await {
+        Ok(Some(url)) => url,
+        Ok(None) => {
+            let webhook = format!(
+                "{}{}/orgs/{}/webhooks/{}",
+                app.public_url,
+                hod_api::PREFIX,
+                hod_api::path_segment(org),
+                forge.kind()
+            );
+            return (None, Some(webhook));
+        }
+        Err(e) => {
+            tracing::warn!(error = %hod_api::Chain(&e), "finding the GitHub App's install page failed");
+            return (None, None);
+        }
+    };
+    // Found without the App's credential: a public repository it isn't
+    // installed on.
+    match forge.git_auth(&r.name).await {
+        Ok(None) => (Some(install), None),
+        Ok(Some(_)) => (None, None),
+        Err(e) => {
+            tracing::warn!(error = %hod_api::Chain(&e), "checking the GitHub App's installation failed");
+            (None, None)
+        }
+    }
 }
 
 /// A repository its forge doesn't show Hod. On GitHub that is a private

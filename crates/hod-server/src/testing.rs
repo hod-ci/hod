@@ -669,6 +669,9 @@ pub struct TestForge {
     /// While set, the URL its git credential covers, instead of the
     /// forge's own: one owner's, as GitHub's installation tokens do.
     pub auth_url: Mutex<Option<String>>,
+    /// While set, it has no git credential: as GitHub reads a public
+    /// repository the App isn't installed on.
+    pub no_installation: std::sync::atomic::AtomicBool,
     /// Its repositories as a forge's API knows them: ID, owner and name.
     /// IDs count from 1 in the order repositories are made, and a new
     /// repository never gets an old one's.
@@ -718,6 +721,7 @@ impl TestForge {
             failures: Mutex::new(Vec::new()),
             delays: Mutex::new(Vec::new()),
             auth_url: Mutex::new(None),
+            no_installation: std::sync::atomic::AtomicBool::new(false),
             repos: Mutex::new(Vec::new()),
             last_id: Mutex::new(0),
             redirects: Mutex::new(Vec::new()),
@@ -884,6 +888,12 @@ impl Forge for TestForge {
         &'a self,
         repo: &'a RepoRef,
     ) -> BoxFuture<'a, Result<Option<hod_forge::GitAuth>, StatusError>> {
+        if self
+            .no_installation
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Box::pin(async { Ok(None) });
+        }
         match crate::lock(&self.auth_url).clone() {
             Some(url) => Box::pin(async move {
                 Ok(Some(hod_forge::GitAuth {

@@ -94,8 +94,14 @@ fn add(api: &Api, org: &str, a: AddArgs) -> Result<ExitCode> {
             hod_api::path_segment(org),
             hod_api::path_segment(&added.project.name)
         );
-        shown(&added, &page, api.server_url(), org)
+        shown(&added, &page)
     })?;
+    if a.public && !added.created && !added.project.public {
+        eprintln!(
+            "warning: project {} exists already and stays private: --public applies only to a new project",
+            added.project.name
+        );
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -111,9 +117,9 @@ fn not_installed(repo_url: &str, install_url: &str) -> String {
     )
 }
 
-/// The project and what is left to do: a webhook on forges where Hod
-/// doesn't make one, then its secrets and its pipeline file.
-fn shown(added: &CreatedProject, page: &str, server: &str, org: &str) -> String {
+/// The project and what is left to do: the GitHub App or a webhook, where
+/// the server says one is missing, then its secrets and its pipeline file.
+fn shown(added: &CreatedProject, page: &str) -> String {
     let p = &added.project;
     let mut out = if added.created {
         format!("Created project {}: {page}\n", p.name)
@@ -121,12 +127,14 @@ fn shown(added: &CreatedProject, page: &str, server: &str, org: &str) -> String 
         format!("Project {} exists already: {page}\n", p.name)
     };
     let secrets = format!("hod secret set NAME --project {}", p.name);
-    let webhook = |kind: &str| format!("{server}/api/v1/orgs/{org}/webhooks/{kind}");
-    match p.forge.as_ref().map(|f| (f.kind.as_str(), f.repo.as_str())) {
-        Some(("github", _)) => out.push_str(&format!(
-            "Next: store its secrets ({secrets}), then push .hod/pipeline.yaml.\n"
+    let forge = p.forge.as_ref().map(|f| (f.kind.as_str(), f.repo.as_str()));
+    match (forge, &added.install_url, &added.webhook_url) {
+        (Some((_, repo)), Some(install), _) => out.push_str(&format!(
+            "Next: install the Hod GitHub App on {repo}: Hod can read it, but its pushes start \
+             no runs until then:\n  {install}\n\
+             Then store its secrets ({secrets}) and push .hod/pipeline.yaml.\n"
         )),
-        Some((kind @ ("forgejo" | "gitlab"), repo)) => {
+        (Some((kind, repo)), None, Some(webhook)) => {
             let (forge, events, secret) = if kind == "forgejo" {
                 (
                     "Forgejo",
@@ -142,13 +150,15 @@ fn shown(added: &CreatedProject, page: &str, server: &str, org: &str) -> String 
             };
             out.push_str(&format!(
                 "Next: add a webhook to {repo} on {forge}:\n  \
-                 URL     {}\n  Events  {events}\n  Secret  {secret}\n\
-                 Then store its secrets ({secrets}) and push .hod/pipeline.yaml.\n",
-                webhook(kind)
+                 URL     {webhook}\n  Events  {events}\n  Secret  {secret}\n\
+                 Then store its secrets ({secrets}) and push .hod/pipeline.yaml.\n"
             ));
         }
+        (Some(_), None, None) => out.push_str(&format!(
+            "Next: store its secrets ({secrets}), then push .hod/pipeline.yaml.\n"
+        )),
         // On no forge, nothing sends webhooks: runs start by hand.
-        _ => out.push_str(&format!(
+        (None, ..) => out.push_str(&format!(
             "Next: store its secrets ({secrets}), then start a run: hod run trigger --repo {}\n",
             p.repo_url
         )),

@@ -17,6 +17,10 @@ fn added(forge: Option<(&str, &str)>, created: bool) -> CreatedProject {
             my_role: None,
         },
         created,
+        install_url: None,
+        webhook_url: forge
+            .filter(|(kind, _)| *kind != "github")
+            .map(|(kind, _)| format!("{SERVER}/api/v1/orgs/acme/webhooks/{kind}")),
     }
 }
 
@@ -25,29 +29,14 @@ const SERVER: &str = "https://hod.example.com";
 
 #[test]
 fn github_needs_only_secrets_and_the_pipeline() {
-    insta::assert_snapshot!(shown(
-        &added(Some(("github", "acme/app")), true),
-        PAGE,
-        SERVER,
-        "acme"
-    ));
+    insta::assert_snapshot!(shown(&added(Some(("github", "acme/app")), true), PAGE));
 }
 
 #[test]
 fn forgejo_and_gitlab_need_a_webhook() {
-    let forgejo = shown(
-        &added(Some(("forgejo", "acme/app")), true),
-        PAGE,
-        SERVER,
-        "acme",
-    );
+    let forgejo = shown(&added(Some(("forgejo", "acme/app")), true), PAGE);
     insta::assert_snapshot!(forgejo);
-    let gitlab = shown(
-        &added(Some(("gitlab", "acme/app")), false),
-        PAGE,
-        SERVER,
-        "acme",
-    );
+    let gitlab = shown(&added(Some(("gitlab", "acme/app")), false), PAGE);
     assert!(gitlab.starts_with("Project app exists already"), "{gitlab}");
     assert!(
         gitlab.contains("https://hod.example.com/api/v1/orgs/acme/webhooks/gitlab"),
@@ -57,8 +46,20 @@ fn forgejo_and_gitlab_need_a_webhook() {
 }
 
 #[test]
+fn a_public_github_repository_without_the_app_needs_it() {
+    let mut a = added(Some(("github", "acme/app")), true);
+    a.install_url = Some("https://github.com/apps/hod/installations/new".into());
+    let out = shown(&a, PAGE);
+    assert!(
+        out.contains("Next: install the Hod GitHub App on acme/app")
+            && out.contains("\n  https://github.com/apps/hod/installations/new\n"),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_repository_on_no_forge_runs_by_hand() {
-    let out = shown(&added(None, true), PAGE, SERVER, "acme");
+    let out = shown(&added(None, true), PAGE);
     assert!(
         out.contains("hod run trigger --repo https://forge.example.com/acme/app.git"),
         "{out}"

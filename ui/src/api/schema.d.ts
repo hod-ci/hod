@@ -1672,8 +1672,21 @@ export interface components {
        *     project already, which is returned as it is.
        */
       created: boolean
+      /**
+       * @description For a public GitHub repository the server's GitHub App isn't
+       *     installed on: the App's install page. Hod can read the repository,
+       *     but its pushes and pull requests start no runs until the App is
+       *     installed there.
+       */
+      install_url?: string | null
       /** @description The repository's project. */
       project: components['schemas']['Project']
+      /**
+       * @description For a repository on Forgejo or GitLab: the URL of the webhook to add
+       *     there, at the server's public URL. Its events and secret are in the
+       *     server's docs.
+       */
+      webhook_url?: string | null
     }
     /** @description A new personal token, shown this once. */
     CreatedToken: {
