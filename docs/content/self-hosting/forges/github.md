@@ -19,6 +19,10 @@ With `HOD_GITHUB_CLIENT_SECRET` (in `github-app.env`; or `HOD_GITHUB_CLIENT_SECR
 
 A repository becomes a project when an owner of the org adds it: "Add repository" on the org's page (or in ⌘K) lists every repository the App can see, each with an Add button, or run `hod project add <repo-url>`. A project made this way can have its secrets stored before its first push. A repository that isn't listed hasn't been given to the App: "Choose repositories on GitHub" in the same dialog opens the App's installation on GitHub, where you add it. A repository's first run also makes its project.
 
+When the App is installed on repositories picked one by one ("Only select repositories"), each repository picked on GitHub becomes a private project at once, also when it is picked later. When it is installed on "All repositories", no project is made this way: add them from "Add repository".
+
+A repository removed from the App's repositories, or whose App installation is uninstalled or suspended, leaves its project in place, marked "Not connected": its runs, secrets and schedules are kept, but its pushes start no runs. Adding the repository back to the App connects it again.
+
 ## Coming back from GitHub
 
 The App that `hod github setup` registers sends people back to Hod after it is installed and after repositories are added to it or removed: its setup URL is `<HOD_PUBLIC_URL>/<org>?add=github` (`<org>` is the Hod org its webhooks go to), with "Redirect on update" on. "Add repository" then opens with the repositories GitHub lists now.

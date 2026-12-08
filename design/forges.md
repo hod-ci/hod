@@ -40,7 +40,8 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 | `probe()` | The forge's version and the token's user |
 | `install_url()` | Where people give Hod access to more repositories: the GitHub App's install page (`{github}/apps/{slug}/installations/new`, the slug kept from the probe's `GET /app`); `None` elsewhere |
 | `setup()` | How a repository is connected, for the UI's "Add repository" ([connect-repository.md](connect-repository.md), section 4): the App's slug and install page, or the webhook's events and how it is checked (GitLab: `signing_token`, `secret_token`) |
-| `app_repositories(fresh)` | The repositories the forge's App can see, for "Add repository": GitHub's (section 8); none elsewhere |
+| `app_repositories(fresh)` | The repositories the forge's App can see, for "Add repository": GitHub's (section 8), with the installations that couldn't be listed; none elsewhere |
+| `forget(repos, account)` | Forgets what it remembers about reaching those repositories, and every repository of `account`, through its App, after the forge said the App lost them: GitHub's installation and repository caches; nothing elsewhere |
 
 ## 3. Forgejo
 
@@ -173,9 +174,13 @@ HOD_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Ser
 | `check_run` `rerequested` | A rerun of that job and the jobs that need it, in the run the check run belongs to |
 | `check_suite` `rerequested` | A rerun of the failed jobs of every ended run of that commit |
 | `check_run` and `check_suite`, any other action (`created`, `completed`, `requested`, …) | Not stored: answered `204`. Hod's own check runs cause these, about seven per push, and would bury the deliveries that matter |
-| `ping`, `installation`, anything else | Ignored, with the reason |
+| `installation` `created`, `installation_repositories` `added` | Repositories picked one by one (`repository_selection: selected`) become private projects, each looked up by its ID first; with all repositories, nothing is created. Either way, projects of the named repositories that were Not connected are connected again ([connect-repository.md](connect-repository.md), section 7) |
+| `installation_repositories` `removed` | Their projects become Not connected. With no repositories named (all repositories became a selection), nothing changes |
+| `installation` `deleted`, `suspend` | Every project of a repository of the installation's account becomes Not connected |
+| `installation` `unsuspend` | The projects the suspension made Not connected are connected again |
+| `ping`, `installation` `new_permissions_accepted`, anything else | Ignored, with the reason |
 
-A delivery that reran something is `done`, with the (first) run it reran; one that found nothing to rerun, such as a run that hasn't ended or a check run that isn't Hod's, is `ignored` with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
+An installation event that created projects or changed whether they are connected is `done`, without a run, and its reason says what changed (`created: site; not connected (…): infra`); one that changed nothing is `ignored`. A repository it can't look up is retried as a fetch is (section 4), then the delivery fails, and "Redeliver" processes it again. Any other event from a repository, and a run whose fetch used the App's token, connect its project again. A delivery that reran something is `done`, with the (first) run it reran; one that found nothing to rerun, such as a run that hasn't ended or a check run that isn't Hod's, is `ignored` with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
 
 **Later: one webhook URL for every org** (KIL-45). A GitHub App has one webhook URL, so with the org in the path one App serves one Hod org. A shared App gets an org-free route, `/api/v1/webhooks/github`, that finds the org from the payload's `installation.id`, through an installations table filled at install time (a signed `state` on the setup URL) and kept current by `installation` events. The per-org route stays.
 
@@ -226,7 +231,7 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 
 ## 10. Not yet
 
-- An "Add repository" dialog and projects from GitHub's `installation` events: [connect-repository.md](connect-repository.md) (decided 2026-12-08; projects before their first run, stage S1, are built).
+- The empty project's checklist and the docs page "Connect a repository": [connect-repository.md](connect-repository.md), stage S4 (decided 2026-12-08; the "Add repository" dialog and projects from GitHub's `installation` events, S1 to S3, are built).
 - A Bitbucket adapter.
 - Webhooks created by Hod, per-repository webhook secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
 - One GitHub webhook URL for every org (KIL-45, section 8).

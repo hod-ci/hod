@@ -1,6 +1,6 @@
 # Connect a Repository
 
-Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); **S2 built** 2026-12-09 (930a8cc..df679bf and the review fixes after them); S3 and S4 not built. Section 10 says how to build it.
+Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); **S2 built** 2026-12-09 (930a8cc..df679bf and the review fixes after them); **S3 built** 2026-12-09 (7565c8a..d9a13bb and the review fixes after them); S4 not built. Section 10 says how to build it.
 
 ---
 
@@ -138,6 +138,7 @@ A dialog with nothing configured says so, and links to the docs' forge pages.
 
 - A project that is **Not connected** (section 7) keeps its card. A badge says "Not connected", and its tooltip gives the reason ("The GitHub App can't see hod-ci/infra").
 - The project's page says the same above its runs, with a link to `install_url`.
+  - *As built (S3):* the tooltip reads "The GitHub App can't see hod-ci/infra (removed from the GitHub App's repositories)." The page's link comes from `GET /orgs/{org}/forges`, which only owners may read; others are told an owner can add the repository back.
 
 ## 7. Projects from GitHub webhooks
 
@@ -169,6 +170,13 @@ Hook::Repositories {
   - a project keeps its runs, secrets, schedules and caches;
   - a schedule or manual run still works where the forge lets Hod read the repository: a public GitHub repository is read without the App (ADR-0023).
   - Any event or lookup through the App clears it again, as does adding the repository back.
+- *As built (S3):*
+  - The hook carries two more fields: `action` (`Installed`, `Changed`, `Uninstalled`, `Suspended`, `Unsuspended`), since `unsuspend` must reconnect without creating and the row of `deleted` differs from `removed`; and `account`, the installation's account, since `suspend` and `unsuspend` carry no `repositories` (octokit's examples). `deleted` and `suspend` therefore mark every project of a repository of that account, named or not; `unsuspend` connects again those Not connected for the suspension only, so a repository removed before stays Not connected.
+  - Next to `disconnected_at` there is `disconnected_reason` ("removed from the GitHub App's repositories", "the GitHub App was uninstalled from hod-ci", "the GitHub App's installation on hod-ci is suspended"); a project Not connected already keeps its first reason. The API's projects carry `connected`, `disconnected_reason` and `disconnected_at`.
+  - `installation` `created` with `all` creates nothing but, as an event through the App, connects again the named repositories' projects, like `added` with `all`.
+  - A delivery that changed projects ends `done` without a run, its reason saying what changed (`created: site`); `webhook_deliveries` allowed `done` only with a run, so a migration swaps that check for "a run only when `done`". One that changed nothing is `ignored`. A repository the lookup no longer finds is named in the reason; the others are still added.
+  - "A lookup through the App" is a run whose fetch used the App's token, and `POST /orgs/{org}/projects` for a project whose repository the App can see. The App's repository list doesn't reconnect: it is kept for a minute, so it may predate a removal. When the App loses repositories, `Forge::forget` drops what the GitHub adapter remembers of them (on the server that processed the delivery), so a later lookup asks GitHub again.
+  - Projects made by these events are private and, with no person behind them, leave no audit row, as a first run's.
 - **Edge cases:**
   - Changing "All repositories" to a selection sends `removed` with an empty list (GitHub's docs). Hod changes nothing then; the repositories left out stop sending events, and their projects become Not connected only when GitHub names them.
   - When a member who isn't an owner asks to install the App, GitHub sends nothing until an owner approves.
@@ -197,7 +205,7 @@ Four stages, each in its own worktree, reviewed with `/code-review --fix` and th
 |---|---|---|---|
 | **S1. Projects before runs** (built: 36910b1..a7b59f7 and the review fixes after them) | KIL-274 (part) | `POST /orgs/{org}/projects`, `Action::ProjectAdd`, `hod project add` and `hod project list`, the `secret` failure hint | OpenAPI; forges.md §1 ("Projects are created on the first run"); docs.hod.sh CLI reference |
 | **S2. "Add repository"** (built: 930a8cc..df679bf and the review fixes after them) | KIL-273 | `GET /orgs/{org}/forges`, the GitHub repository list (installations, `mint` by installation ID), the dialog, the ⌘K action, `setup_url` and `setup_on_update` in the manifest, KIL-166 | forges.md §8 (setup); docs.hod.sh `docs/content/self-hosting/forges/github.md` |
-| **S3. Webhooks and Not connected** | KIL-274 (rest) | `Hook::Repositories`, the table in section 7, `projects.disconnected_at`, the badge | forges.md §8 (the payload table: `installation` is no longer ignored), §10 |
+| **S3. Webhooks and Not connected** (built: 7565c8a..d9a13bb and the review fixes after them) | KIL-274 (rest) | `Hook::Repositories`, the table in section 7, `projects.disconnected_at`, the badge | forges.md §8 (the payload table: `installation` is no longer ignored), §10 |
 | **S4. Checklist and docs** | KIL-275 | Section 8's checklist; the docs page "Connect a repository", linked from the GitHub, GitLab and Forgejo pages and from start/first-pipeline | the new page; its worked example: a static site with a check job and a deploy job limited to `main` |
 
 S4's checklist needs only S1, so it can be built beside S3.
@@ -207,6 +215,7 @@ S4's checklist needs only S1, so it can be built beside S3.
 - S2: the repository list against recorded `GET /app/installations` and `GET /installation/repositories` answers, paged.
   - *As built:* the answers in `hod-forge/tests/fixtures/github/api/` are shaped from GitHub's REST reference, not recorded from a live App (that needs the App's key); the test pages 150 repositories copied from one entry.
 - S3: recorded `installation` and `installation_repositories` payloads in hod-forge's `recorded` test, plus each row of section 7's table in the server.
+  - *As built:* the payloads are octokit/webhooks' examples of GitHub's (as the other GitHub fixtures), not recordings from a live App, plus the `removed` example edited to the empty list an all-to-selected change sends; the server tests are `crates/hod-server/tests/it/installations.rs`, and Playwright checks the badge and the notice.
 - S2 and S4: Playwright for the dialog and the checklist.
 
 ## 11. Rejected
