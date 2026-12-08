@@ -2,7 +2,7 @@
 // a project's runs, or the org's (design/ui.md, section 5).
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { useProjectRoles } from '~/api/access'
 import { rerun } from '~/api/actions'
 import { currentSessionQuery, runListQuery } from '~/api/queries'
@@ -22,6 +22,7 @@ export function RunsBrowser({
   onFilters,
   projects,
   onNew,
+  empty,
 }: {
   org: string
   /** A project's page: only its runs, and no project column. */
@@ -32,6 +33,8 @@ export function RunsBrowser({
   projects?: readonly string[]
   /** What `N` does: run the pipeline. */
   onNew?: () => void
+  /** Shown instead of "No runs yet" while there are none and no filters. */
+  empty?: ReactNode
 }) {
   const navigate = useNavigate()
   const query = useInfiniteQuery(runListQuery(org, project ? { ...filters, project } : filters))
@@ -113,10 +116,12 @@ export function RunsBrowser({
             </Button>
           </EmptyState>
         ) : (
-          <EmptyState title="No runs yet">
-            A run starts with a push to a connected forge, or with{' '}
-            <code className="font-mono">hod run trigger</code>.
-          </EmptyState>
+          (empty ?? (
+            <EmptyState title="No runs yet">
+              A run starts with a push to a connected forge, or with{' '}
+              <code className="font-mono">hod run trigger</code>.
+            </EmptyState>
+          ))
         )
       ) : (
         <>

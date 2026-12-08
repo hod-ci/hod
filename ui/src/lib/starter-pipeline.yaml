@@ -1,0 +1,18 @@
+# A starter pipeline (docs: https://docs.hod.sh/start/first-pipeline).
+# check runs on every push and pull request; deploy runs after it, only
+# for pushes to the default branch, and gets the secret DEPLOY_TOKEN.
+version: 0
+on: [push, pull_request]
+jobs:
+  check:
+    image: alpine:3.22
+    steps:
+      - run: echo "Replace this with your build and tests"
+
+  deploy:
+    needs: [check]
+    if: event.type == "push" && event.is_default_branch
+    image: alpine:3.22
+    secrets: [DEPLOY_TOKEN]
+    steps:
+      - run: echo "Replace this with your deploy. The token is in $HOD_SECRETS/DEPLOY_TOKEN"

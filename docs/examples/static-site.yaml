@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../crates/hod-pipeline/schema/pipeline.json
+# A static site (docs/content/start/connect-repository.md): check builds it
+# on every push and pull request; deploy publishes the build to Cloudflare
+# Pages, only for pushes to main, the default branch.
+version: 0
+on: [push, pull_request]
+jobs:
+  check:
+    image: node:22
+    cache: [npm]
+    steps:
+      - run: npm ci && npm run build
+        files: [dist/]
+
+  deploy:
+    needs: [check]
+    if: event.type == "push" && event.is_default_branch
+    image: node:22
+    secrets: [{name: CLOUDFLARE_API_TOKEN, env: CLOUDFLARE_API_TOKEN}]
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 0123456789abcdef0123456789abcdef
+    steps:
+      - run: npx --yes wrangler@4 pages deploy dist --project-name example-site

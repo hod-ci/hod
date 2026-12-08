@@ -13,7 +13,9 @@
 //!
 //! A fake GitHub App sees `acme/site`, `acme/docs` and the archived
 //! `acme/old`, none of them projects yet, for "Add repository". Project
-//! `infra`, of `acme/infra`, is Not connected: the App lost it.
+//! `infra`, of `acme/infra`, is Not connected: the App lost it. Project
+//! `blog`, of `acme/blog`, has no runs yet, for the checklist; its
+//! pipeline's job asks for a label no runner offers.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -97,10 +99,19 @@ async fn main() {
     // server admin with no role in acme.
     let idp = FakeIdp::start().await;
     let github = TestForge::github();
-    let app_repos: Vec<GitRepo> = ["site", "docs", "old", "infra"]
+    let mut app_repos: Vec<GitRepo> = ["site", "docs", "old", "infra"]
         .into_iter()
         .map(|name| github.repo("acme", name, &[("README", "hi")]))
         .collect();
+    // A pipeline no runner takes: its run stays queued.
+    app_repos.push(github.repo(
+        "acme",
+        "blog",
+        &[(
+            ".hod/pipeline.yaml",
+            "version: 0\non: [push]\njobs:\n  build:\n    runs-on: [linux]\n    steps: [{run: echo hi}]\n",
+        )],
+    ));
     github
         .archived
         .lock()
@@ -178,6 +189,7 @@ async fn main() {
     assert!(r.status().is_success(), "making web public: {}", r.status());
 
     disconnect_infra(&server, &github).await;
+    add_project(&server, &github.clone_url("acme", "blog")).await;
 
     let info = serde_json::json!({
         "idp": idp.issuer(),
@@ -263,6 +275,18 @@ async fn disconnect_infra(server: &TestServer, github: &TestForge) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("infra didn't become Not connected");
+}
+
+/// Adds a repository as a project with no runs, for the checklist.
+async fn add_project(server: &TestServer, repo_url: &str) {
+    let r = hod_tls::client()
+        .post(format!("{}/api/v1/orgs/acme/projects", server.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({ "repo_url": repo_url }))
+        .send()
+        .await
+        .expect("adding a project");
+    assert!(r.status().is_success(), "adding {repo_url}: {}", r.status());
 }
 
 async fn seed(url: &str) -> Vec<GitRepo> {

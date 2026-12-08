@@ -133,6 +133,51 @@ export function CopyField({ value, note }: { value: string; note: string }) {
   )
 }
 
+/**
+ * A value in monospace, with a copy button: a command on one line, or with
+ * `block`, a file kept as it is, lines and all.
+ */
+export function Copyable({
+  value,
+  block,
+  label,
+}: {
+  value: string
+  block?: boolean
+  label?: string
+}) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    await navigator.clipboard.writeText(value)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+  const button = (
+    <IconButton
+      label={copied ? 'Copied' : label ? `Copy ${label}` : 'Copy'}
+      onClick={() => void copy()}
+      className="size-7 shrink-0"
+    >
+      {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+    </IconButton>
+  )
+  if (block)
+    return (
+      <div className="relative rounded-md border border-subtle bg-raised">
+        <pre className="overflow-x-auto py-2.5 pr-10 pl-3 font-mono text-[12px] leading-relaxed">
+          <code>{value}</code>
+        </pre>
+        <div className="absolute top-1 right-1">{button}</div>
+      </div>
+    )
+  return (
+    <div className="flex items-center gap-1 rounded-md border border-subtle bg-raised py-0.5 pr-0.5 pl-2.5">
+      <code className="min-w-0 flex-1 select-all break-all font-mono text-[12px]">{value}</code>
+      {button}
+    </div>
+  )
+}
+
 /** A dense table, as the run lists are. */
 export function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
   return (

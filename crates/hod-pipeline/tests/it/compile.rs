@@ -1097,10 +1097,57 @@ fn needing_a_matrix_waits_for_and_reads_all_of_it() {
 /// sketch syntax still to come (`uses:`, `environment:`).
 #[test]
 fn the_docs_examples_compile() {
-    for name in ["hod-pipeline-outputs.yaml", "hod-pipeline-secrets.yaml"] {
+    for name in [
+        "hod-pipeline-outputs.yaml",
+        "hod-pipeline-secrets.yaml",
+        "static-site.yaml",
+    ] {
         let path = format!("{}/../../docs/examples/{name}", env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(&path).unwrap();
         compile(name, &src, &mut checker()).unwrap_or_else(|d| panic!("{name}: {d}"));
+    }
+}
+
+/// The starter pipeline a project with no runs offers in the web UI
+/// (design/connect-repository.md, section 8) compiles: `check` on pushes
+/// and pull requests, and `deploy`, with one secret, only on pushes to the
+/// default branch.
+#[test]
+fn the_ui_starter_pipeline_compiles() {
+    use hod_pipeline::{Decision, Skip, decide_job};
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../ui/src/lib/starter-pipeline.yaml"
+    ))
+    .unwrap();
+    let p =
+        compile("starter-pipeline.yaml", &src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let jobs: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(jobs, ["check", "deploy"]);
+    let deploy = &p.ir.jobs[1];
+    let event = |kind: &str, branch: &str| {
+        let mut ev = ir::Event {
+            r#type: kind.into(),
+            branch: branch.into(),
+            repository: buffa::MessageField::some(ir::Repository {
+                default_branch: "main".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        hod_pipeline::event::derive(&mut ev);
+        ev
+    };
+    let decide = |ev: &ir::Event| {
+        let vars = p.eval_vars(ev).unwrap();
+        decide_job(&p, deploy, ev, &vars, &results(&[("check", "success")]))
+    };
+    assert_eq!(decide(&event("push", "main")), Decision::Run);
+    for ev in [event("push", "feature"), event("pull_request", "")] {
+        assert!(
+            matches!(decide(&ev), Decision::Skip(Skip::Condition, _)),
+            "deploy ran for {ev:?}"
+        );
     }
 }
 

@@ -287,6 +287,8 @@ fn real_pipelines_pass() {
         "docs/examples/hod-pipeline-outputs.yaml",
         "docs/examples/hod-pipeline-secrets.yaml",
         "docs/examples/groups/.hod/pipeline.yaml",
+        "docs/examples/static-site.yaml",
+        "ui/src/lib/starter-pipeline.yaml",
     ] {
         let src = std::fs::read_to_string(repo().join(file)).unwrap();
         sources.push((file.to_owned(), src));

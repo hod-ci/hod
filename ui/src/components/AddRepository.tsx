@@ -6,7 +6,7 @@
 // for afresh. Its installation_id isn't used, since anyone can forge it.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Check, Copy, ExternalLink, RefreshCw } from 'lucide-react'
+import { ExternalLink, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, call, type Schemas } from '~/api/client'
 import {
@@ -19,6 +19,7 @@ import { addCommand, eventsText, failedText, listed, secretText } from '~/lib/ad
 import { cn } from '~/lib/cn'
 import { Button, IconButton } from './Button'
 import { Dialog } from './Dialog'
+import { Copyable } from './Form'
 import { ErrorPanel, NotAllowed } from './Panels'
 
 const docs = 'https://docs.hod.sh/self-hosting/forges'
@@ -307,23 +308,5 @@ function WebhookForge({
       </p>
       <Copyable value={addCommand(url)} />
     </section>
-  )
-}
-
-/** A value in monospace, with a copy button. */
-function Copyable({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    await navigator.clipboard.writeText(value)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-  return (
-    <div className="flex items-center gap-1 rounded-md border border-subtle bg-raised py-0.5 pr-0.5 pl-2.5">
-      <code className="min-w-0 flex-1 select-all break-all font-mono text-[12px]">{value}</code>
-      <IconButton label={copied ? 'Copied' : 'Copy'} onClick={() => void copy()} className="size-7">
-        {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-      </IconButton>
-    </div>
   )
 }

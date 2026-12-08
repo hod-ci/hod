@@ -8,6 +8,7 @@ import { useSession } from '~/api/access'
 import { rerun, runPipeline } from '~/api/actions'
 import { currentSessionQuery, projectsQuery, runListQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
+import { FirstRun } from '~/components/FirstRun'
 import { HistoryCard } from '~/components/HistoryCard'
 import { Kbd } from '~/components/Kbd'
 import { NotConnectedNotice } from '~/components/NotConnected'
@@ -143,6 +144,15 @@ function ProjectPage() {
           project={name}
           filters={filters}
           onFilters={(f) => void navigate({ search: clean(f), replace: true })}
+          // Someone who may be setting it up sees what is left to do;
+          // signed out, a public project only says it has no runs.
+          {...(signedOut
+            ? {}
+            : {
+                empty: (
+                  <FirstRun org={org} project={name} defaultBranch={project?.default_branch} />
+                ),
+              })}
           {...(cannot || signedOut
             ? {}
             : {
