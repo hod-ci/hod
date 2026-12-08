@@ -63,11 +63,12 @@ pub(super) async fn create_project(
         .map_err(lookup_error)?;
     // Looked up through the GitHub App: connected again if it was Not
     // connected (design/connect-repository.md, section 7).
+    // Only a check: the project is there either way, so a failure leaves
+    // it Not connected instead of failing the request.
     if project.disconnected_at.is_some() {
-        trigger::reconnect_if_seen(&app, org_id, &project, &repo)
-            .await
-            .map_err(lookup_error)?;
-        if let Some(p) = app.store.project(org_id, &project.name).await? {
+        if let Err(e) = trigger::reconnect_if_seen(&app, org_id, &project, &repo).await {
+            tracing::warn!(project = %project.name, error = %e, "checking the App's access to the repository failed");
+        } else if let Some(p) = app.store.project(org_id, &project.name).await? {
             project = p;
         }
     }

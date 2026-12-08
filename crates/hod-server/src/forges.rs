@@ -322,7 +322,7 @@ enum Changed {
     Done(String),
     /// Nothing: the delivery is ignored, with why.
     Nothing(String),
-    /// A repository couldn't be looked up: try again later.
+    /// A repository couldn't be looked up or added: try again later.
     Retry(String),
 }
 
@@ -352,6 +352,30 @@ async fn repositories(
     let names = |v: &[hod_forge::RepoId]| v.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
     let mut notes = Vec::new();
     let list = |v: &[String]| v.join(", ");
+    let creates =
+        matches!(r.action, A::Installed | A::Changed) && r.selection == Selection::Selected;
+
+    // The repositories to make projects of, looked up before anything
+    // changes: a lookup that fails is retried, and a retry that finds
+    // projects changed already would say nothing changed.
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    if creates {
+        for added in &r.added {
+            // The payload names the repository only: its clone URL and
+            // default branch come from the forge.
+            match forge.repository(&added.name, Some(added.id)).await {
+                Ok(Some(repo)) => found.push((added, repo)),
+                Ok(None) => missing.push(added.name.to_string()),
+                Err(e) => {
+                    return Ok(Changed::Retry(format!(
+                        "looking up {} on {kind}: {e}",
+                        added.name
+                    )));
+                }
+            }
+        }
+    }
 
     // What the App lost.
     let (account, reason) = match r.action {
@@ -389,27 +413,9 @@ async fn repositories(
     if !back.is_empty() {
         notes.push(format!("connected again: {}", list(&back)));
     }
-    let creates =
-        matches!(r.action, A::Installed | A::Changed) && r.selection == Selection::Selected;
     if creates {
         let mut created = Vec::new();
-        let mut missing = Vec::new();
-        for added in &r.added {
-            // The payload names the repository only: its clone URL and
-            // default branch come from the forge.
-            let found = match forge.repository(&added.name, Some(added.id)).await {
-                Ok(found) => found,
-                Err(e) => {
-                    return Ok(Changed::Retry(format!(
-                        "looking up {} on {kind}: {e}",
-                        added.name
-                    )));
-                }
-            };
-            let Some(found) = found else {
-                missing.push(added.name.to_string());
-                continue;
-            };
+        for (added, found) in found {
             let repo = trigger::Resolved {
                 repo_url: found.clone_url.clone(),
                 name: found.name.to_string(),
@@ -422,7 +428,9 @@ async fn repositories(
                     created.push(project.name);
                 }
                 Ok((_, false)) => {}
-                Err(trigger::Error::Fetch(why)) => return Ok(Changed::Retry(why)),
+                Err(trigger::Error::Fetch(why) | trigger::Error::Internal(why)) => {
+                    return Ok(Changed::Retry(why));
+                }
                 Err(e) => notes.push(format!("{}: {e}", added.name)),
             }
         }

@@ -5,6 +5,7 @@
 
 use hod_api::Chain;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -123,6 +124,10 @@ pub struct GitHub {
     slug: std::sync::OnceLock<String>,
     /// The repositories the App can see, and when they were listed.
     listed: tokio::sync::Mutex<Option<(AppRepos, Instant)>>,
+    /// Bumped by [`Forge::forget`], under the `installations` lock: an
+    /// answer asked for before then isn't remembered, since GitHub may have
+    /// given it before the App lost the repository.
+    forgotten: AtomicU64,
 }
 
 /// The API URL for a GitHub web URL.
@@ -165,6 +170,7 @@ impl GitHub {
             repos: Mutex::new(HashMap::new()),
             slug: std::sync::OnceLock::new(),
             listed: tokio::sync::Mutex::new(None),
+            forgotten: AtomicU64::new(0),
         })
     }
 
@@ -347,6 +353,7 @@ impl GitHub {
             #[serde(default)]
             archived: bool,
         }
+        let asked = self.forgotten.load(Ordering::SeqCst);
         let Some(token) = self.mint(id).await? else {
             return Ok(None);
         };
@@ -383,12 +390,15 @@ impl GitHub {
                 break;
             }
         }
-        // Remembered only once the whole installation is listed.
+        // Remembered only once the whole installation is listed, and only
+        // if nothing was forgotten meanwhile.
         let now = Instant::now();
         let mut known = lock(&self.installations);
-        for r in &repos {
-            if let Some(name) = RepoRef::parse(&r.full_name) {
-                known.insert(name, (id, now));
+        if self.forgotten.load(Ordering::SeqCst) == asked {
+            for r in &repos {
+                if let Some(name) = RepoRef::parse(&r.full_name) {
+                    known.insert(name, (id, now));
+                }
             }
         }
         Ok(Some(repos))
@@ -458,6 +468,7 @@ impl GitHub {
         struct Installation {
             id: u64,
         }
+        let asked = self.forgotten.load(Ordering::SeqCst);
         let r = self
             .request(
                 reqwest::Method::GET,
@@ -475,7 +486,10 @@ impl GitHub {
             .json()
             .await
             .map_err(|e| bad_answer("an installation", e))?;
-        lock(&self.installations).insert(repo.clone(), (i.id, Instant::now()));
+        let mut known = lock(&self.installations);
+        if self.forgotten.load(Ordering::SeqCst) == asked {
+            known.insert(repo.clone(), (i.id, Instant::now()));
+        }
         Ok(Some(i.id))
     }
 
@@ -837,17 +851,25 @@ impl Forge for GitHub {
     }
 
     fn forget(&self, repos: &[RepoRef], account: Option<&str>) {
+        // GitHub's names aren't case-sensitive, and one remembered from a
+        // URL someone typed may differ in case from the event's.
         let gone = |r: &RepoRef| {
-            repos.contains(r) || account.is_some_and(|a| r.owner.eq_ignore_ascii_case(a))
+            repos.iter().any(|g| {
+                g.owner.eq_ignore_ascii_case(&r.owner) && g.name.eq_ignore_ascii_case(&r.name)
+            }) || account.is_some_and(|a| r.owner.eq_ignore_ascii_case(a))
         };
         let mut lost = Vec::new();
-        lock(&self.installations).retain(|r, (id, _)| {
-            let keep = !gone(r);
-            if !keep && account.is_some() {
-                lost.push(*id);
-            }
-            keep
-        });
+        {
+            let mut known = lock(&self.installations);
+            self.forgotten.fetch_add(1, Ordering::SeqCst);
+            known.retain(|r, (id, _)| {
+                let keep = !gone(r);
+                if !keep && account.is_some() {
+                    lost.push(*id);
+                }
+                keep
+            });
+        }
         // An uninstalled or suspended installation's token is refused now.
         lock(&self.tokens).retain(|id, _| !lost.contains(id));
         lock(&self.repos).retain(|_, (r, _)| !gone(&r.name));
@@ -938,8 +960,12 @@ impl Forge for GitHub {
                 return Ok(repos.clone());
             }
             let started = Instant::now();
+            let asked = self.forgotten.load(Ordering::SeqCst);
             let repos = self.list_repositories().await?;
-            *listed = Some((repos.clone(), started));
+            // Not kept if the App lost repositories meanwhile: the list
+            // may still have them.
+            *listed =
+                (self.forgotten.load(Ordering::SeqCst) == asked).then(|| (repos.clone(), started));
             Ok(repos)
         })
     }
