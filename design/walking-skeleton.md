@@ -91,7 +91,7 @@ Phase 4 left jobs with one `status` that mixed where a job is with how it ended.
 - [x] **Every attempt kept:** `job_attempts` rows, never changed once ended; `GET …/jobs/{job}` shows them, and `…/log?attempt=` reads an earlier attempt's log.
 - [x] **Only infrastructure errors are retried automatically:** an assignment that never started costs no attempt (capped at 10, then `runner_error`); `max_attempts` counts started attempts; user failures are never retried.
 - [x] **Rerun failed jobs** as the run's next attempt (`POST …/rerun`, `hod rerun`, `HOD_RUN_ATTEMPT`); jobs that succeeded keep their results and outputs.
-- [x] **In-between states:** `canceling` while runners stop a cancelled run's jobs; the `no_runner` hint on queued jobs and the 24 h queue timeout; runners not seen for 10 minutes marked `gone`.
+- [x] **In-between states:** `canceling` while runners stop a cancelled run's jobs; the `no_runner` hint on queued jobs and the 24 h queue timeout; runners not seen for 10 minutes are offline, and marked `gone` after 14 days (KIL-264).
 
 Decisions made along the way:
 - **`/api/v1` changed in place** rather than starting `/api/v2`: nothing outside this repository uses it yet. v1 may break until 0.1 (rest-api.md), and `just breaking` flagged this change once.

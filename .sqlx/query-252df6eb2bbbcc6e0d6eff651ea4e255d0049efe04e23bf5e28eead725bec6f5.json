@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, pool, trust, name, labels, capabilities, os, arch, version, slots,\n                      ephemeral, status, created_at, last_seen_at,\n                      (SELECT count(*) FROM job_leases l\n                       WHERE l.org_id = runners.org_id AND l.runner_id = runners.id) AS \"busy!\"\n               FROM runners\n               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > hod_now() - interval '1 day')\n               ORDER BY status = 'gone', name, id",
+  "query": "WITH r AS (\n                   SELECT *, CASE WHEN status <> 'gone' AND last_seen_at < hod_now() - $2::interval\n                                  THEN 'offline' ELSE status END AS shown\n                   FROM runners\n                   WHERE org_id = $1\n                     AND (status <> 'gone' OR last_seen_at > hod_now() - interval '1 day')\n               )\n               SELECT id, pool, trust, name, labels, capabilities, os, arch, version, slots,\n                      ephemeral, shown AS \"status!\", created_at, last_seen_at,\n                      (SELECT count(*) FROM job_leases l\n                       WHERE l.org_id = r.org_id AND l.runner_id = r.id) AS \"busy!\"\n               FROM r\n               ORDER BY shown = 'gone', shown = 'offline', name, id",
   "describe": {
     "columns": [
       {
@@ -126,14 +126,9 @@
       },
       {
         "ordinal": 11,
-        "name": "status",
+        "name": "status!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runners",
-            "name": "status"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 12,
@@ -166,7 +161,8 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Interval"
       ]
     },
     "nullable": [
@@ -181,11 +177,11 @@
       false,
       false,
       false,
-      false,
+      null,
       false,
       false,
       null
     ]
   },
-  "hash": "beae304bb1ccf950cb5357e1d0a1446987f852d145ef8956e4b4027a4318ae49"
+  "hash": "252df6eb2bbbcc6e0d6eff651ea4e255d0049efe04e23bf5e28eead725bec6f5"
 }

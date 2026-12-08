@@ -625,6 +625,76 @@ async fn access_tokens_need_the_runners_key() {
     assert_eq!(list.runners[0].status, "gone");
 }
 
+/// A runner whose machine was off for a day gets its key back; one off for
+/// longer than `runner_forget` is refused, and told how long that is
+/// (KIL-264).
+#[tokio::test]
+async fn an_offline_runner_keeps_its_key_until_it_is_forgotten() {
+    let Some(f) = Fixture::new("runners-offline").await else {
+        return;
+    };
+    let r = Runner::register(&f.s, &["linux"]).await;
+    // A runner gone after 14 days offline was last seen long ago, so the
+    // list, which shows gone runners for a day, leaves it out.
+    let status = || async {
+        let list: hod_api::RunnerList = f
+            .get("/api/v1/orgs/acme/runners")
+            .await
+            .json()
+            .await
+            .unwrap();
+        list.runners
+            .first()
+            .map_or("not listed".to_string(), |r| r.status.clone())
+    };
+    // The lease watcher runs when the clock moves; wait for its round.
+    let becomes = |want: &'static str| async move {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let got = status().await;
+            if got == want {
+                return;
+            }
+            assert!(Instant::now() < deadline, "status {got}, want {want}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert_eq!(status().await, "online");
+
+    // Off for a day: offline, and a queued job says no runner is online.
+    f.s.advance(Duration::from_secs(86400));
+    becomes("offline").await;
+    let run = f.trigger().await;
+    let queued = |r: &Run| {
+        r.jobs
+            .iter()
+            .any(|j| j.name == "build" && j.status == JobStatus::Queued)
+    };
+    until(&f, &run, queued).await;
+    let build = f.job(&run, "build").await;
+    assert!(
+        build.reason.starts_with("no protected runner is online"),
+        "{}",
+        build.reason
+    );
+    // Back on: its key still works, and it is online again.
+    r.token(&f.s, r.assertion("j1"), &["linux"]).await.unwrap();
+    assert_eq!(status().await, "online");
+
+    // Off for longer than 14 days: gone, its key refused.
+    f.s.advance(Duration::from_secs(15 * 86400));
+    becomes("not listed").await;
+    let err = r
+        .token(&f.s, r.assertion("j2"), &["linux"])
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    assert!(
+        err.to_string().contains("offline for more than 14d"),
+        "{err}"
+    );
+}
+
 #[tokio::test]
 async fn job_tokens_speak_for_their_job_until_it_ends() {
     let Some(f) = Fixture::new("runners-job-tokens").await else {
@@ -1252,8 +1322,8 @@ async fn a_log_streams_live_and_resumes_by_offset() {
 async fn long_polls_wake_up_when_a_job_is_queued() {
     // A long poll far longer than the test: only a wake-up or a clock
     // advance can end it (design/testing.md, section 1). Well short of
-    // runner_gone (10 minutes): advancing past that would mark the runner
-    // gone and refuse its token.
+    // runner_offline (10 minutes): advancing past that would take the runner
+    // offline.
     let settings = hod_server::runners::RunnerSettings {
         long_poll: Duration::from_secs(120),
         ..TestServer::settings()
@@ -1279,7 +1349,7 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
     );
     // The server reads the clock when the call reaches it: on a loaded
     // machine that can be after an advance, which a second one then ends.
-    // Three in all stay well short of runner_gone.
+    // Three in all stay well short of runner_offline.
     let mut held = held;
     let mut reply = None;
     for _ in 0..3 {

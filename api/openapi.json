@@ -9285,7 +9285,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`online`, `draining` or `gone`."
+            "description": "`online`, `draining`, `offline` or `gone`. An offline runner hasn't\nbeen seen for 10 minutes: it gets no jobs, but comes back online\nwhen it connects again. A gone runner was deregistered, or offline\nfor longer than the server's `HOD_RUNNER_FORGET` (14 days by\ndefault); its key is refused."
           },
           "trust": {
             "$ref": "#/components/schemas/RunnerTrust",

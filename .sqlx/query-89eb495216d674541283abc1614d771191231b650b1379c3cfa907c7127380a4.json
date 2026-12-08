@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET status = 'gone'\n               WHERE status <> 'gone'\n                 AND last_seen_at < hod_now() - CASE WHEN ephemeral THEN $1::interval\n                                                     ELSE $2::interval END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Interval",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "89eb495216d674541283abc1614d771191231b650b1379c3cfa907c7127380a4"
+}

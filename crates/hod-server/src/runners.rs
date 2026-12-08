@@ -59,8 +59,12 @@ pub struct RunnerSettings {
     pub lease_check: Duration,
     /// Time between SIGTERM and SIGKILL when a job is cancelled.
     pub cancel_grace: Duration,
-    /// How long a runner may go unseen before it is marked `gone`.
-    pub runner_gone: Duration,
+    /// How long a runner may go unseen before it is offline: it gets no
+    /// jobs, but its key still works. An ephemeral runner is `gone` then.
+    pub runner_offline: Duration,
+    /// How long a persistent runner may be offline before it is `gone` and
+    /// its key is refused.
+    pub runner_forget: Duration,
     /// How long a job may wait in the queue before it ends as an error
     /// (`no_runner`).
     pub queue_timeout: Duration,
@@ -87,7 +91,9 @@ impl Default for RunnerSettings {
             lease_check: Duration::from_secs(5),
             // Buildkite's default too.
             cancel_grace: Duration::from_secs(10),
-            runner_gone: Duration::from_secs(10 * 60),
+            runner_offline: Duration::from_secs(10 * 60),
+            // GitHub's for persistent runners.
+            runner_forget: Duration::from_secs(14 * 24 * 3600),
             queue_timeout: Duration::from_secs(24 * 3600),
             access_token_ttl: Duration::from_secs(3600),
             // GitHub's default, and hod local run's.
@@ -609,11 +615,13 @@ impl RunnerService for Runners {
         let req = request.to_owned_message();
         // The same answer for every refusal, so a caller learns nothing
         // about which runners exist; the server log says why.
+        let forget = self.app().runner.runner_forget;
         let refuse = |why: String| {
             tracing::info!(%why, "access token refused");
-            ConnectError::unauthenticated(
-                "assertion refused: unknown, deregistered or gone runner, or a bad, expired or reused assertion; register again",
-            )
+            ConnectError::unauthenticated(format!(
+                "assertion refused: unknown or deregistered runner, runner offline for more than {}, or a bad, expired or reused assertion; register again",
+                hod_pipeline::failure::duration_text(forget.as_secs() * 1000)
+            ))
         };
         let sub = identity::subject(&req.assertion).map_err(|e| refuse(e.to_string()))?;
         let id: Uuid = sub

@@ -181,7 +181,7 @@ pub(super) async fn list_runners(
     let org_id = caller.org(&app, &org, Action::OrgRead).await?.org();
     let runners = app
         .store
-        .list_runners(org_id)
+        .list_runners(org_id, app.runner.runner_offline)
         .await?
         .into_iter()
         .map(|r| RunnerSummary {

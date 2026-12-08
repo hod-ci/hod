@@ -10,7 +10,8 @@ use crate::{App, advance};
 
 /// The lease watcher (runner-protocol.md, section 5): every `lease_check`,
 /// one server takes the jobs whose leases expired from their runners, marks
-/// runners not seen for `runner_gone` as gone, and ends jobs queued for
+/// ephemeral runners not seen for `runner_offline` and others not seen for
+/// `runner_forget` as gone, and ends jobs queued for
 /// longer than `queue_timeout`. Runs for as long as the server runs.
 pub async fn watch_leases(app: Arc<App>) {
     let mut tick = tokio::time::interval(app.runner.lease_check);
@@ -70,9 +71,13 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
         Ok(n) => tracing::info!(runners = n, "ephemeral runners whose job ended are gone"),
         Err(e) => tracing::warn!(error = %Chain(&e), "retiring ephemeral runners"),
     }
-    match app.store.mark_gone_runners(app.runner.runner_gone).await {
+    match app
+        .store
+        .mark_gone_runners(app.runner.runner_offline, app.runner.runner_forget)
+        .await
+    {
         Ok(0) => {}
-        Ok(gone) => tracing::info!(runners = gone, "runners not seen for a while marked gone"),
+        Ok(gone) => tracing::info!(runners = gone, "runners offline for too long marked gone"),
         Err(e) => tracing::warn!(error = %Chain(&e), "marking runners gone"),
     }
     let timeout = app.runner.queue_timeout;

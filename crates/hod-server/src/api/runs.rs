@@ -873,7 +873,13 @@ pub(super) async fn with_hints(
         };
         if !app
             .store
-            .online_runner_covers(org, &j.runs_on, &j.capabilities, trust)
+            .online_runner_covers(
+                org,
+                &j.runs_on,
+                &j.capabilities,
+                trust,
+                app.runner.runner_offline,
+            )
             .await?
         {
             j.reason = no_runner(j, trust);

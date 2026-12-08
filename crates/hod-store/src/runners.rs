@@ -166,7 +166,8 @@ pub struct RunnerRow {
     pub info: RunnerInfo,
     /// It takes one job only.
     pub ephemeral: bool,
-    /// `online`, `draining` or `gone`.
+    /// `online`, `draining`, `offline` (not seen lately; listed only) or
+    /// `gone`.
     pub status: String,
     /// When it registered.
     pub created_at: OffsetDateTime,
@@ -389,7 +390,8 @@ impl Store {
         Ok(Some((OrgId(token.org_id), id)))
     }
 
-    /// The key of runner `id`, if it is online or draining.
+    /// The key of runner `id`, if it is online or draining, however long ago
+    /// it was seen: an offline runner keeps its key.
     pub async fn runner_key(&self, id: Uuid) -> Result<Option<RunnerKey>> {
         let row = sqlx::query!(
             r#"SELECT org_id, public_key AS "public_key!" FROM runners
@@ -471,17 +473,25 @@ impl Store {
     }
 
     /// The runners of `org` that aren't gone, by name, plus the runners
-    /// that went in the last day.
-    pub async fn list_runners(&self, org: OrgId) -> Result<Vec<RunnerRow>> {
+    /// that went in the last day. A runner not seen for `offline` is listed
+    /// as `offline`, after the online and draining ones.
+    pub async fn list_runners(&self, org: OrgId, offline: Duration) -> Result<Vec<RunnerRow>> {
         let rows = sqlx::query!(
-            r#"SELECT id, pool, trust, name, labels, capabilities, os, arch, version, slots,
-                      ephemeral, status, created_at, last_seen_at,
+            r#"WITH r AS (
+                   SELECT *, CASE WHEN status <> 'gone' AND last_seen_at < hod_now() - $2::interval
+                                  THEN 'offline' ELSE status END AS shown
+                   FROM runners
+                   WHERE org_id = $1
+                     AND (status <> 'gone' OR last_seen_at > hod_now() - interval '1 day')
+               )
+               SELECT id, pool, trust, name, labels, capabilities, os, arch, version, slots,
+                      ephemeral, shown AS "status!", created_at, last_seen_at,
                       (SELECT count(*) FROM job_leases l
-                       WHERE l.org_id = runners.org_id AND l.runner_id = runners.id) AS "busy!"
-               FROM runners
-               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > hod_now() - interval '1 day')
-               ORDER BY status = 'gone', name, id"#,
-            org.0
+                       WHERE l.org_id = r.org_id AND l.runner_id = r.id) AS "busy!"
+               FROM r
+               ORDER BY shown = 'gone', shown = 'offline', name, id"#,
+            org.0,
+            interval(offline)
         )
         .fetch_all(&self.pool)
         .await?;
@@ -629,37 +639,49 @@ impl Store {
         Ok(gone.len() as u64)
     }
 
-    /// Marks runners not seen for `older_than` as `gone`; returns how many.
-    /// Their jobs are taken from them when their leases expire.
-    pub async fn mark_gone_runners(&self, older_than: Duration) -> Result<u64> {
+    /// Marks ephemeral runners not seen for `ephemeral` and other runners
+    /// not seen for `persistent` as `gone`, refusing their keys; returns
+    /// how many. Their jobs are taken from them when their leases expire.
+    pub async fn mark_gone_runners(
+        &self,
+        ephemeral: Duration,
+        persistent: Duration,
+    ) -> Result<u64> {
         Ok(sqlx::query!(
             r#"UPDATE runners SET status = 'gone'
-               WHERE status <> 'gone' AND last_seen_at < hod_now() - $1::interval"#,
-            interval(older_than)
+               WHERE status <> 'gone'
+                 AND last_seen_at < hod_now() - CASE WHEN ephemeral THEN $1::interval
+                                                     ELSE $2::interval END"#,
+            interval(ephemeral),
+            interval(persistent)
         )
         .execute(&self.pool)
         .await?
         .rows_affected())
     }
 
-    /// Whether an online runner of `trust` in `org` offers `labels` and
-    /// `capabilities`, so a queued job that needs them can be taken.
+    /// Whether an online runner of `trust` in `org`, seen within
+    /// `offline`, offers `labels` and `capabilities`, so a queued job that
+    /// needs them can be taken.
     pub async fn online_runner_covers(
         &self,
         org: OrgId,
         labels: &[String],
         capabilities: &[String],
         trust: RunnerTrust,
+        offline: Duration,
     ) -> Result<bool> {
         Ok(sqlx::query_scalar!(
             r#"SELECT EXISTS (
                    SELECT 1 FROM runners
                    WHERE org_id = $1 AND status = 'online' AND trust = $4
+                     AND last_seen_at >= hod_now() - $5::interval
                      AND labels @> $2 AND capabilities @> $3) AS "e!""#,
             org.0,
             labels,
             capabilities,
-            trust.as_str()
+            trust.as_str(),
+            interval(offline)
         )
         .fetch_one(&self.pool)
         .await?)

@@ -71,6 +71,9 @@ pub struct Config {
     /// How long any job may run, whatever its `timeout:`; no cap by
     /// default.
     pub max_job_timeout: Option<std::time::Duration>,
+    /// How long a persistent runner may be offline before its key is
+    /// refused: 14 days by default.
+    pub runner_forget: std::time::Duration,
     /// How long a stopping server waits for requests in flight before it
     /// drops them: 25 s by default, under Kubernetes' 30 s grace period.
     pub shutdown_timeout: std::time::Duration,
@@ -216,6 +219,7 @@ struct File {
     log_limit: Option<String>,
     job_timeout: Option<String>,
     max_job_timeout: Option<String>,
+    runner_forget: Option<String>,
     shutdown_timeout: Option<String>,
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
@@ -490,6 +494,17 @@ impl Config {
         if max_job_timeout.is_some_and(|m| m < job_timeout) {
             return Err("HOD_MAX_JOB_TIMEOUT is shorter than HOD_JOB_TIMEOUT".into());
         }
+        let runner_forget = match env("HOD_RUNNER_FORGET").or(f.runner_forget) {
+            Some(v) => duration("HOD_RUNNER_FORGET", v)?,
+            None => crate::runners::RunnerSettings::default().runner_forget,
+        };
+        let runner_offline = crate::runners::RunnerSettings::default().runner_offline;
+        if runner_forget < runner_offline {
+            return Err(format!(
+                "HOD_RUNNER_FORGET must be at least {}: a runner counts as offline after that",
+                hod_pipeline::failure::duration_text(runner_offline.as_secs() * 1000)
+            ));
+        }
         let shutdown_timeout = match env("HOD_SHUTDOWN_TIMEOUT").or(f.shutdown_timeout) {
             Some(v) => duration("HOD_SHUTDOWN_TIMEOUT", v)?,
             None => std::time::Duration::from_secs(25),
@@ -701,6 +716,7 @@ impl Config {
             log_limit,
             job_timeout,
             max_job_timeout,
+            runner_forget,
             shutdown_timeout,
             tls,
             secrets_key_file,

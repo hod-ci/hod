@@ -94,6 +94,24 @@ fn job_timeouts_have_defaults_and_take_durations() {
 }
 
 #[test]
+fn runner_forget_defaults_to_14_days_and_is_at_least_the_offline_time() {
+    let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(c.runner_forget, std::time::Duration::from_secs(14 * 86400));
+    let with = |v: &'static str| {
+        let mut vars = base.to_vec();
+        vars.push(("HOD_RUNNER_FORGET", v));
+        Config::load(None, env(&vars))
+    };
+    assert_eq!(
+        with("1h").unwrap().runner_forget,
+        std::time::Duration::from_secs(3600)
+    );
+    let short = with("5m").unwrap_err();
+    assert!(short.contains("at least 10m"), "{short}");
+}
+
+#[test]
 fn shutdown_timeout_defaults_to_25_seconds() {
     let base = [("DATABASE_URL", "x"), ("HOD_ADMIN_TOKEN", TOKEN)];
     let c = Config::load(None, env(&base)).unwrap();

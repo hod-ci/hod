@@ -999,7 +999,11 @@ pub struct RunnerSummary {
     pub pool: String,
     /// Which runs it takes, from its registration token.
     pub trust: RunnerTrust,
-    /// `online`, `draining` or `gone`.
+    /// `online`, `draining`, `offline` or `gone`. An offline runner hasn't
+    /// been seen for 10 minutes: it gets no jobs, but comes back online
+    /// when it connects again. A gone runner was deregistered, or offline
+    /// for longer than the server's `HOD_RUNNER_FORGET` (14 days by
+    /// default); its key is refused.
     pub status: String,
     /// Labels it offers.
     pub labels: Vec<String>,

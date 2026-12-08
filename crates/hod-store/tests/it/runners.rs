@@ -26,6 +26,11 @@ fn info(name: &str, labels: &[&str]) -> RunnerInfo {
 }
 
 /// A runner whose first access token hashes to `token`.
+/// The server's default time before a runner counts as offline.
+const OFFLINE: Duration = Duration::from_secs(600);
+/// A time before an offline runner is gone, shorter than the server's.
+const FORGET: Duration = Duration::from_secs(86400);
+
 pub(crate) fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
     NewRunner {
         info: info(name, labels),
@@ -294,7 +299,7 @@ async fn access_tokens_assertions_and_deregistering() {
     assert!(store.runner_by_access_token(b"t1").await.unwrap().is_none());
     store.delete_expired_runner_tokens().await.unwrap();
 
-    let listed = store.list_runners(org).await.unwrap();
+    let listed = store.list_runners(org, OFFLINE).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(
         (listed[0].status.as_str(), listed[0].info.slots),
@@ -322,7 +327,10 @@ async fn access_tokens_assertions_and_deregistering() {
             .await
             .unwrap()
     );
-    assert_eq!(store.list_runners(org).await.unwrap()[0].status, "gone");
+    assert_eq!(
+        store.list_runners(org, OFFLINE).await.unwrap()[0].status,
+        "gone"
+    );
 }
 
 #[tokio::test]
@@ -643,7 +651,7 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
 }
 
 #[tokio::test]
-async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
+async fn unseen_runners_go_offline_then_gone_and_stuck_jobs_expire() {
     let Some(store) = database().await else {
         return;
     };
@@ -653,57 +661,84 @@ async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
         .await
         .unwrap()
         .unwrap();
-    let want = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert!(
-        store
-            .online_runner_covers(
-                org,
-                &want(&["linux"]),
-                &[],
-                hod_store::RunnerTrust::Protected
-            )
-            .await
-            .unwrap()
-    );
-    assert!(
-        !store
-            .online_runner_covers(org, &want(&["gpu"]), &[], hod_store::RunnerTrust::Protected)
-            .await
-            .unwrap()
-    );
-
-    // Seen just now: not gone. Seen "an hour ago": gone.
-    assert_eq!(
-        store
-            .mark_gone_runners(Duration::from_secs(3600))
-            .await
-            .unwrap(),
-        0
-    );
-    sqlx::query("UPDATE runners SET last_seen_at = now() - interval '2 hours' WHERE id = $1")
-        .bind(r)
-        .execute(store.pool())
+    let (_, e) = store
+        .register_runner(
+            b"token",
+            NewRunner {
+                ephemeral: true,
+                ..runner("e", &["arm"], b"c2")
+            },
+        )
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(
-        store
-            .mark_gone_runners(Duration::from_secs(3600))
-            .await
-            .unwrap(),
-        1
-    );
+    let want = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let covers = |l: &'static [&'static str]| {
+        let store = &store;
+        async move {
+            store
+                .online_runner_covers(
+                    org,
+                    &want(l),
+                    &[],
+                    hod_store::RunnerTrust::Protected,
+                    OFFLINE,
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let seen = |id: Uuid, ago: &'static str| {
+        let store = &store;
+        async move {
+            sqlx::query("UPDATE runners SET last_seen_at = now() - $2::interval WHERE id = $1")
+                .bind(id)
+                .bind(ago)
+                .execute(store.pool())
+                .await
+                .unwrap();
+        }
+    };
+    let status = |id: Uuid| {
+        let store = &store;
+        async move {
+            store
+                .list_runners(org, OFFLINE)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|x| x.id == id)
+                .map(|x| x.status)
+        }
+    };
+    assert!(covers(&["linux"]).await);
+    assert!(!covers(&["gpu"]).await);
+    assert_eq!(status(r).await.as_deref(), Some("online"));
+
+    // Seen just now: nothing changes.
+    assert_eq!(store.mark_gone_runners(OFFLINE, FORGET).await.unwrap(), 0);
+
+    // Unseen for 2 hours: the persistent runner is offline, takes no jobs,
+    // and keeps its key; the ephemeral one is gone.
+    seen(r, "2 hours").await;
+    seen(e, "2 hours").await;
+    assert_eq!(store.mark_gone_runners(OFFLINE, FORGET).await.unwrap(), 1);
+    assert_eq!(status(r).await.as_deref(), Some("offline"));
+    assert_eq!(status(e).await.as_deref(), Some("gone"));
+    assert!(!covers(&["linux"]).await);
+    assert!(store.runner_key(r).await.unwrap().is_some());
+    assert!(store.runner_key(e).await.unwrap().is_none());
+    // Online again once it connects.
+    seen(r, "0 seconds").await;
+    assert_eq!(status(r).await.as_deref(), Some("online"));
+    assert!(covers(&["linux"]).await);
+
+    // Unseen for longer than FORGET: gone, its key refused.
+    seen(r, "2 days").await;
+    assert_eq!(store.mark_gone_runners(OFFLINE, FORGET).await.unwrap(), 1);
+    assert!(store.runner_key(r).await.unwrap().is_none());
     assert!(store.runner_by_access_token(b"c1").await.unwrap().is_none());
-    assert!(
-        !store
-            .online_runner_covers(
-                org,
-                &want(&["linux"]),
-                &[],
-                hod_store::RunnerTrust::Protected
-            )
-            .await
-            .unwrap()
-    );
+    assert!(!covers(&["linux"]).await);
 
     // The gpu job waits; once past the queue timeout, it ends as no_runner.
     let timeout = Duration::from_secs(3600);
@@ -1420,13 +1455,13 @@ async fn runners_take_only_the_jobs_of_their_trust() {
     // Only an unprotected runner is online.
     assert!(
         store
-            .online_runner_covers(org, &[], &[], hod_store::RunnerTrust::Unprotected)
+            .online_runner_covers(org, &[], &[], hod_store::RunnerTrust::Unprotected, OFFLINE)
             .await
             .unwrap()
     );
     assert!(
         !store
-            .online_runner_covers(org, &[], &[], hod_store::RunnerTrust::Protected)
+            .online_runner_covers(org, &[], &[], hod_store::RunnerTrust::Protected, OFFLINE)
             .await
             .unwrap()
     );

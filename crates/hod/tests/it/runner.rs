@@ -1991,6 +1991,8 @@ async fn a_refused_runner_keeps_its_identity() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("is kept"), "{err}");
+    // The server's reason, with how long an offline runner keeps its key.
+    assert!(err.contains("offline for more than 14d"), "{err}");
     assert!(state.join("runner.key").exists(), "{err}");
     assert!(saved.exists());
     let _ = std::fs::remove_dir_all(&state);

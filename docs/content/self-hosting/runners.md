@@ -37,7 +37,7 @@ HOD_RUNNER_TOKEN=<unprotected token> hod runner start --server https://ci.exampl
 ## Registration and identity
 
 - **Registration tokens.** `hod runner tokens create --trust protected|unprotected [--pool P] [--one-time] [--expires-in 7d]`.
-- **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/hod/runner`), so it needs the registration token only the first time. An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
+- **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/hod/runner`), so it needs the registration token only the first time. A runner not seen for 10 minutes is offline: it gets no jobs until it connects again. A machine that sleeps or is turned off comes back with the same identity, as long as it was offline for less than `HOD_RUNNER_FORGET` (14 days). After that the server refuses its key, and it needs a registration token again. An admin removes a runner at once with `DELETE /api/v1/orgs/{org}/runners/{id}`.
 - **Ephemeral runners.** `hod runner start --ephemeral` takes one job and exits, keeping its key in memory. With a one-time token, no long-lived secret stays on the machine.
 
 ## Jobs on a runner

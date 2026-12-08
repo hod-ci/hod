@@ -92,7 +92,7 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `POST /orgs/{org}/runner-tokens` | Create a registration token: `pool` (default `default`), `one_time`, `expires_in` (seconds). The response holds the secret (`token`, `hod_reg_…`), the only time it is shown. 201 |
 | `GET /orgs/{org}/runner-tokens` | Registration tokens, newest first, without secrets; the server's configured token is listed as `configured` |
 | `DELETE /orgs/{org}/runner-tokens/{id}` | Delete a token created through the API; runners that used it keep running. 204 |
-| `GET /orgs/{org}/runners` | The org's runners: those not gone, then those gone in the last day. `busy` is how many jobs each holds a lease on |
+| `GET /orgs/{org}/runners` | The org's runners: online and draining, then offline (not seen for 10 minutes), then those gone in the last day. `busy` is how many jobs each holds a lease on |
 | `DELETE /orgs/{org}/runners/{id}` | Deregister a runner: its access tokens stop working and its key is refused, so it must register again. Its running jobs' leases stop renewing and their job tokens stop working at once (no more secrets, identities or pushes); the jobs are requeued when their leases expire. 204 |
 | `GET`, `POST /users` | Server admins. Users, oldest first, with `identities` (`[{provider, login}]`, the provider by its configured name) and `last_sign_in_at`; `POST {name, email?, server_admin?}` creates one (201). Sign-in (auth.md, section 5) makes users too |
 | `PATCH /users/{user}` | Server admins (+ step-up). `{disabled?, server_admin?}`: a disabled user is signed out everywhere, their sessions and tokens stop working and their streams end. 409 for disabling yourself, dropping your own admin, or changing a server admin named in config |

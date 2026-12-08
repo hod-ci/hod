@@ -2886,7 +2886,13 @@ export interface components {
        * @description Jobs it runs at once.
        */
       slots: number
-      /** @description `online`, `draining` or `gone`. */
+      /**
+       * @description `online`, `draining`, `offline` or `gone`. An offline runner hasn't
+       *     been seen for 10 minutes: it gets no jobs, but comes back online
+       *     when it connects again. A gone runner was deregistered, or offline
+       *     for longer than the server's `HOD_RUNNER_FORGET` (14 days by
+       *     default); its key is refused.
+       */
       status: string
       /** @description Which runs it takes, from its registration token. */
       trust: components['schemas']['RunnerTrust']
