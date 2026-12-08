@@ -1,6 +1,6 @@
 # Connect a Repository
 
-Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); S2–S4 not built. Section 10 says how to build it.
+Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); **S2 built** 2026-12-09 (930a8cc..df679bf and the review fixes after them); S3 and S4 not built. Section 10 says how to build it.
 
 ---
 
@@ -105,6 +105,7 @@ It opens a dialog on the org page, at `/{org}?add`. It is a query parameter, not
 - `mint` in `hod-forge/src/github.rs` takes an installation ID instead of a repository;
 - the list is kept for a minute, and the dialog has a refresh button;
 - each entry is `{ id, full_name, private, archived, project }`, where `project` is the name of the project it already is, if any.
+  - *Built differently (S2):* entries carry `url` too, the repository's clone URL, which the dialog's Add sends as `repo_url`: the UI doesn't know GitHub's URL. `project` is found by GitHub's ID, or by URL for a project from before Hod kept the ID. Archived repositories are in the answer, marked; the dialog leaves them out. Suspended installations are left out, since GitHub refuses their tokens. The App's slug comes from `Forge::setup`, which also gives GitLab's and Forgejo's webhook events and checks.
 
 The dialog:
 
@@ -186,6 +187,7 @@ A project's page with no runs shows a checklist instead of "No runs yet" (`ui/sr
 **The `secret` failure** (`hod-server/src/runners/secrets.rs`) adds the command: "secret DEPLOY_TOKEN isn't set for project website or org-wide. Set it with `hod secret set DEPLOY_TOKEN --project website`."
 
 **KIL-166.** A stream on `Topic::Projects` (`hod-server/src/events.rs`), used by people who can't see every project, works out its set of projects once, when it opens. Projects created after that never reach it. With projects now created by webhooks and the dialog, pages are open when that happens more often. The server sends a project-created event to the org, and each stream works out its set again when it gets one. The UI's org page fetches the project list again on the same event.
+  - *As built (S2):* the query that inserts projects announces `<org id> <name>` on `hod_projects` at commit, so every server hears of it. Streams of the whole org get `event: project` (`ProjectHint`, `{name}`); a `Topic::Projects` stream, which holds the org's public projects, lists them again and gets the event only for a public one; streams of one project or run get nothing. KIL-166 recommended ending every stream instead (an access change); the doc's event was kept, since it also tells the org page to refetch.
 
 ## 10. Building it
 
@@ -194,7 +196,7 @@ Four stages, each in its own worktree, reviewed with `/code-review --fix` and th
 | Stage | Linear | What | Docs it updates |
 |---|---|---|---|
 | **S1. Projects before runs** (built: 36910b1..a7b59f7 and the review fixes after them) | KIL-274 (part) | `POST /orgs/{org}/projects`, `Action::ProjectAdd`, `hod project add` and `hod project list`, the `secret` failure hint | OpenAPI; forges.md §1 ("Projects are created on the first run"); docs.hod.sh CLI reference |
-| **S2. "Add repository"** | KIL-273 | `GET /orgs/{org}/forges`, the GitHub repository list (installations, `mint` by installation ID), the dialog, the ⌘K action, `setup_url` and `setup_on_update` in the manifest, KIL-166 | forges.md §8 (setup); docs.hod.sh `docs/content/self-hosting/forges/github.md` |
+| **S2. "Add repository"** (built: 930a8cc..df679bf and the review fixes after them) | KIL-273 | `GET /orgs/{org}/forges`, the GitHub repository list (installations, `mint` by installation ID), the dialog, the ⌘K action, `setup_url` and `setup_on_update` in the manifest, KIL-166 | forges.md §8 (setup); docs.hod.sh `docs/content/self-hosting/forges/github.md` |
 | **S3. Webhooks and Not connected** | KIL-274 (rest) | `Hook::Repositories`, the table in section 7, `projects.disconnected_at`, the badge | forges.md §8 (the payload table: `installation` is no longer ignored), §10 |
 | **S4. Checklist and docs** | KIL-275 | Section 8's checklist; the docs page "Connect a repository", linked from the GitHub, GitLab and Forgejo pages and from start/first-pipeline | the new page; its worked example: a static site with a check job and a deploy job limited to `main` |
 
@@ -203,6 +205,7 @@ S4's checklist needs only S1, so it can be built beside S3.
 **Tests:**
 - S1: the endpoint against the fake forge, covering a new project, an existing one, a URL with no forge, and a GitHub repository the App can't see; an end-to-end check that `hod secret set` works right after `hod project add`.
 - S2: the repository list against recorded `GET /app/installations` and `GET /installation/repositories` answers, paged.
+  - *As built:* the answers in `hod-forge/tests/fixtures/github/api/` are shaped from GitHub's REST reference, not recorded from a live App (that needs the App's key); the test pages 150 repositories copied from one entry.
 - S3: recorded `installation` and `installation_repositories` payloads in hod-forge's `recorded` test, plus each row of section 7's table in the server.
 - S2 and S4: Playwright for the dialog and the checklist.
 

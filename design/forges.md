@@ -26,7 +26,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 
 ## 2. The adapter interface
 
-`hod_forge::Forge`, shaped by Woodpecker's interface, minus logins and repository listing:
+`hod_forge::Forge`, shaped by Woodpecker's interface, minus logins:
 
 | Method | Does |
 |---|---|
@@ -39,6 +39,8 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 | `git_auth(repo)` | The credential for git over HTTP to a repository: a fixed token, or an installation token minted on demand |
 | `probe()` | The forge's version and the token's user |
 | `install_url()` | Where people give Hod access to more repositories: the GitHub App's install page (`{github}/apps/{slug}/installations/new`, the slug kept from the probe's `GET /app`); `None` elsewhere |
+| `setup()` | How a repository is connected, for the UI's "Add repository" ([connect-repository.md](connect-repository.md), section 4): the App's slug and install page, or the webhook's events and how it is checked (GitLab: `signing_token`, `secret_token`) |
+| `app_repositories(fresh)` | The repositories the forge's App can see, for "Add repository": GitHub's (section 8); none elsewhere |
 
 ## 3. Forgejo
 
@@ -141,7 +143,8 @@ Hod talks to GitHub as a GitHub App ([ADR-0015](adr/0015-github-app.md)).
 **Setup.** `hod github setup --server <HOD_PUBLIC_URL> [--org <hod org>] [--github-org <github org>]` runs GitHub's manifest flow from the admin's machine:
 1. It listens on `127.0.0.1` and opens the browser on a page that posts the manifest to `github.com/settings/apps/new` (or the org's `organizations/<org>/settings/apps/new`) with a random `state`.
 2. The manifest asks for `contents: write` (clones, and `push:` grants), `checks: write`, `pull_requests: read`, `metadata: read` and `members: read` (org memberships and teams at sign-in, [auth.md](auth.md) section 5), the sign-in callback `<HOD_PUBLIC_URL>/login/github/callback`, and the events `push`, `pull_request`, `check_run` and `check_suite`. The webhook goes to `<HOD_PUBLIC_URL>/api/v1/orgs/<org>/webhooks/github`, or to `--webhook-url` (a relay, in development). The App is private.
-3. The person confirms on GitHub, which redirects back to the CLI with a code. The CLI checks `state`, exchanges the code (`POST /app-manifests/{code}/conversions`, within an hour), writes `github-app.pem` and `github-app.env` readable only by the admin, and prints the server config and the link that installs the App on repositories.
+3. The manifest's setup URL is `<HOD_PUBLIC_URL>/<org>?add=github`, with `setup_on_update`: after installing the App, and after adding repositories to an installation or removing them, GitHub sends the person to the org page's "Add repository" ([connect-repository.md](connect-repository.md), section 5). GitHub appends `installation_id` and `setup_action`, which Hod doesn't use. An App registered by an older `hod github setup` gets both by hand in its settings on GitHub, under "Post installation" (the docs' GitHub page says how).
+4. The person confirms on GitHub, which redirects back to the CLI with a code. The CLI checks `state`, exchanges the code (`POST /app-manifests/{code}/conversions`, within an hour), writes `github-app.pem` and `github-app.env` readable only by the admin, and prints the server config and the link that installs the App on repositories.
 
 The server's config:
 
@@ -156,6 +159,8 @@ HOD_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Ser
 (or a `[github]` table with `app_id`, `client_id`, `private_key_file` or `private_key`, `webhook_secret` and `url`). All of them or none, except `url`.
 
 **Tokens.** The server signs a JWT (RS256, `iss` the client ID, issued 60 s in the past, valid 9 minutes) with the App's key, finds a repository's installation (`GET /repos/{owner}/{repo}/installation`, remembered for an hour) and exchanges the JWT for an installation token (`POST /app/installations/{id}/access_tokens`). Tokens are kept in memory per installation and reused until five minutes before they expire. Git uses them as `x-access-token` over HTTPS, for pipeline fetches and the git proxy; no GitHub credential reaches a runner ([ADR-0014](adr/0014-git-through-the-server.md)). At startup the server checks the App (`GET /app`) and logs its name.
+
+**Listing repositories.** `GET /orgs/{org}/forges/github/repositories` lists every repository of every installation: `GET /app/installations` with the JWT, then `GET /installation/repositories` with each installation's token, both 100 a page. Suspended installations are left out, since GitHub refuses their tokens; an installation whose token is refused as gone is skipped. Each repository's installation is remembered as `GET /repos/{owner}/{repo}/installation` would have found it. The list is kept for a minute, one listing at a time, and `refresh=true` lists again. Every installation token allows 5,000 requests an hour, so a list costs little: one request per installation and per 100 repositories.
 
 **Webhooks.** `X-Hub-Signature-256` is the hex HMAC-SHA256 of the raw body, compared in constant time; `X-GitHub-Delivery` and `X-GitHub-Event` give the delivery and the event. GitHub waits 10 s and never retries by itself. Its "Redeliver" keeps the delivery ID: a repeat of a delivery that `failed` is processed again (after a config fix, say), and any other repeat starts nothing.
 
