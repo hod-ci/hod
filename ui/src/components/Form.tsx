@@ -148,7 +148,13 @@ export function Copyable({
 }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
-    await navigator.clipboard.writeText(value)
+    // No clipboard (plain HTTP) or a refused write: the value stays
+    // selectable, so say nothing rather than "Copied".
+    try {
+      await navigator.clipboard.writeText(value)
+    } catch {
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }

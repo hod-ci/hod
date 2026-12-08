@@ -1,8 +1,8 @@
 // "Add repository" end to end (design/connect-repository.md, section 5):
-// ui_e2e's fake GitHub App sees acme/site, acme/docs and the archived
-// acme/old. The dialog opens from the org header, from ⌘K and from
-// GitHub's way back (?add=github), lists what the App sees, and adds a
-// repository as a project.
+// ui_e2e's fake GitHub App sees acme/site, acme/docs, the archived
+// acme/old, and acme/blog, a project already. The dialog opens from the
+// org header, from ⌘K and from GitHub's way back (?add=github), lists what
+// the App sees, and adds a repository as a project.
 import { readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 import { infoFile } from '../playwright.config'

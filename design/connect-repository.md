@@ -193,7 +193,7 @@ A project's page with no runs shows a checklist instead of "No runs yet" (`ui/sr
   - The starter's `deploy` runs on `event.type == "push" && event.is_default_branch`, the default branch rather than a literal `main`: protected runs, and the secret rule the docs suggest, go by the default branch, so the starter also deploys a repository whose default branch is `master`. The checklist names the project's default branch. The starter is `ui/src/lib/starter-pipeline.yaml`; hod-pipeline's tests compile it and check it against the JSON Schema, and that `deploy` runs for a push to the default branch only.
   - The secrets step names the starter's secret: `hod secret set DEPLOY_TOKEN --project <name>`. The docs page adds `--rule 'event.is_default_branch'`.
   - The runner warning is a step of its own, there only when it applies. "Who can list runners" is anyone with a role in the org (`GET /orgs/{org}/runners` is `OrgRead`); for others, and on any error from that list, there is no warning. Draining runners don't count, like offline ones.
-  - Signed out, a public project with no runs still says "No runs yet".
+  - Signed out, a public project with no runs still says "No runs yet", as does a Not connected one, whose pushes start no runs, under its notice.
   - "Turns into the run" is the run list taking the checklist's place: the org stream's run hint already refetches a project's list that lacks the run.
   - The docs page is `docs/content/start/connect-repository.md`, under Get started; its worked example is `docs/examples/static-site.yaml` (Cloudflare Pages), compiled and schema-checked by the same tests.
 

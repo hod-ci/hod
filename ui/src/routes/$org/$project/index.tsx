@@ -145,13 +145,13 @@ function ProjectPage() {
           filters={filters}
           onFilters={(f) => void navigate({ search: clean(f), replace: true })}
           // Someone who may be setting it up sees what is left to do;
-          // signed out, a public project only says it has no runs.
-          {...(signedOut
+          // signed out, a public project only says it has no runs. A
+          // project the list doesn't have, or a Not connected one, whose
+          // pushes start no runs, isn't waiting for a first run.
+          {...(signedOut || !project || notConnected(project)
             ? {}
             : {
-                empty: (
-                  <FirstRun org={org} project={name} defaultBranch={project?.default_branch} />
-                ),
+                empty: <FirstRun org={org} project={name} defaultBranch={project.default_branch} />,
               })}
           {...(cannot || signedOut
             ? {}
