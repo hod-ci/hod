@@ -117,13 +117,13 @@ Add repository                                           [↻]
   Not listed? Choose repositories on GitHub ↗
 ```
 
-Archived repositories are left out. "Choose repositories on GitHub" opens `install_url`: GitHub shows the accounts it can install on, with "Configure" on those that have the App already.
+Archived repositories are left out. "Choose repositories on GitHub" opens `install_url`. For a private App (what `hod github setup` makes) that is already installed, GitHub goes straight to that installation's settings, where repositories are added to it: checked on app.hod.sh on 2026-12-08. A private App can only be installed on the account that owns it, so there is no account picker. For a public App GitHub lists the accounts it can install on (not checked).
 
 **The trip back.** `hod github setup`'s manifest sets:
 - `setup_url` to `<HOD_PUBLIC_URL>/<org>?add=github`;
 - `setup_on_update` to `true`, so GitHub sends people back after they *add* repositories, not only after a first install.
 
-The dialog ignores the `installation_id` GitHub appends, since anyone can forge it, and loads its list again. If section 7's webhook got there first, the repository is already a project. Existing Apps (app.hod.sh's) set both in the App's settings on GitHub: the docs page says how.
+GitHub keeps the setup URL's own query and appends `installation_id` and `setup_action=update`, after adding repositories and after removing them alike. For example, `https://app.hod.sh/hod-ci?add=github&installation_id=189779953&setup_action=update` (checked 2026-12-08). The dialog ignores `installation_id`, since anyone can forge it, and loads its list again. If section 7's webhook got there first, the repository is already a project. Existing Apps set both in the App's settings on GitHub ("Post installation"): the docs page says how. app.hod.sh's App has them since 2026-12-08.
 
 **GitLab and Forgejo.** The dialog shows the webhook to add, from `GET /orgs/{org}/forges`, each value with a copy button, and the `hod project add` command. Projects still appear with their first push; `hod project add` creates one earlier, for its secrets.
 
@@ -159,7 +159,7 @@ Hook::Repositories {
 | `installation` `unsuspend` | Reconnects them |
 | `installation` `new_permissions_accepted` | Ignored, with the reason |
 
-- **The payload's repositories are short:** ID, name, `full_name` and `private`, with no clone URL or default branch. Each one is looked up by its ID (`Forge::repository`) before `ensure_project`. A lookup that fails fails the delivery, which GitHub's "Redeliver" can try again.
+- **The payload's repositories are short:** `id`, `node_id`, `name`, `full_name` and `private`, with no clone URL or default branch (checked on app.hod.sh on 2026-12-08: adding and removing a repository each sent one `installation_repositories` delivery, with `repository_selection: selected`). Each one is looked up by its ID (`Forge::repository`) before `ensure_project`. A lookup that fails fails the delivery, which GitHub's "Redeliver" can try again.
 - **Not connected** is a new column, `projects.disconnected_at`, and `connected` on the API's projects. It is information, not a lock:
   - a project keeps its runs, secrets, schedules and caches;
   - a schedule or manual run still works where the forge lets Hod read the repository: a public GitHub repository is read without the App (ADR-0023).
@@ -211,7 +211,7 @@ S4's checklist needs only S1, so it can be built beside S3.
 
 ## 12. Open
 
-- Check against the real App that `/apps/<slug>/installations/new` shows "Configure" for an account that has the App already, and that it adds repositories to that installation.
-- GitHub appends `setup_action` (`install` or `update`) to the setup URL, but its docs don't list it. Hod doesn't rely on it.
+- `setup_action` (seen as `update`) isn't in GitHub's docs, so Hod doesn't rely on it.
+- What switching between "All repositories" and a selection sends is taken from GitHub's docs, not checked: it would give the App every hod-ci repository for a while.
 - GitHub Enterprise Server is untested, as for the rest of the App.
 - Webhooks that Hod creates on GitLab and Forgejo (forges.md §10) would give them the same one-click flow. Forgejo's org webhooks send a `repository` event when a repository is created, which could later create projects the way section 7 does.
