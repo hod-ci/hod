@@ -124,6 +124,11 @@ fn manifest(args: &SetupArgs, redirect: &str) -> Result<serde_json::Value> {
         "public": false,
         "hook_attributes": {"url": webhook, "active": true},
         "redirect_url": redirect,
+        // After an install, and after repositories are added or removed,
+        // GitHub sends people back to the org page's "Add repository"
+        // (design/connect-repository.md, section 5).
+        "setup_url": format!("{server}/{}?add=github", args.org),
+        "setup_on_update": true,
         // Signing people in through the App (design/auth.md, section 5).
         "callback_urls": [format!("{server}/login/github/callback")],
         "default_permissions": {

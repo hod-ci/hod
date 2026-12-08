@@ -127,6 +127,10 @@ fn the_app_is_named_after_the_server() {
     let m = manifest(&a, "http://127.0.0.1:1/callback").unwrap();
     assert_eq!(m["name"], "Hod ci.example.com");
     assert_eq!(m["public"], false);
+    // People come back to "Add repository" after installing and after
+    // adding repositories.
+    assert_eq!(m["setup_url"], "https://ci.example.com/acme?add=github");
+    assert_eq!(m["setup_on_update"], true);
     let a = SetupArgs {
         webhook_url: Some("https://smee.io/abc".into()),
         ..a
