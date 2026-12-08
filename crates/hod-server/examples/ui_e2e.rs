@@ -12,7 +12,8 @@
 //! killed. Build it with the `ui` feature to serve the UI.
 //!
 //! A fake GitHub App sees `acme/site`, `acme/docs` and the archived
-//! `acme/old`, none of them projects yet, for "Add repository".
+//! `acme/old`, none of them projects yet, for "Add repository". Project
+//! `infra`, of `acme/infra`, is Not connected: the App lost it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -96,7 +97,7 @@ async fn main() {
     // server admin with no role in acme.
     let idp = FakeIdp::start().await;
     let github = TestForge::github();
-    let app_repos: Vec<GitRepo> = ["site", "docs", "old"]
+    let app_repos: Vec<GitRepo> = ["site", "docs", "old", "infra"]
         .into_iter()
         .map(|name| github.repo("acme", name, &[("README", "hi")]))
         .collect();
@@ -176,6 +177,8 @@ async fn main() {
         .expect("making web public");
     assert!(r.status().is_success(), "making web public: {}", r.status());
 
+    disconnect_infra(&server, &github).await;
+
     let info = serde_json::json!({
         "idp": idp.issuer(),
         "url": server.url,
@@ -205,6 +208,63 @@ const FAILING: &str = "version: 0\non: [push]\njobs:\n  build:\n    runs-on: [fa
 
 /// Two more projects with runs on their default branch and on others:
 /// `web`, whose runs pass, and `api`, whose newest runs fail.
+/// Adds `acme/infra` as project `infra`, then removes it from the fake
+/// App's repositories with a signed `installation_repositories` webhook,
+/// and waits until it is Not connected.
+async fn disconnect_infra(server: &TestServer, github: &TestForge) {
+    let http = hod_tls::client();
+    let r = http
+        .post(format!("{}/api/v1/orgs/acme/projects", server.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({ "repo_url": github.clone_url("acme", "infra") }))
+        .send()
+        .await
+        .expect("adding infra");
+    assert!(r.status().is_success(), "adding infra: {}", r.status());
+    let removed = serde_json::json!({
+        "action": "removed",
+        "installation": {"id": 1, "account": {"login": "acme"}, "repository_selection": "selected"},
+        "repository_selection": "selected",
+        "repositories_added": [],
+        "repositories_removed": [{
+            "id": github.repo_id("acme", "infra"),
+            "node_id": "R_infra",
+            "name": "infra",
+            "full_name": "acme/infra",
+            "private": true,
+        }],
+        "requester": null,
+    });
+    let r = hod_server::testing::deliver_github(
+        server,
+        "installation_repositories",
+        "infra-removed",
+        &removed,
+    )
+    .await;
+    assert!(r.status().is_success(), "removing infra: {}", r.status());
+    for _ in 0..200 {
+        let list: serde_json::Value = http
+            .get(format!("{}/api/v1/orgs/acme/projects", server.url))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .expect("listing projects")
+            .json()
+            .await
+            .expect("the projects");
+        let connected = list["projects"]
+            .as_array()
+            .and_then(|ps| ps.iter().find(|p| p["name"] == "infra"))
+            .and_then(|p| p["connected"].as_bool());
+        if connected == Some(false) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("infra didn't become Not connected");
+}
+
 async fn seed(url: &str) -> Vec<GitRepo> {
     let http = hod_tls::client();
     let trigger = async |repo: &GitRepo, git_ref: &str| {

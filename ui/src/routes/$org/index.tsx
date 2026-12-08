@@ -13,11 +13,13 @@ import { currentSessionQuery, projectsQuery, recentRunsQuery, runnersQuery } fro
 import { AddRepository } from '~/components/AddRepository'
 import { Button } from '~/components/Button'
 import { HistoryBars } from '~/components/HistoryBars'
+import { NotConnectedBadge } from '~/components/NotConnected'
 import { OrgHeader } from '~/components/OrgHeader'
 import { EmptyState, ErrorPanel } from '~/components/Panels'
 import { RunList } from '~/components/RunList'
 import { type Look, StatusBadge } from '~/components/StatusBadge'
 import { hasOrgRole, sessionOrgRole } from '~/lib/access'
+import { notConnected } from '~/lib/connection'
 import { projectState } from '~/lib/history'
 import { shortRef } from '~/lib/runFilters'
 import { ago } from '~/lib/time'
@@ -160,7 +162,10 @@ function ProjectCard({
             {project.repo_url.replace(/^\w+:\/\//, '')}
           </p>
         </div>
-        {look && <StatusBadge look={look} className="shrink-0" />}
+        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          {notConnected(project) && <NotConnectedBadge project={project} />}
+          {look && <StatusBadge look={look} />}
+        </div>
       </div>
       {history.length > 0 ? (
         <div className="relative z-10 mt-3">

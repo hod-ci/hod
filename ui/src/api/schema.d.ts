@@ -2724,8 +2724,25 @@ export interface components {
      *     `POST /orgs/{org}/projects`, or by the first run of its repository.
      */
     Project: {
+      /**
+       * @description Whether its forge's App can see its repository, as far as Hod
+       *     knows. A project that isn't, Not connected, keeps its runs, secrets
+       *     and schedules, and is connected again by any event or lookup
+       *     through the App.
+       */
+      connected?: boolean
       /** @description The repository's default branch. */
       default_branch: string
+      /**
+       * Format: date-time
+       * @description When it became Not connected.
+       */
+      disconnected_at?: string | null
+      /**
+       * @description Why it is Not connected, such as "removed from the GitHub App's
+       *     repositories".
+       */
+      disconnected_reason?: string | null
       forge?: components['schemas']['ProjectForge'] | null
       /**
        * @description With `history=N`: its last N runs on the default branch, newest

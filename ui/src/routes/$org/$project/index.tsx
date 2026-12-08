@@ -10,11 +10,13 @@ import { currentSessionQuery, projectsQuery, runListQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
 import { HistoryCard } from '~/components/HistoryCard'
 import { Kbd } from '~/components/Kbd'
+import { NotConnectedNotice } from '~/components/NotConnected'
 import { PageTitle } from '~/components/PageHeader'
 import { ErrorPanel } from '~/components/Panels'
 import { ProjectTabs } from '~/components/ProjectTabs'
 import { RunsBrowser } from '~/components/RunsBrowser'
 import { hasProjectRole, needsProjectRole } from '~/lib/access'
+import { notConnected } from '~/lib/connection'
 import { historyStats } from '~/lib/history'
 import { clean, parseFilters, type RunFilters } from '~/lib/runFilters'
 
@@ -132,6 +134,7 @@ function ProjectPage() {
         </div>
       </header>
       <ProjectTabs org={org} project={name} />
+      {project && notConnected(project) && <NotConnectedNotice org={org} project={project} />}
       {start.error != null && <ErrorPanel error={start.error} title="The run didn't start" />}
       {again.error != null && <ErrorPanel error={again.error} title="The rerun was refused" />}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
