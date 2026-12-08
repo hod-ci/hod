@@ -25,12 +25,12 @@ fn info(name: &str, labels: &[&str]) -> RunnerInfo {
     }
 }
 
-/// A runner whose first access token hashes to `token`.
 /// The server's default time before a runner counts as offline.
 const OFFLINE: Duration = Duration::from_secs(600);
 /// A time before an offline runner is gone, shorter than the server's.
 const FORGET: Duration = Duration::from_secs(86400);
 
+/// A runner whose first access token hashes to `token`.
 pub(crate) fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
     NewRunner {
         info: info(name, labels),

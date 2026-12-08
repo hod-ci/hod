@@ -304,7 +304,8 @@ async fn refresh(server: &str, identity: Identity, info: &rp::RunnerInfo) -> Res
                 )?))
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
-                Refreshed::Refused(identity, e.to_string())
+                let why = e.message.unwrap_or_else(|| e.code.as_str().to_string());
+                Refreshed::Refused(identity, why)
             }
             // Signed with this runner's key, but not usable now: the server
             // says why (most often this machine's clock). The key is fine.

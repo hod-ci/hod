@@ -109,6 +109,8 @@ fn runner_forget_defaults_to_14_days_and_is_at_least_the_offline_time() {
     );
     let short = with("5m").unwrap_err();
     assert!(short.contains("at least 10m"), "{short}");
+    let long = with("100000d").unwrap_err();
+    assert!(long.contains("at most 3650d"), "{long}");
 }
 
 #[test]

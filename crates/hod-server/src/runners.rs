@@ -619,7 +619,7 @@ impl RunnerService for Runners {
         let refuse = |why: String| {
             tracing::info!(%why, "access token refused");
             ConnectError::unauthenticated(format!(
-                "assertion refused: unknown or deregistered runner, runner offline for more than {}, or a bad, expired or reused assertion; register again",
+                "assertion refused: unknown or deregistered runner, an ephemeral runner that ended, a runner offline for more than {}, or a bad, expired or reused assertion; register again",
                 hod_pipeline::failure::duration_text(forget.as_secs() * 1000)
             ))
         };

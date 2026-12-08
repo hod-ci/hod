@@ -505,6 +505,12 @@ impl Config {
                 hod_pipeline::failure::duration_text(runner_offline.as_secs() * 1000)
             ));
         }
+        // The lease watcher subtracts it from the time in Postgres, whose
+        // timestamps end at 4713 BC: a far larger value would fail every
+        // sweep.
+        if runner_forget > std::time::Duration::from_secs(3650 * 86400) {
+            return Err("HOD_RUNNER_FORGET must be at most 3650d".into());
+        }
         let shutdown_timeout = match env("HOD_SHUTDOWN_TIMEOUT").or(f.shutdown_timeout) {
             Some(v) => duration("HOD_SHUTDOWN_TIMEOUT", v)?,
             None => std::time::Duration::from_secs(25),

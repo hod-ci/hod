@@ -41,7 +41,7 @@ The server reads environment variables, or a TOML file with `hod-server --config
 | `HOD_LOG_LIMIT` | `100M` | Size cap on a job attempt's log: past it the job fails with `log_limit`, keeping what it printed before |
 | `HOD_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
 | `HOD_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
-| `HOD_RUNNER_FORGET` | `14d` | How long a runner may be offline before its key is refused and it must register again ([Runners](./runners.md#registration-and-identity)); at least `10m` |
+| `HOD_RUNNER_FORGET` | `14d` | How long a runner may be offline before its key is refused and it must register again ([Runners](./runners.md#registration-and-identity)); from `10m` to `3650d` |
 | `HOD_RUNNER_DOWNLOADS` | `/usr/share/hod/runners` in the image | The `hod-runner` builds the server hands out ([Runners](./runners.md)) |
 
 ## Connections and limits
