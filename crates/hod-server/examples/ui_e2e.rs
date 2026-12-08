@@ -100,7 +100,11 @@ async fn main() {
         .into_iter()
         .map(|name| github.repo("acme", name, &[("README", "hi")]))
         .collect();
-    github.archived.lock().unwrap().push("acme/old".into());
+    github
+        .archived
+        .lock()
+        .expect("the archived list")
+        .push("acme/old".into());
     let Some(server) = TestServer::start_opts(TestOptions {
         port,
         forge: Some(github.clone()),
