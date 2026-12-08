@@ -17,6 +17,8 @@ With `HOD_GITHUB_CLIENT_SECRET` (in `github-app.env`; or `HOD_GITHUB_CLIENT_SECR
 
 ## Adding repositories
 
+[Connect a repository](../../start/connect-repository.md) walks through adding a repository, storing its secrets and its first run.
+
 A repository becomes a project when an owner of the org adds it: "Add repository" on the org's page (or in ⌘K) lists every repository the App can see, each with an Add button, or run `hod project add <repo-url>`. A project made this way can have its secrets stored before its first push. A repository that isn't listed hasn't been given to the App: "Choose repositories on GitHub" in the same dialog opens the App's installation on GitHub, where you add it. A repository's first run also makes its project.
 
 When the App is installed on repositories picked one by one ("Only select repositories"), each repository picked on GitHub becomes a private project at once, also when it is picked later. When it is installed on "All repositories", no project is made this way: add them from "Add repository".

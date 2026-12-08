@@ -1,6 +1,6 @@
 # Connect a Repository
 
-Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); **S2 built** 2026-12-09 (930a8cc..df679bf and the review fixes after them); **S3 built** 2026-12-09 (7565c8a..d9a13bb and the review fixes after them); S4 not built. Section 10 says how to build it.
+Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275). **S1 built** 2026-12-08 (36910b1..a7b59f7 and the review fixes after them); **S2 built** 2026-12-09 (930a8cc..df679bf and the review fixes after them); **S3 built** 2026-12-09 (7565c8a..d9a13bb and the review fixes after them); **S4 built** 2026-12-09 (71244ea and the docs and review fixes after it). All four stages are built; section 10 says how they were split.
 
 ---
 
@@ -189,6 +189,13 @@ A project's page with no runs shows a checklist instead of "No runs yet" (`ui/sr
 2. **Store its secrets:** `hod secret set NAME --project <name>`, with a copy button. The UI has no secrets form yet.
 3. **Runners:** when no runner that takes unprotected jobs is online, a warning: "Pull requests will wait: no online runner takes unprotected jobs." It comes from `GET /orgs/{org}/runners` (`trust`, `status`), and shows only to people who can list runners.
 4. **Push.** "Waiting for the first run…" turns into the run when it starts, over the org's event stream.
+- *As built (S4):*
+  - The starter's `deploy` runs on `event.type == "push" && event.is_default_branch`, the default branch rather than a literal `main`: protected runs, and the secret rule the docs suggest, go by the default branch, so the starter also deploys a repository whose default branch is `master`. The checklist names the project's default branch. The starter is `ui/src/lib/starter-pipeline.yaml`; hod-pipeline's tests compile it and check it against the JSON Schema, and that `deploy` runs for a push to the default branch only.
+  - The secrets step names the starter's secret: `hod secret set DEPLOY_TOKEN --project <name>`. The docs page adds `--rule 'event.is_default_branch'`.
+  - The runner warning is a step of its own, there only when it applies. "Who can list runners" is anyone with a role in the org (`GET /orgs/{org}/runners` is `OrgRead`); for others, and on any error from that list, there is no warning. Draining runners don't count, like offline ones.
+  - Signed out, a public project with no runs still says "No runs yet".
+  - "Turns into the run" is the run list taking the checklist's place: the org stream's run hint already refetches a project's list that lacks the run.
+  - The docs page is `docs/content/start/connect-repository.md`, under Get started; its worked example is `docs/examples/static-site.yaml` (Cloudflare Pages), compiled and schema-checked by the same tests.
 
 ## 9. Smaller pieces
 
@@ -206,7 +213,7 @@ Four stages, each in its own worktree, reviewed with `/code-review --fix` and th
 | **S1. Projects before runs** (built: 36910b1..a7b59f7 and the review fixes after them) | KIL-274 (part) | `POST /orgs/{org}/projects`, `Action::ProjectAdd`, `hod project add` and `hod project list`, the `secret` failure hint | OpenAPI; forges.md §1 ("Projects are created on the first run"); docs.hod.sh CLI reference |
 | **S2. "Add repository"** (built: 930a8cc..df679bf and the review fixes after them) | KIL-273 | `GET /orgs/{org}/forges`, the GitHub repository list (installations, `mint` by installation ID), the dialog, the ⌘K action, `setup_url` and `setup_on_update` in the manifest, KIL-166 | forges.md §8 (setup); docs.hod.sh `docs/content/self-hosting/forges/github.md` |
 | **S3. Webhooks and Not connected** (built: 7565c8a..d9a13bb and the review fixes after them) | KIL-274 (rest) | `Hook::Repositories`, the table in section 7, `projects.disconnected_at`, the badge | forges.md §8 (the payload table: `installation` is no longer ignored), §10 |
-| **S4. Checklist and docs** | KIL-275 | Section 8's checklist; the docs page "Connect a repository", linked from the GitHub, GitLab and Forgejo pages and from start/first-pipeline | the new page; its worked example: a static site with a check job and a deploy job limited to `main` |
+| **S4. Checklist and docs** (built: 71244ea and the docs and review fixes after it) | KIL-275 | Section 8's checklist; the docs page "Connect a repository", linked from the GitHub, GitLab and Forgejo pages and from start/first-pipeline | the new page; its worked example: a static site with a check job and a deploy job limited to `main` |
 
 S4's checklist needs only S1, so it can be built beside S3.
 
@@ -217,6 +224,7 @@ S4's checklist needs only S1, so it can be built beside S3.
 - S3: recorded `installation` and `installation_repositories` payloads in hod-forge's `recorded` test, plus each row of section 7's table in the server.
   - *As built:* the payloads are octokit/webhooks' examples of GitHub's (as the other GitHub fixtures), not recordings from a live App, plus the `removed` example edited to the empty list an all-to-selected change sends; the server tests are `crates/hod-server/tests/it/installations.rs`, and Playwright checks the badge and the notice.
 - S2 and S4: Playwright for the dialog and the checklist.
+  - *As built (S4):* `ui/e2e/checklist.spec.ts` against ui_e2e's `acme/blog`, a project with no runs, until a run of it starts; vitest renders the checklist for the runner warning shown, hidden, and refused (`FirstRun.test.tsx`); hod-pipeline's `the_ui_starter_pipeline_compiles`, `the_docs_examples_compile` and `real_pipelines_pass` cover the starter and the docs' example.
 
 ## 11. Rejected
 

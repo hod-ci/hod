@@ -81,4 +81,4 @@ What each part does:
 - **`env`** sets variables. `${{ … }}` puts an expression's value into one; scripts never get expressions pasted into them, so a branch name can't inject shell code.
 - **`cache: [npm]`** keeps npm's downloads between runs, and **`cache.inputs`** skips `npm test` when none of its inputs changed ([Caching](../pipelines/caching.md)).
 
-Next: run it on your machine ([Running locally](running.md)), then the Writing pipelines pages for each part, starting with [Events and conditions](../pipelines/events.md).
+Next: run it on your machine ([Running locally](running.md)), connect the repository to a Hod server ([Connect a repository](connect-repository.md)), then the Writing pipelines pages for each part, starting with [Events and conditions](../pipelines/events.md).
