@@ -340,12 +340,17 @@ jobs:
   # Coverage of the test suite (design/testing.md, section 6), on main
   # and every night: a report as job files, not a gate. After test, never
   # beside it: each starts its own GitLab and runs the whole suite, and
-  # the two together don't fit in the runner's memory.
+  # the two together don't fit in the runner's memory. After build and
+  # image too, for the same reason: beside their Rust builds it was killed
+  # for memory (hod#7). Those two only order it: the if: reads test's
+  # result, so coverage still runs when they fail or are skipped (image is,
+  # every night).
   coverage:
-    needs: [celcheck, test]
+    needs: [celcheck, test, build, image]
     if: >-
-      (event.type == "push" && event.branch == "main")
-      || (event.type == "schedule" && event.name == "nightly")
+      ((event.type == "push" && event.branch == "main")
+      || (event.type == "schedule" && event.name == "nightly"))
+      && jobs.test.result == "success"
     image: rust:1.99
     docker: true
     cache:
