@@ -36,8 +36,8 @@ export interface StreamOptions {
   transport?: Transport
   /** Connected (or told to resync): fetch what's shown again. `serverTime` from `hello`. */
   onSync: (serverTime?: string) => void
-  /** A `run` or `job` hint. */
-  onHint: (kind: 'run' | 'job', data: unknown) => void
+  /** A `run`, `job` or `project` hint. */
+  onHint: (kind: 'run' | 'job' | 'project', data: unknown) => void
   onUnauthorized: () => void
   /** Whether the stream is following, for an indicator. */
   onStatus?: (live: boolean) => void
@@ -91,6 +91,7 @@ export function follow(o: StreamOptions): () => void {
               break
             case 'run':
             case 'job':
+            case 'project':
               try {
                 o.onHint(e.event, JSON.parse(e.data))
               } catch {}

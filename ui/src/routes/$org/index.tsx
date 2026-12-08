@@ -1,10 +1,17 @@
 // An org's home, its Overview tab (design/ui.md, section 5): the org's
 // header, a card per project with its default branch's history, and the
-// latest runs, all live.
+// latest runs, all live. `?add` opens "Add repository"
+// (design/connect-repository.md, section 5); GitHub sends people back to
+// `?add=github`, with `installation_id` and `setup_action`, which are
+// dropped.
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { useOrgRole } from '~/api/access'
 import type { Schemas } from '~/api/client'
 import { currentSessionQuery, projectsQuery, recentRunsQuery, runnersQuery } from '~/api/queries'
+import { AddRepository } from '~/components/AddRepository'
+import { Button } from '~/components/Button'
 import { HistoryBars } from '~/components/HistoryBars'
 import { OrgHeader } from '~/components/OrgHeader'
 import { EmptyState, ErrorPanel } from '~/components/Panels'
@@ -16,6 +23,8 @@ import { shortRef } from '~/lib/runFilters'
 import { ago } from '~/lib/time'
 
 export const Route = createFileRoute('/$org/')({
+  validateSearch: (s: Record<string, unknown>): { add?: string } =>
+    'add' in s ? { add: typeof s.add === 'string' ? s.add : '' } : {},
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
@@ -43,6 +52,9 @@ const stateLooks: Record<ReturnType<typeof projectState>, Look | null> = {
 
 function OrgHome() {
   const { org } = Route.useParams()
+  const { add } = Route.useSearch()
+  const navigate = useNavigate()
+  const owner = hasOrgRole(useOrgRole(org), 'owner')
   const projects = useQuery(projectsQuery(org))
   const runs = useQuery(recentRunsQuery(org))
   if (projects.error) return <ErrorPanel error={projects.error} />
@@ -65,8 +77,26 @@ function OrgHome() {
         </div>
         {list.length === 0 ? (
           <EmptyState title="No projects yet">
-            A project appears with its first run: push to a connected forge, or{' '}
-            <code className="font-mono">hod run trigger</code>.
+            {owner ? (
+              <>
+                <p>Add a repository, or push to one on a connected forge.</p>
+                <Button
+                  variant="primary"
+                  className="mt-3"
+                  icon={<Plus size={14} aria-hidden />}
+                  onClick={() =>
+                    void navigate({ to: '/$org', params: { org }, search: { add: '' } })
+                  }
+                >
+                  Add repository
+                </Button>
+              </>
+            ) : (
+              <>
+                A project appears with its first run: push to a connected forge, or{' '}
+                <code className="font-mono">hod run trigger</code>.
+              </>
+            )}
           </EmptyState>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -94,6 +124,12 @@ function OrgHome() {
           <RunList org={org} runs={recent.slice(0, 8)} showProject />
         </section>
       )}
+      <AddRepository
+        org={org}
+        open={add !== undefined}
+        fromGitHub={add === 'github'}
+        onClose={() => void navigate({ to: '/$org', params: { org }, search: {}, replace: true })}
+      />
     </div>
   )
 }

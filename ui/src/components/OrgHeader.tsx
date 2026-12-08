@@ -1,6 +1,8 @@
 // The top of every org-level page (design/ui.md, section 5): the org's name
 // and kind, its counts and runners, and its tabs.
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
 import { useOrgRole } from '~/api/access'
 import { projectsQuery, recentRunsQuery, runnersQuery } from '~/api/queries'
 import { hasOrgRole } from '~/lib/access'
@@ -48,18 +50,33 @@ export function OrgHeader({ org }: { org: string }) {
             </p>
           )}
         </div>
-        {runners.data && (
-          <span className="ml-auto inline-flex h-7 items-center gap-2 rounded-full border border-subtle px-3 text-[12px] text-secondary">
-            <span
-              aria-hidden
-              className={
-                online.length ? 'size-1.5 rounded-full bg-passed' : 'size-1.5 rounded-full bg-faint'
-              }
-            />
-            {online.length} runner{online.length === 1 ? '' : 's'} online
-            {busy > 0 && <span className="text-faint">· {busy} busy</span>}
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {runners.data && (
+            <span className="inline-flex h-7 items-center gap-2 rounded-full border border-subtle px-3 text-[12px] text-secondary">
+              <span
+                aria-hidden
+                className={
+                  online.length
+                    ? 'size-1.5 rounded-full bg-passed'
+                    : 'size-1.5 rounded-full bg-faint'
+                }
+              />
+              {online.length} runner{online.length === 1 ? '' : 's'} online
+              {busy > 0 && <span className="text-faint">· {busy} busy</span>}
+            </span>
+          )}
+          {hasOrgRole(role, 'owner') && (
+            <Link
+              to="/$org"
+              params={{ org }}
+              search={{ add: '' }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-strong bg-raised px-3 text-[13px] hover:bg-hover"
+            >
+              <Plus size={14} aria-hidden />
+              Add repository
+            </Link>
+          )}
+        </div>
       </div>
       <Tabs tabs={tabs} />
     </header>

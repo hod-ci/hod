@@ -26,7 +26,13 @@ it('refetches after every connect and resync, and passes hints on', async () => 
   const { transport, opened } = scripted([
     [hello, { event: 'run', data: '{"id":"r1","version":2}' }],
     'refused',
-    [hello, { event: 'resync', data: '{}' }, { event: 'job', data: '{"id":"j"}' }],
+    [
+      hello,
+      { event: 'resync', data: '{}' },
+      { event: 'job', data: '{"id":"j"}' },
+      { event: 'project', data: '{"name":"site"}' },
+      { event: 'unknown', data: '{}' },
+    ],
   ])
   const onSync = vi.fn()
   const onHint = vi.fn()
@@ -47,6 +53,7 @@ it('refetches after every connect and resync, and passes hints on', async () => 
   expect(onHint.mock.calls).toEqual([
     ['run', { id: 'r1', version: 2 }],
     ['job', { id: 'j' }],
+    ['project', { name: 'site' }],
   ])
   // One wait after each connection that ended.
   expect(waits.length).toBe(3)

@@ -1,14 +1,16 @@
 // Keeps the org's cached runs live from the event stream: a run hint
 // updates the cached list in place (a new run is added at the top) and
 // any cached run page; a job hint updates its run page's job and refetches
-// the job's steps if they're shown; and
+// the job's steps if they're shown; a project hint, for a project just
+// created, refetches the project list and the repositories "Add
+// repository" offers (KIL-166); and
 // every (re)connect or `resync` refetches the org's queries, since nothing
 // is replayed (design/ui.md, section 4).
 import { type InfiniteData, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { Schemas } from '~/api/client'
-import { projectsQuery, recentRunsQuery, runListKey } from '~/api/queries'
+import { forgesKey, projectsQuery, recentRunsQuery, runListKey } from '~/api/queries'
 import { setServerTime } from '~/lib/clock'
 import type { RunFilters } from '~/lib/runFilters'
 import { patchHistory, patchJobInPages, patchRunInPages } from './listHints'
@@ -142,6 +144,11 @@ export function useOrgEvents(org: string): boolean {
         void qc.invalidateQueries({ queryKey: ['session'] })
       },
       onHint: (kind, data) => {
+        if (kind === 'project') {
+          void qc.invalidateQueries({ queryKey: projectsQuery(org).queryKey })
+          void qc.invalidateQueries({ queryKey: forgesKey(org) })
+          return
+        }
         if (kind === 'job') {
           const hint = data as JobHint
           if (!versions.accept(hint.id, hint.version)) return

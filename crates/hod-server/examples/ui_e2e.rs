@@ -10,6 +10,9 @@
 //! the second, writes `{url, token, repo_url, sha, project, run}` to
 //! `HOD_E2E_INFO` (the first repository; the demo run), then serves until
 //! killed. Build it with the `ui` feature to serve the UI.
+//!
+//! A fake GitHub App sees `acme/site`, `acme/docs` and the archived
+//! `acme/old`, none of them projects yet, for "Add repository".
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -21,8 +24,8 @@ use hod_pipeline::ir;
 use hod_runner_proto::connect::hod::runner::v1::RunnerServiceClient;
 use hod_runner_proto::hod::runner::v1 as rp;
 use hod_server::testing::{
-    FakeIdp, GitRepo, TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED, TEST_TOKEN, TestOptions,
-    TestServer,
+    FakeIdp, GitRepo, TEST_RUNNER_TOKEN, TEST_RUNNER_TOKEN_UNPROTECTED, TEST_TOKEN, TestForge,
+    TestOptions, TestServer,
 };
 use rp::__buffa::oneof::{job_event, log_chunk, runner_action};
 
@@ -92,8 +95,15 @@ async fn main() {
     // picks who with its `/next` (design/auth.md, phase A4). `ada` is a
     // server admin with no role in acme.
     let idp = FakeIdp::start().await;
+    let github = TestForge::github();
+    let app_repos: Vec<GitRepo> = ["site", "docs", "old"]
+        .into_iter()
+        .map(|name| github.repo("acme", name, &[("README", "hi")]))
+        .collect();
+    github.archived.lock().unwrap().push("acme/old".into());
     let Some(server) = TestServer::start_opts(TestOptions {
         port,
+        forge: Some(github.clone()),
         auth: hod_server::config::AuthConfig {
             providers: vec![idp.provider("idp")],
             server_admins: vec![hod_server::config::IdentityRef {
@@ -181,7 +191,7 @@ async fn main() {
     println!("{info}");
     // Serves until killed; the repository and the database go with it.
     std::future::pending::<()>().await;
-    drop((server, repo, demo, seeded, idp));
+    drop((server, repo, demo, seeded, idp, app_repos, github));
 }
 
 /// A small pipeline the fake runner plays: `build` and `lint` pass, `it`

@@ -60,6 +60,35 @@ export const runnersQuery = (org: string) =>
     meta: signedOutOk,
   })
 
+/** The key the forges' queries start with: "Add repository"'s data. */
+export const forgesKey = (org: string) => ['orgs', org, 'forges'] as const
+
+/** The forges the server has, and how a repository on each is connected. Owners only. */
+export const forgesQuery = (org: string) =>
+  queryOptions({
+    queryKey: forgesKey(org),
+    queryFn: () => call(api.GET('/api/v1/orgs/{org}/forges', { params: { path: { org } } })),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
+/**
+ * The repositories the GitHub App can see. The server keeps the list for a
+ * minute; `refresh` asks GitHub again, as after coming back from it.
+ */
+export const githubRepositoriesQuery = (org: string, refresh = false) =>
+  queryOptions({
+    queryKey: [...forgesKey(org), 'github', 'repositories'] as const,
+    queryFn: () =>
+      call(
+        api.GET('/api/v1/orgs/{org}/forges/github/repositories', {
+          params: { path: { org }, query: refresh ? { refresh: true } : {} },
+        }),
+      ),
+    staleTime: 60_000,
+    retry: false,
+  })
+
 /** The key every filtered run list starts with, for live updates. */
 export const runListKey = (org: string) => ['orgs', org, 'run-list'] as const
 

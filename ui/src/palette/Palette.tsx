@@ -16,13 +16,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { useProjectRoles, useSession } from '~/api/access'
+import { useOrgRole, useProjectRoles, useSession } from '~/api/access'
 import { rerun, runPipeline } from '~/api/actions'
 import { api, call } from '~/api/client'
 import { projectsQuery, runQuery } from '~/api/queries'
 import { Kbd } from '~/components/Kbd'
 import { StatusIcon } from '~/components/StatusBadge'
-import { hasProjectRole } from '~/lib/access'
+import { hasOrgRole, hasProjectRole } from '~/lib/access'
 import { cn } from '~/lib/cn'
 import { setTheme } from '~/lib/theme'
 import {
@@ -114,6 +114,7 @@ function Palette({ org, close }: { org: string; close: () => void }) {
 
   // Actions the caller can't take aren't offered (design/auth.md, phase A4).
   const roles = useProjectRoles(org)
+  const owner = hasOrgRole(useOrgRole(org), 'owner')
   const { signedOut } = useSession()
   const mayRun = (p: string | undefined) => p !== undefined && hasProjectRole(roles.get(p), 'run')
   const runHereAllowed = mayRun(runHere?.project)
@@ -158,6 +159,15 @@ function Palette({ org, close }: { org: string; close: () => void }) {
     list.push(
       { id: 'home', label: `Go to ${org}`, act: go(`/${org}`) },
       { id: 'runs', label: 'All runs', act: go(`/${org}/runs`) },
+      ...(owner
+        ? [
+            {
+              id: 'add',
+              label: 'Add repository',
+              act: () => void navigate({ to: '/$org', params: { org }, search: { add: '' } }),
+            },
+          ]
+        : []),
       {
         id: 'failed',
         label: 'Failed runs',
@@ -180,7 +190,7 @@ function Palette({ org, close }: { org: string; close: () => void }) {
       })
     }
     return list
-  }, [org, project, runHere, navigate, qc, runHereAllowed, projectAllowed, signedOut])
+  }, [org, project, runHere, navigate, qc, runHereAllowed, projectAllowed, signedOut, owner])
 
   const items: Item[] = useMemo(() => {
     if (actionsOnly) return matchActions(actions, text)
