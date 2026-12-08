@@ -470,27 +470,31 @@ jobs:
       HOD_VERSION: ${{ vars.version }}
       REPO: ghcr.io/hod-ci/hod
     steps:
-      - name: docker build
-        run: |
-          tag=$(printf %.12s "$HOD_SHA")
-          docker build \
-            --build-arg "HOD_VERSION=$HOD_VERSION" \
-            --label "org.opencontainers.image.revision=$HOD_SHA" \
-            --label org.opencontainers.image.source=https://github.com/hod-ci/hod \
-            -t "$REPO:$tag" .
       - name: docker login
         uses: ./components/oci-login
         with: {registry: ghcr.io, username: itayporezky}
         secrets: [{name: GHCR_TOKEN, as: OCI_PASSWORD}]
-      # The SHA tag first: :edge only ever names an image that's pushed.
-      - name: docker push
+      # The build pushes the SHA tag itself: a separate docker push drops
+      # the index annotation, which is what links the package to the repo
+      # on GitHub (the label alone sits on the per-platform image).
+      - name: docker build and push
         run: |
           tag=$(printf %.12s "$HOD_SHA")
-          docker push "$REPO:$tag"
+          docker build --push \
+            --build-arg "HOD_VERSION=$HOD_VERSION" \
+            --label "org.opencontainers.image.revision=$HOD_SHA" \
+            --label org.opencontainers.image.source=https://github.com/hod-ci/hod \
+            --annotation index:org.opencontainers.image.source=https://github.com/hod-ci/hod \
+            -t "$REPO:$tag" .
+        secrets: [GHCR_TOKEN]
+      # The SHA tag first: :edge only ever names an image that's pushed.
+      # imagetools copies the pushed index, annotation and digest included.
+      - name: tag edge
+        run: |
+          tag=$(printf %.12s "$HOD_SHA")
           main=$(wget -qO- --header 'Accept: application/vnd.github.sha' https://api.github.com/repos/hod-ci/hod/commits/main)
           if [ "$main" = "$HOD_SHA" ]; then
-            docker tag "$REPO:$tag" "$REPO:edge"
-            docker push "$REPO:edge"
+            docker buildx imagetools create -t "$REPO:edge" "$REPO:$tag"
           else
             echo "main is at $main now, not $HOD_SHA: :edge stays where it is"
           fi
