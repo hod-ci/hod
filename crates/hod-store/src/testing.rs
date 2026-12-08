@@ -225,7 +225,9 @@ async fn owned_name(admin: &str) -> String {
 
 /// The second key of the lock that keeps the test database `name` (the
 /// first is [`OWNER_NS`]): the last 4 bytes of its UUID, which are random.
-/// `None` for a name that isn't a test database's.
+/// `None` for a name that isn't a test database's. Two databases can share
+/// a key: a dead process's database is then kept until the live one's
+/// process ends too, a 10 MB leak that a 32-bit key makes rare enough.
 pub fn owner_key(name: &str) -> Option<i32> {
     let id = Uuid::try_parse(name.strip_prefix(OWNED_PREFIX)?).ok()?;
     let b = id.as_bytes();

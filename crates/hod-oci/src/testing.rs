@@ -39,8 +39,8 @@ fn docker(args: &[&str]) -> Option<String> {
 const ZOT_CONFIG: &str = "2";
 
 /// Starts zot if it isn't running, and waits until it answers. `None`
-/// without Docker. A zot that doesn't answer is made again, once; if it
-/// still doesn't, this panics when `HOD_REQUIRE_DOCKER` is set, so CI can't
+/// without Docker. A zot that has stopped is made again, once; if it still
+/// doesn't answer, this panics when `HOD_REQUIRE_DOCKER` is set, so CI can't
 /// skip the registry tests silently.
 pub fn zot() -> Option<&'static str> {
     if !docker_available() {
@@ -48,14 +48,27 @@ pub fn zot() -> Option<&'static str> {
     }
     // One test process at a time starts or replaces the container: without
     // the lock, one could remove it while another waits for it.
-    let lock = std::fs::File::create(std::env::temp_dir().join("hod-test-zot.lock")).ok()?;
-    lock.lock().ok()?;
+    let path = std::env::temp_dir().join("hod-test-zot.lock");
+    let lock = std::fs::File::create(&path).and_then(|f| f.lock().map(|()| f));
+    let _lock = match lock {
+        Ok(f) => f,
+        Err(e) if std::env::var_os("HOD_REQUIRE_DOCKER").is_some() => {
+            panic!("locking {}: {e}", path.display())
+        }
+        Err(_) => return None,
+    };
     if start_zot() && wait(ZOT) {
         return Some(ZOT);
     }
-    docker(&["rm", "--force", ZOT_NAME]);
-    if start_zot() && wait(ZOT) {
-        return Some(ZOT);
+    // Made again only when it has stopped (a broken config, an exit at
+    // start): one still running is only slow, and other test processes
+    // may be pushing to it.
+    let running = docker(&["inspect", "--format", "{{.State.Running}}", ZOT_NAME]);
+    if running.as_deref() != Some("true") {
+        docker(&["rm", "--force", ZOT_NAME]);
+        if start_zot() && wait(ZOT) {
+            return Some(ZOT);
+        }
     }
     if std::env::var_os("HOD_REQUIRE_DOCKER").is_some() {
         let logs = Command::new("docker")
@@ -66,10 +79,7 @@ pub fn zot() -> Option<&'static str> {
                     + &String::from_utf8_lossy(&o.stderr)
             })
             .unwrap_or_default();
-        panic!(
-            "zot doesn't answer on {ZOT}, even made again: {}",
-            logs.trim()
-        );
+        panic!("zot doesn't answer on {ZOT}: {}", logs.trim());
     }
     None
 }
