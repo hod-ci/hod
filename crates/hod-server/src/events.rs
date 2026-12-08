@@ -10,6 +10,11 @@
 //! jobs is compared with the versions this server already sent, and only
 //! rows whose version grew go out, on the org's broadcast. Each stream
 //! filters it by its project or run.
+//!
+//! A new project is announced on `hod_projects` (KIL-166): it goes out as
+//! a `project` event to streams of the whole org, and a stream limited to
+//! the projects its caller may read works that set out again, so the new
+//! project's runs reach it if they may.
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -18,7 +23,10 @@ use std::time::{Duration, Instant};
 
 use axum::response::sse::{Event, Sse};
 use futures_util::Stream;
-use hod_api::{Chain, HELLO_EVENT, Hello, JOB_EVENT, JobHint, RESYNC_EVENT, RUN_EVENT, RunHint};
+use hod_api::{
+    Chain, HELLO_EVENT, Hello, JOB_EVENT, JobHint, PROJECT_EVENT, ProjectHint, RESYNC_EVENT,
+    RUN_EVENT, RunHint,
+};
 use hod_store::OrgId;
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -50,6 +58,8 @@ pub enum Change {
         /// What changed.
         hint: Hint,
     },
+    /// A project was created: its name.
+    Project(String),
     /// Changes may have been missed: refetch.
     Resync,
 }
@@ -219,12 +229,26 @@ pub enum Topic {
     /// All of them.
     Org,
     /// The runs of these projects, by name: an org's changes for a caller
-    /// who may read only some of its projects (design/auth.md).
+    /// who may read only its public projects (design/auth.md). Made with
+    /// [`public_projects`], and made again when a project is created.
     Projects(std::collections::HashSet<String>),
     /// One project's runs.
     Project(String),
     /// One run and its jobs.
     Run(Uuid),
+}
+
+/// The names of `org`'s public projects: what a caller with no role in
+/// the org may read ([`Topic::Projects`]).
+pub async fn public_projects(app: &App, org: OrgId) -> Result<HashSet<String>, hod_store::Error> {
+    let ids = app.store.public_projects(org).await?;
+    Ok(app
+        .store
+        .list_projects(org, &hod_store::Visible::Projects(ids), None)
+        .await?
+        .into_iter()
+        .map(|p| p.name)
+        .collect())
 }
 
 impl Topic {
@@ -251,7 +275,7 @@ pub fn stream(
     // misses nothing.
     let changes = app.events.subscribe(org);
     tokio::spawn(async move {
-        if let Err(e) = follow(&app, changes, &topic, &tx, &ended).await {
+        if let Err(e) = follow(&app, org, changes, topic, &tx, &ended).await {
             tracing::warn!(error = %Chain(&e), "streaming events");
         }
     });
@@ -260,8 +284,9 @@ pub fn stream(
 
 async fn follow(
     app: &App,
+    org: OrgId,
     mut changes: broadcast::Receiver<Arc<Change>>,
-    topic: &Topic,
+    mut topic: Topic,
     tx: &mpsc::Sender<Event>,
     ended: &CancellationToken,
 ) -> Result<(), axum::Error> {
@@ -285,6 +310,24 @@ async fn follow(
                     Hint::Job(h) => Event::default().event(JOB_EVENT).json_data(h)?,
                 },
                 Change::Row { .. } => continue,
+                Change::Project(name) => match &mut topic {
+                    Topic::Org => project(name)?,
+                    Topic::Projects(names) => match public_projects(app, org).await {
+                        Ok(now) => {
+                            *names = now;
+                            if !names.contains(name) {
+                                continue;
+                            }
+                            project(name)?
+                        }
+                        // The set stays as it was: say to refetch.
+                        Err(e) => {
+                            tracing::warn!(error = %Chain(&e), "listing an org's public projects");
+                            resync()?
+                        }
+                    },
+                    Topic::Project(_) | Topic::Run(_) => continue,
+                },
                 Change::Resync => resync()?,
             },
             Err(broadcast::error::RecvError::Lagged(_)) => resync()?,
@@ -294,6 +337,14 @@ async fn follow(
             return Ok(());
         }
     }
+}
+
+fn project(name: &str) -> Result<Event, axum::Error> {
+    Event::default()
+        .event(PROJECT_EVENT)
+        .json_data(ProjectHint {
+            name: name.to_string(),
+        })
 }
 
 fn resync() -> Result<Event, axum::Error> {

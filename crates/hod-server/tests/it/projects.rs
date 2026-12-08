@@ -194,3 +194,101 @@ async fn a_github_repository_the_app_cant_see_gets_the_install_link() {
     let p = added(r, StatusCode::CREATED).await;
     assert_eq!(p.install_url.as_deref(), Some(TEST_INSTALL_URL));
 }
+
+async fn get<T: serde::de::DeserializeOwned>(s: &TestServer, path: &str) -> T {
+    let r = hod_tls::client()
+        .get(format!("{}/api/v1{path}", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let text = r.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "GET {path}: {text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+#[tokio::test]
+async fn the_forges_say_how_to_connect_a_repository() {
+    let github = TestForge::github();
+    let forgejo = TestForge::new();
+    let Some(s) = TestServer::start_opts(TestOptions {
+        forge: Some(github),
+        more_forges: vec![forgejo.clone()],
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let forges: hod_api::OrgForges = get(&s, "/orgs/acme/forges").await;
+    assert_eq!(
+        forges.github,
+        Some(hod_api::GitHubForge {
+            app_slug: "hod-test".into(),
+            install_url: TEST_INSTALL_URL.into(),
+            webhook_url: format!("{}/api/v1/orgs/acme/webhooks/github", s.url),
+        })
+    );
+    let f = forges.forgejo.unwrap();
+    assert_eq!(
+        (f.webhook_url, f.events),
+        (
+            format!("{}/api/v1/orgs/acme/webhooks/forgejo", s.url),
+            vec!["push".to_string(), "pull_request".to_string()]
+        )
+    );
+    assert!(forges.gitlab.is_none());
+
+    // No forges: an empty answer, and no GitHub repositories to list.
+    let Some(bare) = TestServer::start().await else {
+        return;
+    };
+    let none: hod_api::OrgForges = get(&bare, "/orgs/acme/forges").await;
+    assert_eq!(none, hod_api::OrgForges::default());
+    let r = hod_tls::client()
+        .get(format!(
+            "{}/api/v1/orgs/acme/forges/github/repositories",
+            bare.url
+        ))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_apps_repositories_name_their_projects() {
+    let forge = TestForge::github();
+    let Some(s) = on(forge.clone()).await else {
+        return;
+    };
+    let _site = forge.repo("acme", "site", &[("README", "hi")]);
+    let _api = forge.repo("acme", "api", &[("README", "hi")]);
+    let _old = forge.repo("acme", "old", &[("README", "hi")]);
+    forge.archived.lock().unwrap().push("acme/old".into());
+    let r = add(&s, json!({"repo_url": forge.clone_url("acme", "site")})).await;
+    added(r, StatusCode::CREATED).await;
+
+    let list: hod_api::GitHubRepositories =
+        get(&s, "/orgs/acme/forges/github/repositories?refresh=true").await;
+    let got: Vec<(&str, bool, Option<&str>)> = list
+        .repositories
+        .iter()
+        .map(|r| (r.full_name.as_str(), r.archived, r.project.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("acme/api", false, None),
+            ("acme/old", true, None),
+            ("acme/site", false, Some("site")),
+        ]
+    );
+    let api = &list.repositories[0];
+    assert_eq!(api.id, forge.repo_id("acme", "api").to_string());
+    // Its URL adds it.
+    let r = add(&s, json!({"repo_url": api.url})).await;
+    assert_eq!(added(r, StatusCode::CREATED).await.project.name, "api");
+}

@@ -50,6 +50,8 @@ pub const HELLO_EVENT: &str = "hello";
 pub const RUN_EVENT: &str = "run";
 /// `GET /orgs/{org}/events`: a job changed ([`JobHint`]).
 pub const JOB_EVENT: &str = "job";
+/// `GET /orgs/{org}/events`: a project was created ([`ProjectHint`]).
+pub const PROJECT_EVENT: &str = "project";
 /// `GET /orgs/{org}/events`: the client may have missed changes (it fell
 /// behind, or the server lost its database's announcements): refetch what
 /// is shown. Its data is `{}`.
@@ -64,6 +66,16 @@ pub struct Hello {
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub server_time: OffsetDateTime,
+}
+
+/// The data of a [`PROJECT_EVENT`]: a project created in the org, by
+/// `POST /orgs/{org}/projects` or by its repository's first run. The
+/// project itself is fetched from `GET /orgs/{org}/projects`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectHint {
+    /// Project name.
+    pub name: String,
 }
 
 /// The data of a [`RUN_EVENT`]: a run's new version and the fields a run
@@ -731,6 +743,93 @@ pub struct CreatedProject {
     /// server's docs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_url: Option<String>,
+}
+
+/// `GET /api/v1/orgs/{org}/forges`: the forges the server is connected
+/// to, and how a repository on each is connected to Hod. A forge the
+/// server has no settings for is left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OrgForges {
+    /// The GitHub App, if one is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GitHubForge>,
+    /// The GitLab, if one is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitlab: Option<GitLabForge>,
+    /// The Forgejo, if one is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgejo: Option<ForgejoForge>,
+}
+
+/// A GitHub App: repositories are connected by installing it on them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubForge {
+    /// The App's slug, as in `https://github.com/apps/<slug>`.
+    pub app_slug: String,
+    /// Where the App is installed, or repositories are added to an
+    /// installation of it.
+    pub install_url: String,
+    /// The App's webhook URL, at the server's public URL.
+    pub webhook_url: String,
+}
+
+/// A GitLab: each repository, or a group of them, gets a webhook.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitLabForge {
+    /// The GitLab's web URL.
+    pub url: String,
+    /// The webhook's URL, at the server's public URL.
+    pub webhook_url: String,
+    /// The events the webhook sends: `push`, `tag_push`, `merge_request`.
+    pub events: Vec<String>,
+    /// How the server checks webhooks: `signing_token`
+    /// (`HOD_GITLAB_SIGNING_TOKEN`), `secret_token`
+    /// (`HOD_GITLAB_WEBHOOK_SECRET`), or both.
+    pub auth: Vec<String>,
+}
+
+/// A Forgejo: each repository, or an org of them, gets a webhook, signed
+/// with `HOD_FORGEJO_WEBHOOK_SECRET`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ForgejoForge {
+    /// The Forgejo's web URL.
+    pub url: String,
+    /// The webhook's URL, at the server's public URL.
+    pub webhook_url: String,
+    /// The events the webhook sends: `push`, `pull_request`.
+    pub events: Vec<String>,
+}
+
+/// `GET /api/v1/orgs/{org}/forges/github/repositories`: the repositories
+/// the GitHub App can see, sorted by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubRepositories {
+    /// The repositories, sorted by name.
+    pub repositories: Vec<GitHubRepository>,
+}
+
+/// A repository the GitHub App can see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitHubRepository {
+    /// GitHub's ID for it, which never changes.
+    pub id: String,
+    /// Its `owner/name`.
+    pub full_name: String,
+    /// Its clone URL: the `repo_url` that adds it as a project.
+    pub url: String,
+    /// Whether it is private.
+    pub private: bool,
+    /// Whether it is archived.
+    pub archived: bool,
+    /// The project it is in this org, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.

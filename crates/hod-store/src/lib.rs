@@ -125,7 +125,7 @@ pub enum Error {
 
 /// The key projects and pushes are found by: one for every URL that names
 /// the same repository.
-pub(crate) fn repo_key(repo_url: &str) -> Result<String> {
+pub fn repo_key(repo_url: &str) -> Result<String> {
     hod_api::repo_key(repo_url).ok_or_else(|| Error::NotRepoUrl(repo_url.to_string()))
 }
 

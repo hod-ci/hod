@@ -409,7 +409,7 @@
           "runs"
         ],
         "summary": "Follow changes to runs and jobs as Server-Sent Events. Experimental.",
-        "description": "Events hint at changes rather than carry them: `run` (`RunHint`) and\n`job` (`JobHint`) events give a row's new `version` and the fields a\nlist shows, and anything else is fetched. Hints may come more than\nonce and out of order; drop any older than the version held. The\nstream starts with `hello` (`Hello`, with the server's time); fetch\nwhat is shown after it. `resync` means changes may have been missed:\nfetch again. Nothing is replayed, so after a reconnect, fetch again\ntoo. A comment every 15 s keeps idle streams open through proxies. The\nstream ends when access in the org changes or the session ends:\nreconnect, and be checked again.",
+        "description": "Events hint at changes rather than carry them: `run` (`RunHint`) and\n`job` (`JobHint`) events give a row's new `version` and the fields a\nlist shows, and anything else is fetched. `project` (`ProjectHint`)\nnames a project just created, on streams of the whole org: fetch the\nproject list again. Hints may come more than\nonce and out of order; drop any older than the version held. The\nstream starts with `hello` (`Hello`, with the server's time); fetch\nwhat is shown after it. `resync` means changes may have been missed:\nfetch again. Nothing is replayed, so after a reconnect, fetch again\ntoo. A comment every 15 s keeps idle streams open through proxies. The\nstream ends when access in the org changes or the session ends:\nreconnect, and be checked again.",
         "operationId": "stream_events",
         "parameters": [
           {
@@ -443,7 +443,7 @@
         ],
         "responses": {
           "200": {
-            "description": "`hello`, then `run` (`RunHint`), `job` (`JobHint`) and `resync` events",
+            "description": "`hello`, then `run` (`RunHint`), `job` (`JobHint`), `project` (`ProjectHint`) and `resync` events",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -482,6 +482,141 @@
             "session_cookie": []
           }
         ],
+        "x-hod-stability": "experimental"
+      }
+    },
+    "/api/v1/orgs/{org}/forges": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List the forges the server is connected to. Experimental.",
+        "description": "For each, how a repository on it is connected to Hod: the GitHub App's\ninstall page, or the webhook to add on GitLab and Forgejo. A forge the\nserver has no settings for is left out. Needs the org's `owner` role.",
+        "operationId": "list_forges",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgForges"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "GitHub didn't say what the App is called",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-hod-stability": "experimental"
+      }
+    },
+    "/api/v1/orgs/{org}/forges/github/repositories": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List the repositories the GitHub App can see. Experimental.",
+        "description": "Every repository of every installation of the App, sorted by name, each\nwith the project it is in this org, if it is one. Archived repositories\nare listed too, marked `archived`. The list is kept for a minute;\n`refresh=true` asks GitHub again. Needs the org's `owner` role.",
+        "operationId": "list_github_repositories",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Ask GitHub again, instead of the list kept for a minute.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubRepositories"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, or no GitHub App configured",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "GitHub refused or didn't answer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
         "x-hod-stability": "experimental"
       }
     },
@@ -7239,6 +7374,145 @@
           "failed"
         ]
       },
+      "ForgejoForge": {
+        "type": "object",
+        "description": "A Forgejo: each repository, or an org of them, gets a webhook, signed\nwith `HOD_FORGEJO_WEBHOOK_SECRET`.",
+        "required": [
+          "url",
+          "webhook_url",
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The events the webhook sends: `push`, `pull_request`."
+          },
+          "url": {
+            "type": "string",
+            "description": "The Forgejo's web URL."
+          },
+          "webhook_url": {
+            "type": "string",
+            "description": "The webhook's URL, at the server's public URL."
+          }
+        }
+      },
+      "GitHubForge": {
+        "type": "object",
+        "description": "A GitHub App: repositories are connected by installing it on them.",
+        "required": [
+          "app_slug",
+          "install_url",
+          "webhook_url"
+        ],
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "The App's slug, as in `https://github.com/apps/<slug>`."
+          },
+          "install_url": {
+            "type": "string",
+            "description": "Where the App is installed, or repositories are added to an\ninstallation of it."
+          },
+          "webhook_url": {
+            "type": "string",
+            "description": "The App's webhook URL, at the server's public URL."
+          }
+        }
+      },
+      "GitHubRepositories": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/forges/github/repositories`: the repositories\nthe GitHub App can see, sorted by name.",
+        "required": [
+          "repositories"
+        ],
+        "properties": {
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubRepository"
+            },
+            "description": "The repositories, sorted by name."
+          }
+        }
+      },
+      "GitHubRepository": {
+        "type": "object",
+        "description": "A repository the GitHub App can see.",
+        "required": [
+          "id",
+          "full_name",
+          "url",
+          "private",
+          "archived"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Whether it is archived."
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Its `owner/name`."
+          },
+          "id": {
+            "type": "string",
+            "description": "GitHub's ID for it, which never changes."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Whether it is private."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project it is in this org, if it is one."
+          },
+          "url": {
+            "type": "string",
+            "description": "Its clone URL: the `repo_url` that adds it as a project."
+          }
+        }
+      },
+      "GitLabForge": {
+        "type": "object",
+        "description": "A GitLab: each repository, or a group of them, gets a webhook.",
+        "required": [
+          "url",
+          "webhook_url",
+          "events",
+          "auth"
+        ],
+        "properties": {
+          "auth": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How the server checks webhooks: `signing_token`\n(`HOD_GITLAB_SIGNING_TOKEN`), `secret_token`\n(`HOD_GITLAB_WEBHOOK_SECRET`), or both."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The events the webhook sends: `push`, `tag_push`, `merge_request`."
+          },
+          "url": {
+            "type": "string",
+            "description": "The GitLab's web URL."
+          },
+          "webhook_url": {
+            "type": "string",
+            "description": "The webhook's URL, at the server's public URL."
+          }
+        }
+      },
       "GroupKind": {
         "type": "string",
         "description": "What made a group.",
@@ -8509,6 +8783,45 @@
           }
         }
       },
+      "OrgForges": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/forges`: the forges the server is connected\nto, and how a repository on each is connected to Hod. A forge the\nserver has no settings for is left out.",
+        "properties": {
+          "forgejo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForgejoForge",
+                "description": "The Forgejo, if one is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "github": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitHubForge",
+                "description": "The GitHub App, if one is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gitlab": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitLabForge",
+                "description": "The GitLab, if one is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "OrgMember": {
         "type": "object",
         "description": "A user's membership of an org.",
@@ -8820,6 +9133,19 @@
           "repo_id": {
             "type": "string",
             "description": "The forge's ID for the repository, which never changes."
+          }
+        }
+      },
+      "ProjectHint": {
+        "type": "object",
+        "description": "The data of a [`PROJECT_EVENT`]: a project created in the org, by\n`POST /orgs/{org}/projects` or by its repository's first run. The\nproject itself is fetched from `GET /orgs/{org}/projects`.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name."
           }
         }
       },

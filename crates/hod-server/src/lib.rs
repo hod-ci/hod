@@ -462,14 +462,14 @@ pub fn router(app: Arc<App>) -> Router {
 /// Listens for the database's announcements, for as long as the server
 /// runs, on one connection: queued jobs wake long polls, pending
 /// deliveries, changed statuses and concurrency groups wake their loops,
-/// changed runs go to the event streams, and changed access and ended
-/// sessions end open streams. When the connection drops, everyone is woken
+/// changed runs and new projects go to the event streams, and changed
+/// access and ended sessions end open streams. When the connection drops, everyone is woken
 /// to look again, and every stream ends: announcements were lost.
 async fn listen(app: Arc<App>) {
     use hod_store::concurrency::GROUPS_CHANNEL;
     use hod_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
     use hod_store::runners::JOBS_CHANNEL;
-    use hod_store::runs::{RUNS_CHANNEL, parse_run_change};
+    use hod_store::runs::{PROJECTS_CHANNEL, RUNS_CHANNEL, parse_project_change, parse_run_change};
     use hod_store::schedules::SCHEDULES_CHANNEL;
     use hod_store::users::{ACCESS_CHANNEL, AccessChange, parse_access_change};
     let wake_all = || {
@@ -490,6 +490,7 @@ async fn listen(app: Arc<App>) {
             GROUPS_CHANNEL,
             SCHEDULES_CHANNEL,
             RUNS_CHANNEL,
+            PROJECTS_CHANNEL,
             ACCESS_CHANNEL,
         ];
         let mut listener = match app.store.listener(&channels).await {
@@ -509,6 +510,11 @@ async fn listen(app: Arc<App>) {
                     RUNS_CHANNEL => {
                         if let Some((org, run)) = parse_run_change(&n.payload) {
                             events::EventHub::changed(&app, org, run);
+                        }
+                    }
+                    PROJECTS_CHANNEL => {
+                        if let Some((org, name)) = parse_project_change(&n.payload) {
+                            app.events.publish(org, events::Change::Project(name));
                         }
                     }
                     ACCESS_CHANNEL => match parse_access_change(&n.payload) {

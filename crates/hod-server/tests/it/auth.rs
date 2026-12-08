@@ -327,7 +327,7 @@ async fn roles_give_what_the_table_says() {
     ];
     let trigger = t.trigger_body();
     let add = json!({"repo_url": t.repo.url()});
-    let checks: [(Method, &str, Option<Value>, Action); 14] = [
+    let checks: [(Method, &str, Option<Value>, Action); 15] = [
         (
             Method::GET,
             "/orgs/acme/projects/APP/runs",
@@ -371,6 +371,7 @@ async fn roles_give_what_the_table_says() {
             Some(add),
             Action::ProjectAdd,
         ),
+        (Method::GET, "/orgs/acme/forges", None, Action::ProjectAdd),
         (Method::GET, "/orgs/acme/runners", None, Action::OrgRead),
         (
             Method::POST,
@@ -1017,6 +1018,112 @@ async fn open_streams_end_when_access_changes() {
     closes(&mut bobs).await;
     let r = t.send(Method::GET, "/orgs/acme/events", &bob, None).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+/// The name in the next `project` event on `s`, skipping others.
+async fn next_project(s: &mut SseStream) -> String {
+    loop {
+        let e = s.next().await.expect("the stream closed");
+        if e.event == "project" {
+            let hint: hod_api::ProjectHint = serde_json::from_value(e.data).unwrap();
+            return hint.name;
+        }
+        assert_ne!(e.event, "resync", "{e:?}");
+    }
+}
+
+#[tokio::test]
+async fn open_streams_learn_of_new_projects() {
+    // KIL-166: a stream limited to the public projects works them out again
+    // when a project is created, so a new public project's runs reach it.
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let r = t
+        .send(
+            Method::PATCH,
+            "/orgs/acme/projects/APP",
+            &As::Admin,
+            Some(json!({ "public": true })),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let mut admin = t.stream("/orgs/acme/events", &As::Admin).await;
+    let mut anonymous = t.stream("/orgs/acme/events", &As::Nobody).await;
+    let mut one_project = t.stream("/orgs/acme/events?project=APP", &As::Admin).await;
+    for s in [&mut admin, &mut anonymous, &mut one_project] {
+        assert_eq!(s.next().await.unwrap().event, "hello");
+    }
+    let add = async |repo: &GitRepo, public: bool| -> String {
+        let r = t
+            .send(
+                Method::POST,
+                "/orgs/acme/projects",
+                &As::Admin,
+                Some(json!({"repo_url": repo.url(), "public": public})),
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        r.json::<hod_api::CreatedProject>()
+            .await
+            .unwrap()
+            .project
+            .name
+    };
+    let hidden = GitRepo::new("hidden", &[(".hod/pipeline.yaml", PIPELINE)]);
+    let shown = GitRepo::new("shown", &[(".hod/pipeline.yaml", PIPELINE)]);
+    let private = add(&hidden, false).await;
+    let public = add(&shown, true).await;
+
+    // The org's whole stream hears of both; the anonymous one of the
+    // public one only, and a project's stream of neither.
+    assert_eq!(next_project(&mut admin).await, private);
+    assert_eq!(next_project(&mut admin).await, public);
+    assert_eq!(next_project(&mut anonymous).await, public);
+    // A first run creates a project too.
+    let third = GitRepo::new("third", &[(".hod/pipeline.yaml", PIPELINE)]);
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/runs",
+            &As::Admin,
+            Some(json!({"repo_url": third.url(), "ref": "refs/heads/trunk"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let third_name = r.json::<hod_api::Run>().await.unwrap().project;
+    assert_eq!(next_project(&mut admin).await, third_name);
+
+    // The new public project's runs reach the anonymous stream.
+    let sha = shown.git(&["rev-parse", "HEAD"]);
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/runs",
+            &As::Admin,
+            Some(json!({"repo_url": shown.url(), "sha": sha, "ref": "refs/heads/trunk"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    loop {
+        let e = anonymous.next().await.unwrap();
+        assert_ne!(e.event, "project", "{e:?}");
+        if e.event == "run" {
+            let hint: hod_api::RunHint = serde_json::from_value(e.data).unwrap();
+            if hint.project == public {
+                break;
+            }
+            assert_eq!(hint.project, t.project);
+        }
+    }
+    // Nothing about other projects on the project's own stream.
+    while let Ok(e) = one_project
+        .next_within(std::time::Duration::from_millis(500))
+        .await
+    {
+        let e = e.expect("the stream closed");
+        assert_ne!(e.event, "project", "{e:?}");
+    }
 }
 
 #[tokio::test]

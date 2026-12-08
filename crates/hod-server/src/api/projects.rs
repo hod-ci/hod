@@ -113,14 +113,10 @@ async fn next_step(
     let install = match forge.install_url().await {
         Ok(Some(url)) => url,
         Ok(None) => {
-            let webhook = format!(
-                "{}{}/orgs/{}/webhooks/{}",
-                app.public_url,
-                hod_api::PREFIX,
-                hod_api::path_segment(org),
-                forge.kind()
+            return (
+                None,
+                Some(super::forges::webhook_url(app, org, forge.kind())),
             );
-            return (None, Some(webhook));
         }
         Err(e) => {
             tracing::warn!(error = %hod_api::Chain(&e), "finding the GitHub App's install page failed");

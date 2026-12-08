@@ -9,6 +9,7 @@
 
 mod components;
 mod events;
+mod forges;
 mod invites;
 mod logs;
 mod members;
@@ -65,7 +66,8 @@ const MAX_LIMIT: u32 = 500;
         hod_api::LogEnd,
         hod_api::Hello,
         hod_api::RunHint,
-        hod_api::JobHint
+        hod_api::JobHint,
+        hod_api::ProjectHint
     )),
 )]
 struct ApiDoc;
@@ -126,6 +128,8 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(tokens::exchange_cli_code))
         .routes(routes!(runs::trigger_run, runs::list_runs))
         .routes(routes!(projects::create_project, runs::list_projects))
+        .routes(routes!(forges::list_forges))
+        .routes(routes!(forges::list_github_repositories))
         .routes(routes!(runs::list_project_runs))
         .routes(routes!(search::search))
         .routes(routes!(runs::get_run))

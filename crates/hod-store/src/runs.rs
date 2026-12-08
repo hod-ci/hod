@@ -303,6 +303,18 @@ pub struct NewRun {
 /// commit. [`parse_run_change`] reads the payload.
 pub const RUNS_CHANNEL: &str = "hod_runs";
 
+/// The `LISTEN` channel on which a new project is announced, with `<org
+/// id> <project name>` as the payload, at commit (KIL-166): open event
+/// streams of the org learn of it. [`parse_project_change`] reads the
+/// payload.
+pub const PROJECTS_CHANNEL: &str = "hod_projects";
+
+/// The org and project name of a [`PROJECTS_CHANNEL`] payload.
+pub fn parse_project_change(payload: &str) -> Option<(OrgId, String)> {
+    let (org, name) = payload.split_once(' ')?;
+    Some((OrgId(org.parse().ok()?), name.to_string()))
+}
+
 /// The org and run of a [`RUNS_CHANNEL`] payload. The database wrote it,
 /// so the org is one the store has seen.
 pub fn parse_run_change(payload: &str) -> Option<(OrgId, Uuid)> {
@@ -727,7 +739,7 @@ async fn insert_project(
         } => (Some(forge), Some(id), Some(name)),
         RepoIdentity::Url(_) => (None, None, None),
     };
-    Ok(sqlx::query_as!(
+    let project = sqlx::query_as!(
         Project,
         "INSERT INTO projects (org_id, id, name, repo_url, repo_key, default_branch, forge,
                                forge_repo_id, forge_repo, public)
@@ -745,7 +757,13 @@ async fn insert_project(
         new.public
     )
     .fetch_one(&mut *tx)
-    .await?)
+    .await?;
+    // Every project is made here, so none is missed.
+    let payload = format!("{} {}", org.0, project.name);
+    sqlx::query!("SELECT pg_notify($1, $2)", PROJECTS_CHANNEL, payload)
+        .execute(&mut *tx)
+        .await?;
+    Ok(project)
 }
 
 impl Store {

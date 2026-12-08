@@ -29,7 +29,9 @@ pub(super) struct EventsQuery {
 ///
 /// Events hint at changes rather than carry them: `run` (`RunHint`) and
 /// `job` (`JobHint`) events give a row's new `version` and the fields a
-/// list shows, and anything else is fetched. Hints may come more than
+/// list shows, and anything else is fetched. `project` (`ProjectHint`)
+/// names a project just created, on streams of the whole org: fetch the
+/// project list again. Hints may come more than
 /// once and out of order; drop any older than the version held. The
 /// stream starts with `hello` (`Hello`, with the server's time); fetch
 /// what is shown after it. `resync` means changes may have been missed:
@@ -51,7 +53,7 @@ pub(super) struct EventsQuery {
     ),
     responses(
         (status = OK, content_type = "text/event-stream", body = String,
-         description = "`hello`, then `run` (`RunHint`), `job` (`JobHint`) and `resync` events"),
+         description = "`hello`, then `run` (`RunHint`), `job` (`JobHint`), `project` (`ProjectHint`) and `resync` events"),
         (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "`run` without `project`"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project or run"),
     )
@@ -69,14 +71,10 @@ pub(super) async fn stream_events(
             let access = caller.org(&app, &org, OrgBrowse).await?;
             let topic = match access.visible() {
                 hod_store::Visible::All => Topic::Org,
-                v => Topic::Projects(
-                    app.store
-                        .list_projects(access.org(), v, None)
-                        .await?
-                        .into_iter()
-                        .map(|p| p.name)
-                        .collect(),
-                ),
+                // Only the public projects (auth/caller.rs).
+                hod_store::Visible::Projects(_) => {
+                    Topic::Projects(crate::events::public_projects(&app, access.org()).await?)
+                }
             };
             (access.org(), topic)
         }

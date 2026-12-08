@@ -30,6 +30,9 @@ async fn open(f: &Fixture, url: &str, org: &str, query: &str) -> SseStream {
 struct Seen {
     runs: HashMap<String, RunHint>,
     jobs: HashMap<String, JobHint>,
+    /// Projects created, in order, and how many runs were seen before
+    /// each.
+    projects: Vec<(String, usize)>,
 }
 
 impl Seen {
@@ -51,6 +54,10 @@ impl Seen {
                         assert!(h.version >= old.version, "{h:?} after {old:?}");
                     }
                     self.jobs.insert(h.id.clone(), h);
+                }
+                "project" => {
+                    let h: hod_api::ProjectHint = serde_json::from_value(e.data).unwrap();
+                    self.projects.push((h.name, self.runs.len()));
                 }
                 other => panic!("unexpected {other} event: {e:?}"),
             }
@@ -80,6 +87,8 @@ async fn runs_and_jobs_stream_as_hints_with_growing_versions() {
     .await;
     assert_eq!(seen.run(&run).unwrap().number, run.number);
     assert_eq!(seen.job("build").unwrap().run, run.id);
+    // Its project was new: announced before its first run (KIL-166).
+    assert_eq!(seen.projects, [(run.project.clone(), 0)]);
 
     // A runner takes build; a step starting is a change of its job.
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -271,13 +280,18 @@ async fn a_change_through_one_server_reaches_another_and_stopping_ends_streams()
     let run = f.trigger().await;
     let mut seen = Seen::default();
     seen.until(&mut s, |s| s.run(&run).is_some()).await;
+    // The project the run made, announced on the other server too.
+    assert_eq!(seen.projects, [(run.project.clone(), 0)]);
 
     // Stopping ends the stream rather than holding the server up.
     let (done, took) = other.stop().await;
     done.unwrap();
     assert!(took < Duration::from_secs(5), "{took:?}");
     while let Some(e) = s.next().await {
-        assert!(matches!(e.event.as_str(), "run" | "job"), "{e:?}");
+        assert!(
+            matches!(e.event.as_str(), "run" | "job" | "project"),
+            "{e:?}"
+        );
     }
     let _ = f.s.stop().await;
 }

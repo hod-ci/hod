@@ -113,7 +113,9 @@ export interface paths {
      * Follow changes to runs and jobs as Server-Sent Events. Experimental.
      * @description Events hint at changes rather than carry them: `run` (`RunHint`) and
      *     `job` (`JobHint`) events give a row's new `version` and the fields a
-     *     list shows, and anything else is fetched. Hints may come more than
+     *     list shows, and anything else is fetched. `project` (`ProjectHint`)
+     *     names a project just created, on streams of the whole org: fetch the
+     *     project list again. Hints may come more than
      *     once and out of order; drop any older than the version held. The
      *     stream starts with `hello` (`Hello`, with the server's time); fetch
      *     what is shown after it. `resync` means changes may have been missed:
@@ -123,6 +125,51 @@ export interface paths {
      *     reconnect, and be checked again.
      */
     get: operations['stream_events']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/forges': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List the forges the server is connected to. Experimental.
+     * @description For each, how a repository on it is connected to Hod: the GitHub App's
+     *     install page, or the webhook to add on GitLab and Forgejo. A forge the
+     *     server has no settings for is left out. Needs the org's `owner` role.
+     */
+    get: operations['list_forges']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/forges/github/repositories': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List the repositories the GitHub App can see. Experimental.
+     * @description Every repository of every installation of the App, sorted by name, each
+     *     with the project it is in this org, if it is one. Archived repositories
+     *     are listed too, marked `archived`. The list is kept for a minute;
+     *     `refresh=true` asks GitHub again. Needs the org's `owner` role.
+     */
+    get: operations['list_github_repositories']
     put?: never
     post?: never
     delete?: never
@@ -1807,6 +1854,68 @@ export interface components {
      */
     FireStatus: 'pending' | 'done' | 'skipped' | 'failed'
     /**
+     * @description A Forgejo: each repository, or an org of them, gets a webhook, signed
+     *     with `HOD_FORGEJO_WEBHOOK_SECRET`.
+     */
+    ForgejoForge: {
+      /** @description The events the webhook sends: `push`, `pull_request`. */
+      events: string[]
+      /** @description The Forgejo's web URL. */
+      url: string
+      /** @description The webhook's URL, at the server's public URL. */
+      webhook_url: string
+    }
+    /** @description A GitHub App: repositories are connected by installing it on them. */
+    GitHubForge: {
+      /** @description The App's slug, as in `https://github.com/apps/<slug>`. */
+      app_slug: string
+      /**
+       * @description Where the App is installed, or repositories are added to an
+       *     installation of it.
+       */
+      install_url: string
+      /** @description The App's webhook URL, at the server's public URL. */
+      webhook_url: string
+    }
+    /**
+     * @description `GET /api/v1/orgs/{org}/forges/github/repositories`: the repositories
+     *     the GitHub App can see, sorted by name.
+     */
+    GitHubRepositories: {
+      /** @description The repositories, sorted by name. */
+      repositories: components['schemas']['GitHubRepository'][]
+    }
+    /** @description A repository the GitHub App can see. */
+    GitHubRepository: {
+      /** @description Whether it is archived. */
+      archived: boolean
+      /** @description Its `owner/name`. */
+      full_name: string
+      /** @description GitHub's ID for it, which never changes. */
+      id: string
+      /** @description Whether it is private. */
+      private: boolean
+      /** @description The project it is in this org, if it is one. */
+      project?: string | null
+      /** @description Its clone URL: the `repo_url` that adds it as a project. */
+      url: string
+    }
+    /** @description A GitLab: each repository, or a group of them, gets a webhook. */
+    GitLabForge: {
+      /**
+       * @description How the server checks webhooks: `signing_token`
+       *     (`HOD_GITLAB_SIGNING_TOKEN`), `secret_token`
+       *     (`HOD_GITLAB_WEBHOOK_SECRET`), or both.
+       */
+      auth: string[]
+      /** @description The events the webhook sends: `push`, `tag_push`, `merge_request`. */
+      events: string[]
+      /** @description The GitLab's web URL. */
+      url: string
+      /** @description The webhook's URL, at the server's public URL. */
+      webhook_url: string
+    }
+    /**
      * @description What made a group.
      * @enum {string}
      */
@@ -2469,6 +2578,16 @@ export interface components {
        */
       token_max_days: number
     }
+    /**
+     * @description `GET /api/v1/orgs/{org}/forges`: the forges the server is connected
+     *     to, and how a repository on each is connected to Hod. A forge the
+     *     server has no settings for is left out.
+     */
+    OrgForges: {
+      forgejo?: components['schemas']['ForgejoForge'] | null
+      github?: components['schemas']['GitHubForge'] | null
+      gitlab?: components['schemas']['GitLabForge'] | null
+    }
     /** @description A user's membership of an org. */
     OrgMember: {
       /**
@@ -2615,6 +2734,15 @@ export interface components {
       repo: string
       /** @description The forge's ID for the repository, which never changes. */
       repo_id: string
+    }
+    /**
+     * @description The data of a [`PROJECT_EVENT`]: a project created in the org, by
+     *     `POST /orgs/{org}/projects` or by its repository's first run. The
+     *     project itself is fetched from `GET /orgs/{org}/projects`.
+     */
+    ProjectHint: {
+      /** @description Project name. */
+      name: string
     }
     /** @description `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name. */
     ProjectList: {
@@ -3747,7 +3875,7 @@ export interface operations {
     }
     requestBody?: never
     responses: {
-      /** @description `hello`, then `run` (`RunHint`), `job` (`JobHint`) and `resync` events */
+      /** @description `hello`, then `run` (`RunHint`), `job` (`JobHint`), `project` (`ProjectHint`) and `resync` events */
       200: {
         headers: {
           [name: string]: unknown
@@ -3767,6 +3895,107 @@ export interface operations {
       }
       /** @description No such org, project or run */
       404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  list_forges: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['OrgForges']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description GitHub didn't say what the App is called */
+      502: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  list_github_repositories: {
+    parameters: {
+      query?: {
+        /** @description Ask GitHub again, instead of the list kept for a minute. */
+        refresh?: boolean
+      }
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['GitHubRepositories']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org, or no GitHub App configured */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description GitHub refused or didn't answer */
+      502: {
         headers: {
           [name: string]: unknown
         }

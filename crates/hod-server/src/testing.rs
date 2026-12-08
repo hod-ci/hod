@@ -672,6 +672,8 @@ pub struct TestForge {
     /// While set, it has no git credential: as GitHub reads a public
     /// repository the App isn't installed on.
     pub no_installation: std::sync::atomic::AtomicBool,
+    /// Repositories, by `owner/name`, its GitHub App lists as archived.
+    pub archived: Mutex<Vec<String>>,
     /// Its repositories as a forge's API knows them: ID, owner and name.
     /// IDs count from 1 in the order repositories are made, and a new
     /// repository never gets an old one's.
@@ -722,6 +724,7 @@ impl TestForge {
             delays: Mutex::new(Vec::new()),
             auth_url: Mutex::new(None),
             no_installation: std::sync::atomic::AtomicBool::new(false),
+            archived: Mutex::new(Vec::new()),
             repos: Mutex::new(Vec::new()),
             last_id: Mutex::new(0),
             redirects: Mutex::new(Vec::new()),
@@ -958,6 +961,50 @@ impl Forge for TestForge {
     fn install_url(&self) -> BoxFuture<'_, Result<Option<String>, StatusError>> {
         let url = self.github.as_ref().map(|_| TEST_INSTALL_URL.to_string());
         Box::pin(async move { Ok(url) })
+    }
+
+    fn setup(&self) -> BoxFuture<'_, Result<hod_forge::ForgeSetup, StatusError>> {
+        match &self.github {
+            Some(_) => Box::pin(async {
+                Ok(hod_forge::ForgeSetup::App {
+                    slug: "hod-test".into(),
+                    install_url: TEST_INSTALL_URL.into(),
+                })
+            }),
+            None => self.forgejo.setup(),
+        }
+    }
+
+    /// For a GitHub forge: its repositories, as its App sees them; none
+    /// while [`TestForge::no_installation`] is set. Those named in
+    /// [`TestForge::archived`] are archived.
+    fn app_repositories(
+        &self,
+        _fresh: bool,
+    ) -> BoxFuture<'_, Result<Vec<hod_forge::AppRepo>, StatusError>> {
+        let installed = self.github.is_some()
+            && !self
+                .no_installation
+                .load(std::sync::atomic::Ordering::Relaxed);
+        let archived = self.archived.lock().unwrap().clone();
+        let mut repos: Vec<hod_forge::AppRepo> = if installed {
+            self.repos
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(id, owner, name)| hod_forge::AppRepo {
+                    id: *id,
+                    full_name: format!("{owner}/{name}"),
+                    clone_url: self.clone_url(owner, name),
+                    private: false,
+                    archived: archived.contains(&format!("{owner}/{name}")),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        repos.sort_by(|a, b| a.full_name.cmp(&b.full_name));
+        Box::pin(async move { Ok(repos) })
     }
 }
 
