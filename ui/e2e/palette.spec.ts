@@ -26,7 +26,8 @@ test('search runs and jobs in the project, then everywhere', async ({ page }) =>
   await expect(page.getByRole('button', { name: 'Search all of acme' })).toBeVisible()
   await palette(page).fill('webhook')
   await expect(
-    page.getByRole('option', { name: /#2 +Retry webhook deliveries on 502/ }),
+    // The run, and its failed job "it" ("it in #2 …") once the job search answers.
+    page.getByRole('option', { name: /#2 +Retry webhook deliveries on 502/ }).first(),
   ).toBeVisible()
 
   // Scoped to api: web's runs aren't found until the scope goes.
