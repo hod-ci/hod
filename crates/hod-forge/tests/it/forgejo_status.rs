@@ -160,3 +160,16 @@ async fn probe_reports_a_refused_token() {
     let e = f.probe().await.unwrap_err();
     assert!(e.message.contains("HOD_FORGEJO_TOKEN"), "{e}");
 }
+
+#[tokio::test]
+async fn the_setup_names_the_webhooks_events() {
+    let f = Forgejo::new("https://forge.test", "tok", "secret");
+    assert_eq!(
+        f.setup().await.unwrap(),
+        hod_forge::ForgeSetup::Webhook {
+            url: "https://forge.test".into(),
+            events: vec!["push", "pull_request"],
+            auth: Vec::new(),
+        }
+    );
+}

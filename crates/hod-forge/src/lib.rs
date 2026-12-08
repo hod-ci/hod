@@ -90,6 +90,19 @@ pub trait Forge: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// How repositories on this forge are connected to Hod, for the UI's
+    /// "Add repository" (design/connect-repository.md, section 4): through
+    /// an App installed on them, or a webhook added to each.
+    fn setup(&self) -> BoxFuture<'_, Result<ForgeSetup, StatusError>>;
+
+    /// The repositories the forge's App can see, in every installation of
+    /// it, sorted by name: what "Add repository" lists. Kept for a minute;
+    /// `fresh` asks the forge again. Empty for forges without an App.
+    fn app_repositories(&self, fresh: bool) -> BoxFuture<'_, Result<Vec<AppRepo>, StatusError>> {
+        let _ = fresh;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Whether the server can authenticate git to this forge's
     /// repositories, so runners clone them through its proxy (ADR-0014).
     fn proxies_git(&self) -> bool {
@@ -161,6 +174,45 @@ impl fmt::Debug for Forges {
             .entries(self.0.iter().map(|f| f.kind()))
             .finish()
     }
+}
+
+/// How repositories on a forge are connected to Hod ([`Forge::setup`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgeSetup {
+    /// Through an App that people install on repositories (GitHub).
+    App {
+        /// The App's slug.
+        slug: String,
+        /// Where it is installed, or more repositories are added to it.
+        install_url: String,
+    },
+    /// Through a webhook added to each repository, or to a group of them.
+    Webhook {
+        /// The forge's web URL.
+        url: String,
+        /// The events the webhook must send, as the forge names them in
+        /// its settings (`push`, `pull_request`, `merge_request`, …).
+        events: Vec<&'static str>,
+        /// How webhooks are checked, where the forge offers several
+        /// (GitLab: `signing_token`, `secret_token`). Empty where there is
+        /// one way: a secret that signs them.
+        auth: Vec<&'static str>,
+    },
+}
+
+/// A repository an App can see ([`Forge::app_repositories`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppRepo {
+    /// The forge's ID for it.
+    pub id: i64,
+    /// Its `owner/name`.
+    pub full_name: String,
+    /// Where it is cloned from: the URL that adds it as a project.
+    pub clone_url: String,
+    /// Whether it is private.
+    pub private: bool,
+    /// Whether it is archived: read-only, so it never gets new pushes.
+    pub archived: bool,
 }
 
 /// A credential for git over HTTP, for one URL prefix only.

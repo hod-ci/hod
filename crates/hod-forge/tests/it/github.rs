@@ -702,3 +702,183 @@ fn rerunning_one_of_hods_check_runs() {
         }
     );
 }
+
+/// `n` repositories of installation `owner`, from the recorded entry:
+/// `owner/repo-<first>` onward, IDs from `first`; every tenth archived
+/// and every third private.
+fn repository_page(owner: &str, first: i64, n: i64, total: i64) -> Value {
+    let entry: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture("api/installation-repository.json")).unwrap(),
+    )
+    .unwrap();
+    let repositories: Vec<Value> = (first..first + n)
+        .map(|i| {
+            let mut r = entry.clone();
+            r["id"] = i.into();
+            r["name"] = format!("repo-{i:03}").into();
+            r["full_name"] = format!("{owner}/repo-{i:03}").into();
+            r["clone_url"] = format!("https://github.com/{owner}/repo-{i:03}.git").into();
+            r["private"] = (i % 3 == 0).into();
+            r["archived"] = (i % 10 == 0).into();
+            r
+        })
+        .collect();
+    json!({
+        "total_count": total,
+        "repository_selection": "selected",
+        "repositories": repositories,
+    })
+}
+
+/// A fake GitHub with the recorded installations (42 active, 43
+/// suspended), installation 42 seeing 150 repositories over two pages.
+async fn app_with_repositories() -> MockServer {
+    let server = MockServer::start().await;
+    let installations: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture("api/app-installations.json")).unwrap(),
+    )
+    .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/app/installations"))
+        .and(wiremock::matchers::query_param("per_page", "100"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(installations))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/42/access_tokens"))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(token_answer(time::Duration::hours(1))),
+        )
+        .mount(&server)
+        .await;
+    // A suspended installation's tokens are refused: never asked for.
+    Mock::given(method("POST"))
+        .and(path("/app/installations/43/access_tokens"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(0)
+        .mount(&server)
+        .await;
+    for (page, first, n) in [("1", 1, 100), ("2", 101, 50)] {
+        Mock::given(method("GET"))
+            .and(path("/installation/repositories"))
+            .and(wiremock::matchers::query_param("per_page", "100"))
+            .and(wiremock::matchers::query_param("page", page))
+            .and(header("authorization", "Bearer ghs_test"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(repository_page("acme", first, n, 150)),
+            )
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+/// How many requests went to `p`.
+async fn asked(server: &MockServer, p: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == p)
+        .count()
+}
+
+#[tokio::test]
+async fn the_apps_repositories_are_listed_page_by_page() {
+    let server = app_with_repositories().await;
+    let gh = test_github(&server.uri());
+    let repos = gh.app_repositories(false).await.unwrap();
+    assert_eq!(repos.len(), 150);
+    // Sorted by name, with what the recorded entries say.
+    let first = &repos[0];
+    assert_eq!(
+        (first.id, first.full_name.as_str(), first.clone_url.as_str()),
+        (1, "acme/repo-001", "https://github.com/acme/repo-001.git")
+    );
+    let r30 = repos.iter().find(|r| r.id == 30).unwrap();
+    assert!(r30.private && r30.archived);
+    assert!(!repos[0].private && !repos[0].archived);
+    assert_eq!(asked(&server, "/installation/repositories").await, 2);
+
+    // Kept for a minute: no more requests.
+    assert_eq!(gh.app_repositories(false).await.unwrap(), repos);
+    assert_eq!(asked(&server, "/app/installations").await, 1);
+    // Fresh asks again.
+    gh.app_repositories(true).await.unwrap();
+    assert_eq!(asked(&server, "/app/installations").await, 2);
+    assert_eq!(asked(&server, "/installation/repositories").await, 4);
+    // One token, reused.
+    assert_eq!(
+        asked(&server, "/app/installations/42/access_tokens").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_listed_repositorys_installation_is_remembered() {
+    let server = app_with_repositories().await;
+    let gh = test_github(&server.uri());
+    gh.app_repositories(false).await.unwrap();
+    // Its token comes without GET /repos/{owner}/{name}/installation.
+    let token = gh
+        .token(&RepoRef::parse("acme/repo-007").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(token, "ghs_test");
+    assert_eq!(asked(&server, "/repos/acme/repo-007/installation").await, 0);
+}
+
+#[tokio::test]
+async fn an_installation_gone_since_it_was_listed_is_left_out() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app/installations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"id": 42}])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/42/access_tokens"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    assert_eq!(gh.app_repositories(false).await.unwrap(), Vec::new());
+}
+
+#[tokio::test]
+async fn a_refused_list_says_why() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app/installations"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("bad JWT"))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    let e = gh.app_repositories(false).await.unwrap_err();
+    assert!(e.retryable);
+    assert!(
+        e.message
+            .starts_with("listing the GitHub App's installations: 401 Unauthorized: bad JWT"),
+        "{}",
+        e.message
+    );
+}
+
+#[tokio::test]
+async fn the_setup_names_the_app() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"slug": "hod-acme"})))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    assert_eq!(
+        gh.setup().await.unwrap(),
+        hod_forge::ForgeSetup::App {
+            slug: "hod-acme".into(),
+            install_url: "https://github.com/apps/hod-acme/installations/new".into(),
+        }
+    );
+}

@@ -127,3 +127,34 @@ async fn probe_reads_the_version_and_the_tokens_user() {
         ("19.6.2", "hod")
     );
 }
+
+#[tokio::test]
+async fn the_setup_names_the_webhooks_events_and_how_they_are_checked() {
+    use hod_forge::ForgeSetup;
+    async fn setup(secret: Option<&str>, signing: Option<&str>) -> ForgeSetup {
+        GitLab::new("https://gitlab.test", "tok", secret, signing)
+            .unwrap()
+            .setup()
+            .await
+            .unwrap()
+    }
+    // whsec_ and 32 bytes, base64.
+    let signing = "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="; // gitleaks:allow
+    let secret = "0123456789abcdef0123456789abcdef"; // gitleaks:allow
+    assert_eq!(
+        setup(Some(secret), Some(signing)).await,
+        ForgeSetup::Webhook {
+            url: "https://gitlab.test".into(),
+            events: vec!["push", "tag_push", "merge_request"],
+            auth: vec!["signing_token", "secret_token"],
+        }
+    );
+    let ForgeSetup::Webhook { auth, .. } = setup(None, Some(signing)).await else {
+        panic!("not a webhook");
+    };
+    assert_eq!(auth, ["signing_token"]);
+    let ForgeSetup::Webhook { auth, .. } = setup(Some(secret), None).await else {
+        panic!("not a webhook");
+    };
+    assert_eq!(auth, ["secret_token"]);
+}

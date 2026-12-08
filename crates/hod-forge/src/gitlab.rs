@@ -17,9 +17,9 @@ use serde::Deserialize;
 use subtle::ConstantTimeEq;
 
 use crate::{
-    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, HeaderMap, Hook, HookRun,
-    RepoRef, StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256,
-    is_zero_sha, retryable, short_sha, truncate,
+    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, ForgeSetup, HeaderMap, Hook,
+    HookRun, RepoRef, StatusError, StatusState, WebhookError, checked_delivery_id, header,
+    hmac_sha256, is_zero_sha, retryable, short_sha, truncate,
 };
 
 /// GitLab's limit on a commit status's description.
@@ -361,6 +361,22 @@ impl Forge for GitLab {
                 ),
             })
         })
+    }
+
+    fn setup(&self) -> BoxFuture<'_, Result<ForgeSetup, StatusError>> {
+        let mut auth = Vec::new();
+        if self.signing_key.is_some() {
+            auth.push("signing_token");
+        }
+        if self.secret.is_some() {
+            auth.push("secret_token");
+        }
+        let setup = ForgeSetup::Webhook {
+            url: self.url.clone(),
+            events: vec!["push", "tag_push", "merge_request"],
+            auth,
+        };
+        Box::pin(async move { Ok(setup) })
     }
 
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>> {

@@ -12,9 +12,9 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use crate::{
-    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, HeaderMap, Hook, HookRun,
-    RepoRef, StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256,
-    is_zero_sha, retryable, short_sha, truncate,
+    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, ForgeSetup, HeaderMap, Hook,
+    HookRun, RepoRef, StatusError, StatusState, WebhookError, checked_delivery_id, header,
+    hmac_sha256, is_zero_sha, retryable, short_sha, truncate,
 };
 
 /// The longest commit status description Hod sends.
@@ -244,6 +244,15 @@ impl Forge for Forgejo {
                 ),
             })
         })
+    }
+
+    fn setup(&self) -> BoxFuture<'_, Result<ForgeSetup, StatusError>> {
+        let setup = ForgeSetup::Webhook {
+            url: self.url.clone(),
+            events: vec!["push", "pull_request"],
+            auth: Vec::new(),
+        };
+        Box::pin(async move { Ok(setup) })
     }
 
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>> {

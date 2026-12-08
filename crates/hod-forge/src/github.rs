@@ -22,8 +22,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::{
-    BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, GitAuth, HeaderMap, Hook,
-    HookRun, RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError,
+    AppRepo, BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, ForgeSetup, GitAuth,
+    HeaderMap, Hook, HookRun, RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError,
     checked_delivery_id, header, hmac_sha256, is_zero_sha, retryable, truncate,
 };
 
@@ -34,6 +34,12 @@ const INSTALLATION_TTL: Duration = Duration::from_secs(3600);
 /// How long a repository looked up stays known. Lookups without the App
 /// installed are unauthenticated, and GitHub allows 60 of those an hour.
 const REPO_TTL: Duration = Duration::from_secs(600);
+/// How long the list of repositories the App can see is kept
+/// ([`Forge::app_repositories`]).
+const LISTED_TTL: Duration = Duration::from_secs(60);
+/// The most pages of 100 read from one list: 10,000 installations, or
+/// repositories of one installation.
+const MAX_PAGES: u32 = 100;
 /// A token this close to expiring is replaced.
 const TOKEN_MARGIN: time::Duration = time::Duration::minutes(5);
 /// GitHub's limit on a check run's summary, in characters.
@@ -114,6 +120,8 @@ pub struct GitHub {
     repos: Mutex<HashMap<String, (ForgeRepo, Instant)>>,
     /// The App's slug, once `GET /app` has said it (the probe at startup).
     slug: std::sync::OnceLock<String>,
+    /// The repositories the App can see, and when they were listed.
+    listed: tokio::sync::Mutex<Option<(Vec<AppRepo>, Instant)>>,
 }
 
 /// The API URL for a GitHub web URL.
@@ -155,6 +163,7 @@ impl GitHub {
             tokens: Mutex::new(HashMap::new()),
             repos: Mutex::new(HashMap::new()),
             slug: std::sync::OnceLock::new(),
+            listed: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -212,16 +221,131 @@ impl GitHub {
         Ok(app)
     }
 
+    /// The App's slug: from the probe at startup, or `GET /app`.
+    async fn slug(&self) -> Result<String, StatusError> {
+        Ok(match self.slug.get() {
+            Some(s) => s.clone(),
+            None => self.app().await?.slug,
+        })
+    }
+
     /// The page that installs the App, or adds repositories to an
     /// installation: `{github}/apps/{slug}/installations/new`. For an App
     /// already installed on the account, GitHub goes straight to that
     /// installation's settings.
     pub async fn install_page(&self) -> Result<String, StatusError> {
-        let slug = match self.slug.get() {
-            Some(s) => s.clone(),
-            None => self.app().await?.slug,
-        };
-        Ok(format!("{}/apps/{slug}/installations/new", self.url))
+        let slug = self.slug().await?;
+        Ok(self.install_page_of(&slug))
+    }
+
+    fn install_page_of(&self, slug: &str) -> String {
+        format!("{}/apps/{slug}/installations/new", self.url)
+    }
+
+    /// The repositories of every installation of the App: `GET
+    /// /app/installations` with the App's JWT, then `GET
+    /// /installation/repositories` with each installation's token, 100 a
+    /// page. Suspended installations, whose tokens GitHub refuses, and
+    /// installations gone since they were listed are left out. Each
+    /// repository's installation is remembered, as [`GitHub::token`] would
+    /// look it up.
+    async fn list_repositories(&self) -> Result<Vec<AppRepo>, StatusError> {
+        #[derive(Deserialize)]
+        struct Installation {
+            id: u64,
+            #[serde(default)]
+            suspended_at: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Page {
+            #[serde(default)]
+            total_count: usize,
+            repositories: Vec<Listed>,
+        }
+        #[derive(Deserialize)]
+        struct Listed {
+            id: i64,
+            full_name: String,
+            clone_url: String,
+            #[serde(default)]
+            private: bool,
+            #[serde(default)]
+            archived: bool,
+        }
+        let mut installations = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let r = self
+                .request(
+                    reqwest::Method::GET,
+                    &format!("/app/installations?per_page=100&page={page}"),
+                    &self.jwt(),
+                )
+                .send()
+                .await
+                .map_err(|e| network(&self.api, e))?;
+            let got: Vec<Installation> = ok(r, "listing the GitHub App's installations")
+                .await?
+                .json()
+                .await
+                .map_err(|e| bad_answer("a list of installations", e))?;
+            let last = got.len() < 100;
+            installations.extend(got);
+            if last {
+                break;
+            }
+        }
+        let mut repos = Vec::new();
+        for i in installations.iter().filter(|i| i.suspended_at.is_none()) {
+            let Some(token) = self.mint(i.id).await? else {
+                continue;
+            };
+            let mut seen = 0;
+            for page in 1..=MAX_PAGES {
+                let r = self
+                    .request(
+                        reqwest::Method::GET,
+                        &format!("/installation/repositories?per_page=100&page={page}"),
+                        &token,
+                    )
+                    .send()
+                    .await
+                    .map_err(|e| network(&self.api, e))?;
+                let got: Page = ok(
+                    r,
+                    &format!("listing the repositories of installation {}", i.id),
+                )
+                .await?
+                .json()
+                .await
+                .map_err(|e| bad_answer("a list of repositories", e))?;
+                seen += got.repositories.len();
+                let last = got.repositories.len() < 100 || seen >= got.total_count;
+                let now = Instant::now();
+                let mut known = lock(&self.installations);
+                for l in got.repositories {
+                    if let Some(name) = RepoRef::parse(&l.full_name) {
+                        known.insert(name, (i.id, now));
+                    }
+                    repos.push(AppRepo {
+                        id: l.id,
+                        full_name: l.full_name,
+                        clone_url: l.clone_url,
+                        private: l.private,
+                        archived: l.archived,
+                    });
+                }
+                if last {
+                    break;
+                }
+            }
+        }
+        repos.sort_by(|a, b| {
+            a.full_name
+                .to_ascii_lowercase()
+                .cmp(&b.full_name.to_ascii_lowercase())
+        });
+        repos.dedup_by_key(|r| r.id);
+        Ok(repos)
     }
 
     /// Who owns the App (`GET /app`): the GitHub org or user it was
@@ -312,25 +436,24 @@ impl GitHub {
     /// An installation token for `repo`: a cached one, or a new one.
     pub async fn token(&self, repo: &RepoRef) -> Result<String, StatusError> {
         let installation = self.installation(repo).await?;
-        match self.mint(repo, installation).await? {
+        match self.mint(installation).await? {
             Some(token) => Ok(token),
             // Uninstalled (and maybe installed again, with a new ID) since it
             // was looked up: look it up again, once.
             None => {
                 let installation = self.installation(repo).await?;
-                self.mint(repo, installation)
-                    .await?
-                    .ok_or_else(|| StatusError {
-                        retryable: true,
-                        message: format!("the GitHub App's installation on {repo} is gone"),
-                    })
+                self.mint(installation).await?.ok_or_else(|| StatusError {
+                    retryable: true,
+                    message: format!("the GitHub App's installation on {repo} is gone"),
+                })
             }
         }
     }
 
     /// A token for `installation`: a cached one, or a new one. `None` if
-    /// the installation is gone; `repo`'s cached installation is forgotten.
-    async fn mint(&self, repo: &RepoRef, installation: u64) -> Result<Option<String>, StatusError> {
+    /// the installation is gone; the repositories remembered as its are
+    /// forgotten.
+    async fn mint(&self, installation: u64) -> Result<Option<String>, StatusError> {
         if let Some(t) = lock(&self.tokens).get(&installation)
             && t.expires_at - TOKEN_MARGIN > OffsetDateTime::now_utc()
         {
@@ -351,7 +474,7 @@ impl GitHub {
             .await
             .map_err(|e| network(&self.api, e))?;
         if r.status() == reqwest::StatusCode::NOT_FOUND {
-            lock(&self.installations).remove(repo);
+            lock(&self.installations).retain(|_, (id, _)| *id != installation);
             lock(&self.tokens).remove(&installation);
             return Ok(None);
         }
@@ -720,6 +843,36 @@ impl Forge for GitHub {
 
     fn install_url(&self) -> BoxFuture<'_, Result<Option<String>, StatusError>> {
         Box::pin(async move { self.install_page().await.map(Some) })
+    }
+
+    fn setup(&self) -> BoxFuture<'_, Result<ForgeSetup, StatusError>> {
+        Box::pin(async move {
+            let slug = self.slug().await?;
+            Ok(ForgeSetup::App {
+                install_url: self.install_page_of(&slug),
+                slug,
+            })
+        })
+    }
+
+    /// Kept for [`LISTED_TTL`]: a list costs a request per installation
+    /// and per 100 repositories. One list is made at a time, so a burst
+    /// of requests waits for it instead of asking GitHub again.
+    fn app_repositories(&self, fresh: bool) -> BoxFuture<'_, Result<Vec<AppRepo>, StatusError>> {
+        Box::pin(async move {
+            let asked = Instant::now();
+            let mut listed = self.listed.lock().await;
+            if let Some((repos, at)) = &*listed
+                // Listed while this request waited for the lock counts as
+                // fresh.
+                && (*at >= asked || (!fresh && at.elapsed() < LISTED_TTL))
+            {
+                return Ok(repos.clone());
+            }
+            let repos = self.list_repositories().await?;
+            *listed = Some((repos.clone(), Instant::now()));
+            Ok(repos)
+        })
     }
 }
 
