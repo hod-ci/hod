@@ -220,6 +220,7 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 
 ## 10. Not yet
 
+- Projects before their first run, an "Add repository" dialog, and projects from GitHub's `installation` events: [connect-repository.md](connect-repository.md) (decided 2026-12-08, not built).
 - A Bitbucket adapter.
 - Webhooks created by Hod, per-repository webhook secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
 - One GitHub webhook URL for every org (KIL-45, section 8).

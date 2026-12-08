@@ -1,0 +1,217 @@
+# Connect a Repository
+
+Going from "I want Hod to build this repository" to a first deploy without guesswork: an "Add repository" entry point in the UI and the CLI, projects that exist before their first run, and a project page that says what is left to do. Decided 2026-12-08 (KIL-272, with KIL-273, KIL-274 and KIL-275); **not built**. Section 10 says how to build it.
+
+---
+
+## Summary
+
+1. **Projects can be created before their first run,** with `POST /orgs/{org}/projects` and `hod project add <repo-url>`. Every path that creates a project goes through `Store::ensure_project`, so a project made by hand, by a webhook or by a first run is the same project ([ADR-0023](adr/0023-repository-identity.md)).
+2. **"Add repository" lists what the GitHub App can see.** Each repository that isn't a project yet gets an Add button. If one is missing, a link to GitHub lets you add it to the App.
+3. **Webhooks create projects only for repositories that were picked one by one.** Ticking a repository on GitHub (`repository_selection: selected`) creates its project. Installing on "All repositories" creates none: the picker covers that.
+4. **A repository removed from the App leaves a "Not connected" project,** with its history, secrets and schedules kept. Adding the repository back reconnects it.
+5. **One CLI command for every forge:** `hod project add <repo-url>`. On GitHub it opens the App's install page when the App can't see the repository. On GitLab and Forgejo it prints the webhook to add.
+6. **New projects are private.** The picker has a "Public" checkbox, and the CLI has `--public`.
+7. **A project with no runs shows a checklist:** a pipeline file to start from, how to store secrets, a warning when no runner takes pull request jobs, and a live "Waiting for the first run".
+8. **A job that fails for a missing secret says how to set it.**
+
+---
+
+## 1. Why
+
+On 2026-12-07, connecting hod-ci/website to app.hod.sh took guesswork:
+
+1. **The App's install link is printed once,** by `hod github setup`. Neither the UI nor the docs show it again. You have to find the App's installation in GitHub's org settings.
+2. **Hod doesn't notice when a repository is added to the App.** The project appears only with its first run.
+3. **Secrets can't be stored before the first run,** because the secrets API needs an existing project (`auth/caller.rs`, `Caller::project` answers 404). So the first push of a pipeline with a deploy job fails with reason `secret`.
+
+## 2. Prior art
+
+| Service | Connecting the forge | Turning a repository into a project |
+|---|---|---|
+| Vercel, Netlify | A GitHub App, installed once per account | An "Import" list of the repositories the App can see, one click each. A missing repository gets an "Adjust GitHub App permissions" link. Vercel's support page for "repository not found" is almost all about this gap |
+| CircleCI (GitHub App) | The first "Create project" asks you to install the App | You pick a repository; more are added from the same page |
+| Woodpecker | OAuth; Woodpecker creates a webhook per repository | "New repository" lists the forge's repositories, activated with a click |
+| Buildkite | Settings → Repository Providers, where you pick repositories on GitHub | "New pipeline" with the repository's URL; a webhook is created on request |
+
+None of them create a project when the App is installed. Choosing repositories on GitHub only gives the App access; a project is an explicit step in the CI's own UI. With "All repositories", creating a project for each would give a 200-repository GitHub org 200 projects, archived repositories and forks included.
+
+## 3. Creating a project
+
+`POST /orgs/{org}/projects` with `{ "repo_url": "...", "public": false }`:
+
+- **Org admins only,** through a new `Action::ProjectCreate`. Recorded in the audit log as `project.create`.
+- **The repository is looked up as a run's is:** `trigger::resolve` asks the forge (`Forge::repository`), and `Store::ensure_project` finds or creates the project. A repository on no forge is found by its URL key, as today.
+- **Running it twice is safe.** An existing project is returned with `created: false`, and its `public` setting is left as it is.
+- **A GitHub repository the App can't see** is refused with `422`, and the error carries the App's install link (section 5).
+- The OpenAPI description of projects ("created on the first run for its repository URL") changes to say both.
+
+The CLI gets a `project` noun, next to `schedule` and `secret` in `crates/hod/src/main.rs`:
+
+```
+hod project add <repo-url> [--public]
+hod project list
+```
+
+`hod project add` prints the project's URL and what is left to do:
+
+```
+$ hod project add https://github.com/hod-ci/website
+Created project website: https://app.hod.sh/hod-ci/website
+Next: store its secrets (hod secret set NAME --project website), then push .hod/pipeline.yaml.
+
+$ hod project add https://github.com/hod-ci/other
+The Hod GitHub App can't see hod-ci/other. Add it to the App's repositories:
+  https://github.com/apps/hod-ci/installations/new
+Then run this command again.
+
+$ hod project add https://forge.example.com/acme/app
+Created project app: https://hod.example.com/acme/app
+Next: add a webhook to acme/app on Forgejo:
+  URL     https://hod.example.com/api/v1/orgs/acme/webhooks/forgejo
+  Events  push, pull request
+  Secret  HOD_FORGEJO_WEBHOOK_SECRET from the server's config
+```
+
+On GitHub it opens the link in the browser too, with the `open_browser` that `hod github setup` uses.
+
+## 4. Forges, for the UI
+
+`GET /orgs/{org}/forges` says which forges the server has, so the UI can offer the right next step. Org admins only.
+
+| Forge | Fields |
+|---|---|
+| GitHub | `app_slug`, `install_url` (`{github}/apps/{slug}/installations/new`), `webhook_url` |
+| GitLab | `url`, `webhook_url`, `events`, `auth` (`signing_token`, `secret_token` or both) |
+| Forgejo | `url`, `webhook_url`, `events` |
+
+The server already learns the App's slug from `GET /app` at startup (`hod-forge/src/github.rs`). `ServerInfo` stays as it is.
+
+## 5. "Add repository" in the UI
+
+**Where:**
+- a button in the org page's header (`OrgHeader`), for org admins;
+- in the org page's "No projects yet" empty state;
+- as a ⌘K action (`ui/src/palette/Palette.tsx`).
+
+It opens a dialog on the org page, at `/{org}?add`. It is a query parameter, not a route like `/{org}/new`, because an org's routes share their level with project names.
+
+**GitHub.** `GET /orgs/{org}/forges/github/repositories` lists the repositories of every installation of the App:
+- `GET /app/installations` with the App's JWT, then `GET /installation/repositories` (100 a page) with each installation's token;
+- `mint` in `hod-forge/src/github.rs` takes an installation ID instead of a repository;
+- the list is kept for a minute, and the dialog has a refresh button;
+- each entry is `{ id, full_name, private, archived, project }`, where `project` is the name of the project it already is, if any.
+
+The dialog:
+
+```
+Add repository                                           [↻]
+
+  hod-ci/hod              Project hod
+  hod-ci/website          Project website
+  hod-ci/registry                                  [ Add ]
+  hod-ci/infra   private                           [ Add ]
+
+  [ ] Public: anyone can read its runs and logs
+
+  Not listed? Choose repositories on GitHub ↗
+```
+
+Archived repositories are left out. "Choose repositories on GitHub" opens `install_url`: GitHub shows the accounts it can install on, with "Configure" on those that have the App already.
+
+**The trip back.** `hod github setup`'s manifest sets:
+- `setup_url` to `<HOD_PUBLIC_URL>/<org>?add=github`;
+- `setup_on_update` to `true`, so GitHub sends people back after they *add* repositories, not only after a first install.
+
+The dialog ignores the `installation_id` GitHub appends, since anyone can forge it, and loads its list again. If section 7's webhook got there first, the repository is already a project. Existing Apps (app.hod.sh's) set both in the App's settings on GitHub: the docs page says how.
+
+**GitLab and Forgejo.** The dialog shows the webhook to add, from `GET /orgs/{org}/forges`, each value with a copy button, and the `hod project add` command. Projects still appear with their first push; `hod project add` creates one earlier, for its secrets.
+
+A dialog with nothing configured says so, and links to the docs' forge pages.
+
+## 6. What the org page shows
+
+- A project that is **Not connected** (section 7) keeps its card. A badge says "Not connected", and its tooltip gives the reason ("The GitHub App can't see hod-ci/infra").
+- The project's page says the same above its runs, with a link to `install_url`.
+
+## 7. Projects from GitHub webhooks
+
+GitHub sends `installation` and `installation_repositories` to every App, whatever events it subscribes to. Today `parse` (`hod-forge/src/github.rs`) ignores them, with "need nothing from Hod". It now returns a new hook:
+
+```rust
+Hook::Repositories {
+    added: Vec<RepoId>,      // ID and owner/name
+    removed: Vec<RepoId>,
+    selection: Selection,    // All or Selected
+}
+```
+
+`process` (`hod-server/src/forges.rs`) handles it:
+
+| Event | Hod does |
+|---|---|
+| `installation` `created`, `selected` | A project for each repository |
+| `installation` `created`, `all` | Nothing: the picker lists them |
+| `installation_repositories` `added`, `selected` | A project for each repository added |
+| `installation_repositories` `added`, `all` | Reconnects any of the repositories that were Not connected; creates nothing |
+| `installation_repositories` `removed` | Its projects become Not connected |
+| `installation` `deleted`, `suspend` | Every project of its repositories becomes Not connected |
+| `installation` `unsuspend` | Reconnects them |
+| `installation` `new_permissions_accepted` | Ignored, with the reason |
+
+- **The payload's repositories are short:** ID, name, `full_name` and `private`, with no clone URL or default branch. Each one is looked up by its ID (`Forge::repository`) before `ensure_project`. A lookup that fails fails the delivery, which GitHub's "Redeliver" can try again.
+- **Not connected** is a new column, `projects.disconnected_at`, and `connected` on the API's projects. It is information, not a lock:
+  - a project keeps its runs, secrets, schedules and caches;
+  - a schedule or manual run still works where the forge lets Hod read the repository: a public GitHub repository is read without the App (ADR-0023).
+  - Any event or lookup through the App clears it again, as does adding the repository back.
+- **Edge cases:**
+  - Changing "All repositories" to a selection sends `removed` with an empty list (GitHub's docs). Hod changes nothing then; the repositories left out stop sending events, and their projects become Not connected only when GitHub names them.
+  - When a member who isn't an owner asks to install the App, GitHub sends nothing until an owner approves.
+
+## 8. A project with no runs
+
+A project's page with no runs shows a checklist instead of "No runs yet" (`ui/src/components/RunsBrowser.tsx`):
+
+1. **Add `.hod/pipeline.yaml`** with a starter to copy: a `check` job on every push and pull request, and a `deploy` job limited to `main` that takes one secret. It links to the docs' first-pipeline page.
+2. **Store its secrets:** `hod secret set NAME --project <name>`, with a copy button. The UI has no secrets form yet.
+3. **Runners:** when no runner that takes unprotected jobs is online, a warning: "Pull requests will wait: no online runner takes unprotected jobs." It comes from `GET /orgs/{org}/runners` (`trust`, `status`), and shows only to people who can list runners.
+4. **Push.** "Waiting for the first run…" turns into the run when it starts, over the org's event stream.
+
+## 9. Smaller pieces
+
+**The `secret` failure** (`hod-server/src/runners/secrets.rs`) adds the command: "secret DEPLOY_TOKEN isn't set for project website or org-wide. Set it with `hod secret set DEPLOY_TOKEN --project website`."
+
+**KIL-166.** A stream on `Topic::Projects` (`hod-server/src/events.rs`), used by people who can't see every project, works out its set of projects once, when it opens. Projects created after that never reach it. With projects now created by webhooks and the dialog, pages are open when that happens more often. The server sends a project-created event to the org, and each stream works out its set again when it gets one. The UI's org page fetches the project list again on the same event.
+
+## 10. Building it
+
+Four stages, each in its own worktree, reviewed with `/code-review --fix` and then merged with `wt merge`:
+
+| Stage | Linear | What | Docs it updates |
+|---|---|---|---|
+| **S1. Projects before runs** | KIL-274 (part) | `POST /orgs/{org}/projects`, `Action::ProjectCreate`, `hod project add` and `hod project list`, the `secret` failure hint | OpenAPI; forges.md §1 ("Projects are created on the first run"); docs.hod.sh CLI reference |
+| **S2. "Add repository"** | KIL-273 | `GET /orgs/{org}/forges`, the GitHub repository list (installations, `mint` by installation ID), the dialog, the ⌘K action, `setup_url` and `setup_on_update` in the manifest, KIL-166 | forges.md §8 (setup); docs.hod.sh `docs/content/self-hosting/forges/github.md` |
+| **S3. Webhooks and Not connected** | KIL-274 (rest) | `Hook::Repositories`, the table in section 7, `projects.disconnected_at`, the badge | forges.md §8 (the payload table: `installation` is no longer ignored), §10 |
+| **S4. Checklist and docs** | KIL-275 | Section 8's checklist; the docs page "Connect a repository", linked from the GitHub, GitLab and Forgejo pages and from start/first-pipeline | the new page; its worked example: a static site with a check job and a deploy job limited to `main` |
+
+S4's checklist needs only S1, so it can be built beside S3.
+
+**Tests:**
+- S1: the endpoint against the fake forge, covering a new project, an existing one, a URL with no forge, and a GitHub repository the App can't see; an end-to-end check that `hod secret set` works right after `hod project add`.
+- S2: the repository list against recorded `GET /app/installations` and `GET /installation/repositories` answers, paged.
+- S3: recorded `installation` and `installation_repositories` payloads in hod-forge's `recorded` test, plus each row of section 7's table in the server.
+- S2 and S4: Playwright for the dialog and the checklist.
+
+## 11. Rejected
+
+- **Projects from webhooks only** (KIL-274 as first written). It floods an org that installs on "All repositories", and does nothing for GitLab and Forgejo.
+- **`hod github install`** (KIL-273 as first written). It would only print a link, which `hod project add` prints when it is needed.
+- **Projects public when their repository is.** Making logs readable by anyone stays a choice someone makes.
+- **A `/{org}/new` route.** It would clash with a project named `new`.
+
+## 12. Open
+
+- Check against the real App that `/apps/<slug>/installations/new` shows "Configure" for an account that has the App already, and that it adds repositories to that installation.
+- GitHub appends `setup_action` (`install` or `update`) to the setup URL, but its docs don't list it. Hod doesn't rely on it.
+- GitHub Enterprise Server is untested, as for the rest of the App.
+- Webhooks that Hod creates on GitLab and Forgejo (forges.md §10) would give them the same one-click flow. Forgejo's org webhooks send a `repository` event when a repository is created, which could later create projects the way section 7 does.
