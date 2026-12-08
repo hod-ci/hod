@@ -214,6 +214,8 @@ pub(super) async fn receive_webhook(
         }
         // Checked against the run when it is processed.
         Hook::Rerun(_) => {}
+        // Looked up on the forge when it is processed.
+        Hook::Repositories(_) => {}
         Hook::Run(r) => {
             if forge.repo_for_url(&r.repo.clone_url).is_none() {
                 return Err(ApiError::bad_request(format!(

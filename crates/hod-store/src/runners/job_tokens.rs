@@ -112,7 +112,7 @@ impl Store {
         Ok(sqlx::query_as!(
             crate::Project,
             r#"SELECT p.id, p.name, p.repo_url, p.default_branch, p.public, p.forge,
-                      p.forge_repo_id, p.forge_repo
+                      p.forge_repo_id, p.forge_repo, p.disconnected_at, p.disconnected_reason
                FROM jobs j
                JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
                JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id

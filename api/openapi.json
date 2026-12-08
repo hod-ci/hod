@@ -9078,9 +9078,28 @@
           "default_branch"
         ],
         "properties": {
+          "connected": {
+            "type": "boolean",
+            "description": "Whether its forge's App can see its repository, as far as Hod\nknows. A project that isn't, Not connected, keeps its runs, secrets\nand schedules, and is connected again by any event or lookup\nthrough the App."
+          },
           "default_branch": {
             "type": "string",
             "description": "The repository's default branch."
+          },
+          "disconnected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became Not connected."
+          },
+          "disconnected_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is Not connected, such as \"removed from the GitHub App's\nrepositories\"."
           },
           "forge": {
             "oneOf": [

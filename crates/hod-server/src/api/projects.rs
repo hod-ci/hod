@@ -58,15 +58,19 @@ pub(super) async fn create_project(
         }
         Err(e) => return Err(lookup_error(e)),
     };
-    let default_branch = trigger::default_branch(&app, &repo)
+    let (mut project, created) = trigger::add_project(&app, org_id, &repo, req.public)
         .await
         .map_err(lookup_error)?;
-    let name = trigger::project_name(&repo.name);
-    let (project, created) = app
-        .store
-        .ensure_project_as(org_id, repo.identity(), &name, &default_branch, req.public)
-        .await
-        .map_err(|e| lookup_error(trigger::project_error(e)))?;
+    // Looked up through the GitHub App: connected again if it was Not
+    // connected (design/connect-repository.md, section 7).
+    if project.disconnected_at.is_some() {
+        trigger::reconnect_if_seen(&app, org_id, &project, &repo)
+            .await
+            .map_err(lookup_error)?;
+        if let Some(p) = app.store.project(org_id, &project.name).await? {
+            project = p;
+        }
+    }
     if created {
         tracing::info!(project = %project.name, repo = %repo.repo_url, "project added");
         caller

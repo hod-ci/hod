@@ -44,6 +44,22 @@ fn summary(name: &str, hook: &Hook) -> String {
     match hook {
         Hook::Ignore(why) => format!("{name}: ignored: {why}"),
         Hook::Discard(why) => format!("{name}: discarded: {why}"),
+        Hook::Repositories(r) => {
+            let names = |v: &[hod_forge::RepoId]| {
+                v.iter()
+                    .map(|r| format!("{}#{}", r.name, r.id))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            format!(
+                "{name}: repositories {:?} on {} ({:?}) added=[{}] removed=[{}]",
+                r.action,
+                r.account,
+                r.selection,
+                names(&r.added),
+                names(&r.removed)
+            )
+        }
         Hook::Rerun(r) => match &r.target {
             RerunTarget::Job { run, job } => {
                 format!(
@@ -190,13 +206,20 @@ fn github_example_payloads() {
         }
         lines.push(summary(&name, &hook));
     }
-    assert_eq!(lines.len(), 14, "every example payload: {lines:#?}");
+    assert_eq!(lines.len(), 21, "every example payload: {lines:#?}");
     insta::assert_snapshot!(lines.join("\n"), @r#"
     check-run-completed: discarded: check run action "completed" needs nothing from Hod
     check-run-rerequested: ignored: check run "randscape" isn't one of Hod's jobs
     check-suite-requested: discarded: check suite action "requested" needs nothing from Hod
     check-suite-rerequested: rerun Codertocat/Hello-World#186853002 failed jobs @ec26c3e
-    installation-created: ignored: installation events need nothing from Hod: it finds installations when it needs them
+    installation-created: repositories Installed on Codertocat (Selected) added=[Codertocat/Hello-World#186853002] removed=[]
+    installation-deleted: repositories Uninstalled on octocat (Selected) added=[] removed=[octocat/Hello-World#1296269]
+    installation-new-permissions-accepted: ignored: installation new_permissions_accepted: the App's new permissions need nothing from Hod
+    installation-repositories-added: repositories Changed on Codertocat (Selected) added=[Codertocat/Space#186853007] removed=[]
+    installation-repositories-all-to-selected: repositories Changed on octocat (Selected) added=[] removed=[]
+    installation-repositories-removed: repositories Changed on octocat (Selected) added=[] removed=[octocat/Hello-World#1296269]
+    installation-suspend: repositories Suspended on Codertocat (All) added=[] removed=[]
+    installation-unsuspend: repositories Unsuspended on Codertocat (All) added=[] removed=[]
     ping: ignored: ping: the webhook reaches Hod
     pull-request-closed: ignored: pull request action "closed" doesn't start runs
     pull-request-labeled: ignored: pull request action "labeled" doesn't start runs

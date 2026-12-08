@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects\n               SET disconnected_at = NULL, disconnected_reason = NULL\n               WHERE org_id = $1 AND forge = $2 AND disconnected_at IS NOT NULL\n                 AND (forge_repo_id = ANY($3)\n                      OR (lower(split_part(forge_repo, '/', 1)) = lower($4::text)\n                          AND disconnected_reason = $5::text))\n               RETURNING name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8Array",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "709ff5cc3cf038ba59ca143903347aa15ab53eb7bdb8e0ae2e66ea84e772d79d"
+}

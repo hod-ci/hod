@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo\n             FROM projects\n             WHERE org_id = $1 AND repo_key = $2 AND ($3 OR forge IS NULL)",
+  "query": "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,\n                    disconnected_at, disconnected_reason\n             FROM projects\n             WHERE org_id = $1 AND name = $2",
   "describe": {
     "columns": [
       {
@@ -90,13 +90,34 @@
             "name": "forge_repo"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "disconnected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "disconnected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "disconnected_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "disconnected_reason"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Text",
-        "Bool"
+        "Text"
       ]
     },
     "nullable": [
@@ -107,8 +128,10 @@
       false,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "db64a3369104ca582900955f97781ecce4a5d7af29a777b7acf5d701fadc2a64"
+  "hash": "bf429726ee2921ce78f8655401f3d3ec52cd58c6192a906b19c42584c5e4a2c1"
 }

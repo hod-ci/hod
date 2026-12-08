@@ -23,9 +23,9 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::{
     AppRepo, AppRepos, BoxFuture, CommitStatus, DiffBase, FailedInstallation, Forge, ForgeInfo,
-    ForgeRepo, ForgeSetup, GitAuth, HeaderMap, Hook, HookRun, RepoRef, Rerun, RerunTarget,
-    StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256, is_zero_sha,
-    retryable, truncate,
+    ForgeRepo, ForgeSetup, GitAuth, HeaderMap, Hook, HookRun, RepoId, RepoRef, Repositories,
+    RepositoriesAction, Rerun, RerunTarget, Selection, StatusError, StatusState, WebhookError,
+    checked_delivery_id, header, hmac_sha256, is_zero_sha, retryable, truncate,
 };
 
 /// The REST API version Hod is written against.
@@ -761,9 +761,10 @@ impl Forge for GitHub {
             "check_run" => convert_check_run(serde_json::from_slice(body).map_err(invalid)?),
             "check_suite" => convert_check_suite(serde_json::from_slice(body).map_err(invalid)?),
             "ping" => Ok(Hook::Ignore("ping: the webhook reaches Hod".into())),
-            "installation" | "installation_repositories" => Ok(Hook::Ignore(format!(
-                "{event} events need nothing from Hod: it finds installations when it needs them"
-            ))),
+            "installation" => convert_installation(serde_json::from_slice(body).map_err(invalid)?),
+            "installation_repositories" => {
+                convert_installation_repositories(serde_json::from_slice(body).map_err(invalid)?)
+            }
             other => Ok(Hook::Ignore(format!("{other} events don't start runs"))),
         }
     }
@@ -833,6 +834,26 @@ impl Forge for GitHub {
 
     fn proxies_git(&self) -> bool {
         true
+    }
+
+    fn forget(&self, repos: &[RepoRef], account: Option<&str>) {
+        let gone = |r: &RepoRef| {
+            repos.contains(r) || account.is_some_and(|a| r.owner.eq_ignore_ascii_case(a))
+        };
+        let mut lost = Vec::new();
+        lock(&self.installations).retain(|r, (id, _)| {
+            let keep = !gone(r);
+            if !keep && account.is_some() {
+                lost.push(*id);
+            }
+            keep
+        });
+        // An uninstalled or suspended installation's token is refused now.
+        lock(&self.tokens).retain(|id, _| !lost.contains(id));
+        lock(&self.repos).retain(|_, (r, _)| !gone(&r.name));
+        if let Ok(mut listed) = self.listed.try_lock() {
+            *listed = None;
+        }
     }
 
     fn identity_issuer(&self) -> Option<&str> {
@@ -998,11 +1019,11 @@ struct Branch {
     git_ref: String,
     sha: String,
     /// Null when the head's repository (a fork) was deleted.
-    repo: Option<RepoId>,
+    repo: Option<HeadRepo>,
 }
 
 #[derive(Deserialize)]
-struct RepoId {
+struct HeadRepo {
     id: i64,
 }
 
@@ -1218,6 +1239,114 @@ fn convert_check_suite(p: CheckSuitePayload) -> Result<Hook, WebhookError> {
         target: RerunTarget::Commit {
             sha: p.check_suite.head_sha,
         },
+    }))
+}
+
+#[derive(Deserialize)]
+struct InstallationPayload {
+    action: String,
+    installation: PayloadInstallation,
+    /// Missing for `suspend` and `unsuspend`.
+    #[serde(default)]
+    repositories: Vec<ShortRepo>,
+}
+
+#[derive(Deserialize)]
+struct InstallationRepositoriesPayload {
+    action: String,
+    installation: PayloadInstallation,
+    repository_selection: String,
+    #[serde(default)]
+    repositories_added: Vec<ShortRepo>,
+    #[serde(default)]
+    repositories_removed: Vec<ShortRepo>,
+}
+
+#[derive(Deserialize)]
+struct PayloadInstallation {
+    account: User,
+    #[serde(default)]
+    repository_selection: String,
+}
+
+/// A repository as installation events name it: `id`, `node_id`, `name`,
+/// `full_name` and `private`, no more.
+#[derive(Deserialize)]
+struct ShortRepo {
+    id: i64,
+    full_name: String,
+}
+
+fn selection(s: &str) -> Selection {
+    // Anything but "all" picks repositories one by one: the case that
+    // creates projects only for the ones named.
+    if s == "all" {
+        Selection::All
+    } else {
+        Selection::Selected
+    }
+}
+
+fn repo_ids(repos: Vec<ShortRepo>) -> Result<Vec<RepoId>, WebhookError> {
+    repos
+        .into_iter()
+        .map(|r| {
+            let name = RepoRef::parse(&r.full_name).ok_or_else(|| {
+                WebhookError::Invalid(format!("repository name {:?}", r.full_name))
+            })?;
+            Ok(RepoId { id: r.id, name })
+        })
+        .collect()
+}
+
+fn convert_installation(p: InstallationPayload) -> Result<Hook, WebhookError> {
+    let (action, gained) = match p.action.as_str() {
+        "created" => (RepositoriesAction::Installed, true),
+        "unsuspend" => (RepositoriesAction::Unsuspended, true),
+        "deleted" => (RepositoriesAction::Uninstalled, false),
+        "suspend" => (RepositoriesAction::Suspended, false),
+        "new_permissions_accepted" => {
+            return Ok(Hook::Ignore(
+                "installation new_permissions_accepted: the App's new permissions need nothing from Hod"
+                    .into(),
+            ));
+        }
+        other => {
+            return Ok(Hook::Ignore(format!(
+                "installation action {other:?} needs nothing from Hod"
+            )));
+        }
+    };
+    let repos = repo_ids(p.repositories)?;
+    let (added, removed) = if gained {
+        (repos, Vec::new())
+    } else {
+        (Vec::new(), repos)
+    };
+    Ok(Hook::Repositories(Repositories {
+        action,
+        account: p.installation.account.login,
+        added,
+        removed,
+        selection: selection(&p.installation.repository_selection),
+    }))
+}
+
+fn convert_installation_repositories(
+    p: InstallationRepositoriesPayload,
+) -> Result<Hook, WebhookError> {
+    if !matches!(p.action.as_str(), "added" | "removed") {
+        return Ok(Hook::Ignore(format!(
+            "installation_repositories action {:?} needs nothing from Hod",
+            p.action
+        )));
+    }
+    Ok(Hook::Repositories(Repositories {
+        action: RepositoriesAction::Changed,
+        account: p.installation.account.login,
+        added: repo_ids(p.repositories_added)?,
+        removed: repo_ids(p.repositories_removed)?,
+        selection: selection(&p.repository_selection),
     }))
 }
 

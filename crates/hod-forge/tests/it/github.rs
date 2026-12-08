@@ -938,3 +938,42 @@ async fn the_setup_names_the_app() {
         }
     );
 }
+
+#[test]
+fn installation_events_name_their_repositories() {
+    let mut p = payload("installation-repositories-added");
+    p["repository_selection"] = "all".into();
+    let Hook::Repositories(r) = parse("installation_repositories", &p) else {
+        panic!("not repositories")
+    };
+    assert_eq!(r.selection, hod_forge::Selection::All);
+    assert_eq!(r.added[0].name.to_string(), "Codertocat/Space");
+    // Other actions need nothing.
+    p["action"] = "renamed".into();
+    assert!(ignored(parse("installation_repositories", &p)).contains("renamed"));
+    let mut p = payload("installation-created");
+    p["action"] = "transferred".into();
+    assert!(ignored(parse("installation", &p)).contains("transferred"));
+}
+
+#[tokio::test]
+async fn a_lost_repository_is_looked_up_again() {
+    let server = app_with_repositories().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/repo-007/installation"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    gh.app_repositories(false).await.unwrap();
+    let repo = RepoRef::parse("acme/repo-007").unwrap();
+    gh.token(&repo).await.unwrap();
+    // GitHub said the App lost it: its installation is asked for again.
+    gh.forget(std::slice::from_ref(&repo), None);
+    assert!(gh.token(&repo).await.is_err());
+    assert_eq!(asked(&server, "/repos/acme/repo-007/installation").await, 1);
+    // An uninstalled account: all its repositories, and the listed ones.
+    gh.forget(&[], Some("ACME"));
+    let other = RepoRef::parse("acme/repo-008").unwrap();
+    assert!(gh.token(&other).await.is_err());
+}

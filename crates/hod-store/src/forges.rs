@@ -438,8 +438,9 @@ impl Store {
         }))
     }
 
-    /// Ends a pending delivery as `Ignored` or `Failed`. Returns whether it
-    /// was still pending.
+    /// Ends a pending delivery as `Ignored` or `Failed`, or `Done` without a
+    /// run (one that changed projects). Returns whether it was still
+    /// pending.
     pub async fn end_delivery(
         &self,
         org: OrgId,
@@ -449,7 +450,7 @@ impl Store {
     ) -> Result<bool> {
         assert!(matches!(
             status,
-            DeliveryStatus::Ignored | DeliveryStatus::Failed
+            DeliveryStatus::Done | DeliveryStatus::Ignored | DeliveryStatus::Failed
         ));
         Ok(sqlx::query!(
             r#"UPDATE webhook_deliveries SET status = $3, reason = $4, finished_at = hod_now()

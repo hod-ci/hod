@@ -296,10 +296,11 @@ pub async fn trigger(
 
 /// The git client for a repository: with the forge's credential if it is
 /// on one, else guarded. The error says why there is no credential.
+/// Also whether it has the forge's credential.
 async fn fetcher(
     app: &App,
     on_forge: Option<(&Arc<dyn Forge>, &RepoRef)>,
-) -> Result<git::Git, String> {
+) -> Result<(git::Git, bool), String> {
     let auth = match on_forge {
         Some((f, repo)) => f
             .git_auth(repo)
@@ -310,7 +311,11 @@ async fn fetcher(
     // A URL not on a configured forge came from an org member: only public
     // addresses, unless the admin allows more.
     let egress = on_forge.is_none().then(|| app.egress.clone());
-    Ok(app.git.clone().with_auth(auth).guarded(egress))
+    let credentialed = auth.is_some();
+    Ok((
+        app.git.clone().with_auth(auth).guarded(egress),
+        credentialed,
+    ))
 }
 
 /// The default branch of `repo`, from its forge if the forge said, else
@@ -326,8 +331,54 @@ pub async fn default_branch(app: &App, repo: &Resolved) -> Result<String, Error>
     Ok(fetcher(app, on_forge)
         .await
         .map_err(Error::Fetch)?
+        .0
         .default_branch(&repo.repo_url)
         .await?)
+}
+
+/// The project of `repo`, made before its first run if it has none: what
+/// `POST /orgs/{org}/projects` and a GitHub App's installation events do
+/// (design/connect-repository.md, sections 3 and 7). A new project is
+/// `public` or not; an existing one keeps its setting. Returns whether this
+/// made it.
+pub async fn add_project(
+    app: &App,
+    org: OrgId,
+    repo: &Resolved,
+    public: bool,
+) -> Result<(hod_store::Project, bool), Error> {
+    let default_branch = default_branch(app, repo).await?;
+    let name = project_name(&repo.name);
+    app.store
+        .ensure_project_as(org, repo.identity(), &name, &default_branch, public)
+        .await
+        .map_err(project_error)
+}
+
+/// Connects `project` again if it is Not connected and its forge's App
+/// can see its repository now: a lookup through the App.
+pub async fn reconnect_if_seen(
+    app: &App,
+    org: OrgId,
+    project: &hod_store::Project,
+    repo: &Resolved,
+) -> Result<(), Error> {
+    let (Some(_), Some((forge, r))) = (project.disconnected_at, &repo.forge) else {
+        return Ok(());
+    };
+    let seen = forge
+        .git_auth(&r.name)
+        .await
+        .map_err(|e| Error::Fetch(format!("checking the App's access to {}: {e}", r.name)))?
+        .is_some();
+    if seen {
+        app.store
+            .reconnect_projects(org, forge.kind(), &[r.id], None)
+            .await
+            .map_err(|e| Error::Internal(hod_api::Chain(&e).to_string()))?;
+        tracing::info!(project = %project.name, "the forge's App sees the project's repository again");
+    }
+    Ok(())
 }
 
 /// Fetches, compiles and checks the pipeline for `src`, then plans the run.
@@ -341,9 +392,8 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         ));
     }
     let on_forge = src.repo.forge.as_ref().map(|(f, r)| (f, &r.name));
-    let fetched = fetcher(app, on_forge)
-        .await
-        .map_err(Error::Fetch)?
+    let (git, credentialed) = fetcher(app, on_forge).await.map_err(Error::Fetch)?;
+    let fetched = git
         .fetch(&git::Request {
             repo_url: &src.repo.repo_url,
             sha: &src.event.sha,
@@ -422,6 +472,13 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     if src.new_project_only && !created {
         return Err(Error::ProjectExists);
     }
+    // Fetched through the forge's App: it can see the repository again.
+    if credentialed && let Some((f, r)) = &src.repo.forge {
+        app.store
+            .reconnect_projects(org, f.kind(), &[r.id], None)
+            .await
+            .map_err(|e| Error::Internal(hod_api::Chain(&e).to_string()))?;
+    }
     // Who is behind the run: the caller of a manual run, else whoever
     // signed in to Hod with the forge account that sent the event.
     let actor_user = match (src.actor_user, &src.repo.forge) {
@@ -487,7 +544,7 @@ pub async fn check_schedule(
 ) -> Result<Vec<String>, Error> {
     let on_forge = repo.forge.as_ref().map(|(f, r)| (f, &r.name));
     let git = match fetcher(app, on_forge).await {
-        Ok(git) => git,
+        Ok((git, _)) => git,
         Err(e) => return Ok(vec![e]),
     };
     let fetched = git

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id,\n                            forge_repo\n                     FROM projects WHERE org_id = $1 AND id = $2 AND forge IS NULL",
+  "query": "SELECT p.id, p.name, p.repo_url, p.default_branch, p.public, p.forge,\n                      p.forge_repo_id, p.forge_repo, p.disconnected_at, p.disconnected_reason\n               FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,28 @@
             "name": "forge_repo"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "disconnected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "disconnected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "disconnected_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "disconnected_reason"
+          }
+        }
       }
     ],
     "parameters": {
@@ -106,8 +128,10 @@
       false,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "643e9e43ed74b1f36dea4723319f351c6e51f42b71b06730b1b7f486c2902072"
+  "hash": "8a8701cd85fd7f5491c8e8e6bbbf201567124d0ef5130fc2d3236195ddb47a41"
 }

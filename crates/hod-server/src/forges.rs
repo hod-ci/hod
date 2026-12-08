@@ -141,7 +141,25 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
     };
     let hook = match forge.parse(&d.event, &d.body) {
         Ok(Hook::Run(r)) => *r,
+        Ok(Hook::Repositories(r)) => {
+            match repositories(app, d.org, forge, &r).await? {
+                Changed::Done(why) => {
+                    store
+                        .end_delivery(d.org, d.id, DeliveryStatus::Done, &why)
+                        .await?;
+                }
+                Changed::Nothing(why) => {
+                    store
+                        .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
+                        .await?;
+                }
+                Changed::Retry(why) => retry(app, &d, why).await?,
+            }
+            return Ok(());
+        }
         Ok(Hook::Rerun(r)) => {
+            // Sent only for a repository the App is installed on.
+            reconnect(app, d.org, forge, r.repo.id).await?;
             let (reran, why) = rerun(app, d.org, forge, &r).await?;
             match reran {
                 Some(run) => store.delivery_reran(d.org, d.id, run, &why).await?,
@@ -168,6 +186,8 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
             return Ok(());
         }
     };
+    // An event for the repository: its forge's App can see it.
+    reconnect(app, d.org, forge, hook.repo.id).await?;
     let repo = trigger::Resolved {
         repo_url: hook.repo.clone_url.clone(),
         name: hook.repo.name.to_string(),
@@ -248,28 +268,189 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), hod_store::Error> 
             e @ (trigger::Error::Fetch(_)
             | trigger::Error::Internal(_)
             | trigger::Error::ProjectExists),
-        ) => {
-            let why = e.to_string();
-            let retries = &app.forge_settings.fetch_retries;
-            match usize::try_from(d.attempts - 1)
-                .ok()
-                .and_then(|i| retries.get(i))
-            {
-                Some(after) => {
-                    tracing::info!(error = %why, retry_in = ?after, "fetching failed; will retry");
-                    store.retry_delivery(d.org, d.id, *after, &why).await?;
-                }
-                None => {
-                    tracing::warn!(error = %why, "fetching failed; giving up");
-                    let why = format!("{why} (after {} attempts)", d.attempts);
-                    store
-                        .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
-                        .await?;
-                }
-            }
+        ) => retry(app, &d, e.to_string()).await?,
+    }
+    Ok(())
+}
+
+/// Tries `d` again later, after a failure to reach the forge, or fails it
+/// after its last attempt.
+async fn retry(app: &App, d: &ClaimedDelivery, why: String) -> Result<(), hod_store::Error> {
+    let store = &app.store;
+    let retries = &app.forge_settings.fetch_retries;
+    match usize::try_from(d.attempts - 1)
+        .ok()
+        .and_then(|i| retries.get(i))
+    {
+        Some(after) => {
+            tracing::info!(error = %why, retry_in = ?after, "fetching failed; will retry");
+            store.retry_delivery(d.org, d.id, *after, &why).await?;
+        }
+        None => {
+            tracing::warn!(error = %why, "fetching failed; giving up");
+            let why = format!("{why} (after {} attempts)", d.attempts);
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
+                .await?;
         }
     }
     Ok(())
+}
+
+/// Connects the project of repository `id` on `forge` again, if it was Not
+/// connected: the forge sent an event for it through its App.
+async fn reconnect(
+    app: &App,
+    org: hod_store::OrgId,
+    forge: &Arc<dyn hod_forge::Forge>,
+    id: i64,
+) -> Result<(), hod_store::Error> {
+    for name in app
+        .store
+        .reconnect_projects(org, forge.kind(), &[id], None)
+        .await?
+    {
+        tracing::info!(project = %name, "connected again by an event from its repository");
+    }
+    Ok(())
+}
+
+/// What a [`Hook::Repositories`] did.
+enum Changed {
+    /// Projects were created, or marked Not connected or connected again:
+    /// the delivery is done, with what changed.
+    Done(String),
+    /// Nothing: the delivery is ignored, with why.
+    Nothing(String),
+    /// A repository couldn't be looked up: try again later.
+    Retry(String),
+}
+
+/// Why a project is Not connected, when its repository was removed from
+/// the App's repositories.
+const REMOVED: &str = "removed from the GitHub App's repositories";
+
+/// Why a project is Not connected, when the App's installation on
+/// `account` is suspended: what `unsuspend` connects again.
+fn suspended(account: &str) -> String {
+    format!("the GitHub App's installation on {account} is suspended")
+}
+
+/// Handles a GitHub App's installation event
+/// (design/connect-repository.md, section 7): repositories picked one by
+/// one become projects, and those the App lost become Not connected.
+async fn repositories(
+    app: &App,
+    org: hod_store::OrgId,
+    forge: &Arc<dyn hod_forge::Forge>,
+    r: &hod_forge::Repositories,
+) -> Result<Changed, hod_store::Error> {
+    use hod_forge::{RepositoriesAction as A, Selection};
+    let store = &app.store;
+    let kind = forge.kind();
+    let ids = |v: &[hod_forge::RepoId]| v.iter().map(|r| r.id).collect::<Vec<_>>();
+    let names = |v: &[hod_forge::RepoId]| v.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    let mut notes = Vec::new();
+    let list = |v: &[String]| v.join(", ");
+
+    // What the App lost.
+    let (account, reason) = match r.action {
+        A::Uninstalled => (
+            Some(r.account.as_str()),
+            format!("the GitHub App was uninstalled from {}", r.account),
+        ),
+        A::Suspended => (Some(r.account.as_str()), suspended(&r.account)),
+        _ => (None, REMOVED.to_string()),
+    };
+    if account.is_some() || !r.removed.is_empty() {
+        forge.forget(&names(&r.removed), account);
+        let lost = store
+            .disconnect_projects(org, kind, &ids(&r.removed), account, &reason)
+            .await?;
+        if !lost.is_empty() {
+            notes.push(format!("not connected ({reason}): {}", list(&lost)));
+        }
+    }
+
+    // What it can see again, or newly.
+    let back = match r.action {
+        A::Unsuspended => {
+            let s = suspended(&r.account);
+            store
+                .reconnect_projects(org, kind, &ids(&r.added), Some((&r.account, &s)))
+                .await?
+        }
+        _ => {
+            store
+                .reconnect_projects(org, kind, &ids(&r.added), None)
+                .await?
+        }
+    };
+    if !back.is_empty() {
+        notes.push(format!("connected again: {}", list(&back)));
+    }
+    let creates =
+        matches!(r.action, A::Installed | A::Changed) && r.selection == Selection::Selected;
+    if creates {
+        let mut created = Vec::new();
+        let mut missing = Vec::new();
+        for added in &r.added {
+            // The payload names the repository only: its clone URL and
+            // default branch come from the forge.
+            let found = match forge.repository(&added.name, Some(added.id)).await {
+                Ok(found) => found,
+                Err(e) => {
+                    return Ok(Changed::Retry(format!(
+                        "looking up {} on {kind}: {e}",
+                        added.name
+                    )));
+                }
+            };
+            let Some(found) = found else {
+                missing.push(added.name.to_string());
+                continue;
+            };
+            let repo = trigger::Resolved {
+                repo_url: found.clone_url.clone(),
+                name: found.name.to_string(),
+                forge: Some((forge.clone(), found)),
+                project: None,
+            };
+            match trigger::add_project(app, org, &repo, false).await {
+                Ok((project, true)) => {
+                    tracing::info!(project = %project.name, repo = %repo.name, "project added by the GitHub App's installation");
+                    created.push(project.name);
+                }
+                Ok((_, false)) => {}
+                Err(trigger::Error::Fetch(why)) => return Ok(Changed::Retry(why)),
+                Err(e) => notes.push(format!("{}: {e}", added.name)),
+            }
+        }
+        if !created.is_empty() {
+            notes.push(format!("created: {}", list(&created)));
+        }
+        if !missing.is_empty() {
+            notes.push(format!("not found on {kind}: {}", list(&missing)));
+        }
+    }
+    if notes.is_empty() {
+        let why = match (r.action, r.selection) {
+            (A::Installed, Selection::All) => {
+                "installed on all repositories: add them as projects in Add repository".to_string()
+            }
+            (A::Changed, _) if r.added.is_empty() && r.removed.is_empty() => {
+                "no repositories named, as when all repositories become a selection: \
+                 projects change when GitHub names their repositories"
+                    .to_string()
+            }
+            (A::Changed, Selection::All) => {
+                "added to all repositories: add them as projects in Add repository".to_string()
+            }
+            _ => "no project changed".to_string(),
+        };
+        return Ok(Changed::Nothing(why));
+    }
+    Ok(Changed::Done(notes.join("; ")))
 }
 
 /// Reruns what the forge asked to ("Re-run" on GitHub): one job of a run

@@ -30,6 +30,12 @@ pub struct Project {
     pub forge_repo_id: Option<i64>,
     /// Its repository's `owner/name` on the forge, as last seen.
     pub forge_repo: Option<String>,
+    /// When it became Not connected: the forge's App lost its repository
+    /// (design/connect-repository.md, section 7). `None` while connected.
+    pub disconnected_at: Option<OffsetDateTime>,
+    /// Why it is Not connected, such as "removed from the GitHub App's
+    /// repositories".
+    pub disconnected_reason: Option<String>,
 }
 
 /// What a project is found by (ADR-0023).
@@ -583,7 +589,8 @@ async fn ensure_project_in(
             Project,
             "UPDATE projects SET default_branch = $3
              WHERE org_id = $1 AND repo_key = $2
-             RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+             RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                   disconnected_at, disconnected_reason",
             org.0,
             key,
             default_branch
@@ -681,7 +688,8 @@ async fn ensure_project_in(
          SET forge = $3, forge_repo_id = $4, forge_repo = $5, repo_url = $6, repo_key = $7,
              default_branch = $8
          WHERE org_id = $1 AND id = $2
-         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                   disconnected_at, disconnected_reason",
         org.0,
         target,
         forge,
@@ -744,7 +752,8 @@ async fn insert_project(
         "INSERT INTO projects (org_id, id, name, repo_url, repo_key, default_branch, forge,
                                forge_repo_id, forge_repo, public)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                   disconnected_at, disconnected_reason",
         org.0,
         Uuid::now_v7(),
         candidate,
@@ -844,7 +853,8 @@ impl Store {
         {
             let found = sqlx::query_as!(
                 Project,
-                "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+                "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                    disconnected_at, disconnected_reason
                  FROM projects WHERE org_id = $1 AND forge = $2 AND forge_repo_id = $3",
                 org.0,
                 forge,
@@ -859,7 +869,7 @@ impl Store {
                 let named = sqlx::query_as!(
                     Project,
                     "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id,
-                            forge_repo
+                            forge_repo, disconnected_at, disconnected_reason
                      FROM projects WHERE org_id = $1 AND id = $2 AND forge IS NULL",
                     org.0,
                     project
@@ -873,7 +883,8 @@ impl Store {
         }
         Ok(sqlx::query_as!(
             Project,
-            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                    disconnected_at, disconnected_reason
              FROM projects
              WHERE org_id = $1 AND repo_key = $2 AND ($3 OR forge IS NULL)",
             org.0,
@@ -881,6 +892,68 @@ impl Store {
             matches!(repo, RepoIdentity::Url(_))
         )
         .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Marks Not connected, with `reason`, the projects of the
+    /// repositories with forge IDs `ids` on `forge`, and with `account`,
+    /// every project of a repository of that account there (its `owner`):
+    /// the forge's App lost them (design/connect-repository.md, section 7).
+    /// A project Not connected already keeps its time and reason. Returns
+    /// the names of those it marked.
+    pub async fn disconnect_projects(
+        &self,
+        org: OrgId,
+        forge: &str,
+        ids: &[i64],
+        account: Option<&str>,
+        reason: &str,
+    ) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar!(
+            r#"UPDATE projects
+               SET disconnected_at = hod_now(), disconnected_reason = $5
+               WHERE org_id = $1 AND forge = $2 AND disconnected_at IS NULL
+                 AND (forge_repo_id = ANY($3)
+                      OR lower(split_part(forge_repo, '/', 1)) = lower($4::text))
+               RETURNING name"#,
+            org.0,
+            forge,
+            ids,
+            account,
+            reason
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Connects again the Not connected projects of the repositories with
+    /// forge IDs `ids` on `forge`, and with `account`, those of that
+    /// account's repositories that are Not connected for `reason`: the
+    /// forge's App can see them again. Returns the names of those it
+    /// connected.
+    pub async fn reconnect_projects(
+        &self,
+        org: OrgId,
+        forge: &str,
+        ids: &[i64],
+        account: Option<(&str, &str)>,
+    ) -> Result<Vec<String>> {
+        let (account, reason) = account.unzip();
+        Ok(sqlx::query_scalar!(
+            r#"UPDATE projects
+               SET disconnected_at = NULL, disconnected_reason = NULL
+               WHERE org_id = $1 AND forge = $2 AND disconnected_at IS NOT NULL
+                 AND (forge_repo_id = ANY($3)
+                      OR (lower(split_part(forge_repo, '/', 1)) = lower($4::text)
+                          AND disconnected_reason = $5::text))
+               RETURNING name"#,
+            org.0,
+            forge,
+            ids,
+            account,
+            reason
+        )
+        .fetch_all(&self.pool)
         .await?)
     }
 
@@ -960,7 +1033,8 @@ impl Store {
     pub async fn project(&self, org: OrgId, name: &str) -> Result<Option<Project>> {
         Ok(sqlx::query_as!(
             Project,
-            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                    disconnected_at, disconnected_reason
              FROM projects
              WHERE org_id = $1 AND name = $2",
             org.0,
@@ -981,7 +1055,8 @@ impl Store {
         let key = repo.map(crate::repo_key).transpose()?;
         Ok(sqlx::query_as!(
             Project,
-            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo
+            "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo,
+                    disconnected_at, disconnected_reason
              FROM projects
              WHERE org_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))
                AND ($3::text IS NULL OR repo_key = $3)

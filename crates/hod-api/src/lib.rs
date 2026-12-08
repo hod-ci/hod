@@ -613,6 +613,24 @@ pub struct Project {
     /// repository, whatever it is called (ADR-0023).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge: Option<ProjectForge>,
+    /// Whether its forge's App can see its repository, as far as Hod
+    /// knows. A project that isn't, Not connected, keeps its runs, secrets
+    /// and schedules, and is connected again by any event or lookup
+    /// through the App.
+    #[serde(default = "connected")]
+    pub connected: bool,
+    /// Why it is Not connected, such as "removed from the GitHub App's
+    /// repositories".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disconnected_reason: Option<String>,
+    /// When it became Not connected.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub disconnected_at: Option<OffsetDateTime>,
     /// With `history=N`: its last N runs on the default branch, newest
     /// first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -625,6 +643,11 @@ pub struct Project {
     /// so a UI shows only what the caller may do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub my_role: Option<ProjectRole>,
+}
+
+/// A project from before Hod told: connected.
+fn connected() -> bool {
+    true
 }
 
 /// A project's repository on its forge.

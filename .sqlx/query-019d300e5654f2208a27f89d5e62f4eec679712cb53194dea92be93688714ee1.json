@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE projects\n         SET forge = $3, forge_repo_id = $4, forge_repo = $5, repo_url = $6, repo_key = $7,\n             default_branch = $8\n         WHERE org_id = $1 AND id = $2\n         RETURNING id, name, repo_url, default_branch, public, forge, forge_repo_id, forge_repo",
+  "query": "SELECT id, name, repo_url, default_branch, public, forge, forge_repo_id,\n                            forge_repo, disconnected_at, disconnected_reason\n                     FROM projects WHERE org_id = $1 AND id = $2 AND forge IS NULL",
   "describe": {
     "columns": [
       {
@@ -90,18 +90,34 @@
             "name": "forge_repo"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "disconnected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "disconnected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "disconnected_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "disconnected_reason"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Int8",
-        "Text",
-        "Text",
-        "Text",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -112,8 +128,10 @@
       false,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "75134b9951b88d16a73bc6820548f508a811ff82035903a5e3b615e07e3cf2fa"
+  "hash": "019d300e5654f2208a27f89d5e62f4eec679712cb53194dea92be93688714ee1"
 }

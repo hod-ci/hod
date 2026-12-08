@@ -105,6 +105,13 @@ pub trait Forge: Send + Sync {
         Box::pin(async { Ok(AppRepos::default()) })
     }
 
+    /// Forgets what it remembers about reaching `repos`, and every
+    /// repository of `account` if given, through its App: the forge said
+    /// the App lost them, so the next lookup asks the forge again.
+    fn forget(&self, repos: &[RepoRef], account: Option<&str>) {
+        let _ = (repos, account);
+    }
+
     /// Whether the server can authenticate git to this forge's
     /// repositories, so runners clone them through its proxy (ADR-0014).
     fn proxies_git(&self) -> bool {
@@ -284,12 +291,69 @@ pub enum Hook {
     Run(Box<HookRun>),
     /// Run jobs again, as asked on the forge (GitHub's "Re-run").
     Rerun(Rerun),
+    /// Repositories the forge's App was given or lost: projects to create,
+    /// or to mark Not connected or connected again
+    /// (design/connect-repository.md, section 7).
+    Repositories(Repositories),
     /// Nothing to do, and why.
     Ignore(String),
     /// Nothing to do, and not worth keeping a record of: the forge telling
     /// Hod about what Hod itself just did, such as each check run it
     /// creates on GitHub. The server answers without storing a delivery.
     Discard(String),
+}
+
+/// What a GitHub `installation` or `installation_repositories` event
+/// says: which repositories the App was given or lost, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repositories {
+    /// What happened.
+    pub action: RepositoriesAction,
+    /// The account the App's installation is on (`owner` of its
+    /// repositories).
+    pub account: String,
+    /// The repositories it was given.
+    pub added: Vec<RepoId>,
+    /// The repositories it lost.
+    pub removed: Vec<RepoId>,
+    /// Whether the installation is on all the account's repositories or a
+    /// selection of them.
+    pub selection: Selection,
+}
+
+/// What happened to an App's installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoriesAction {
+    /// Installed (`installation` `created`).
+    Installed,
+    /// Repositories added to it, or removed from it
+    /// (`installation_repositories`).
+    Changed,
+    /// Uninstalled (`installation` `deleted`).
+    Uninstalled,
+    /// Suspended (`installation` `suspend`).
+    Suspended,
+    /// No longer suspended (`installation` `unsuspend`).
+    Unsuspended,
+}
+
+/// Which of an account's repositories an App's installation is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    /// All of them, those made later included.
+    All,
+    /// Those picked one by one.
+    Selected,
+}
+
+/// A repository as a webhook names it: its ID and name, without the clone
+/// URL or default branch a lookup gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoId {
+    /// The forge's ID for it.
+    pub id: i64,
+    /// Its name.
+    pub name: RepoRef,
 }
 
 /// A request from the forge to run jobs again.
