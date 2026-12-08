@@ -7,9 +7,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Copy, ExternalLink, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, call, type Schemas } from '~/api/client'
-import { forgesQuery, githubRepositoriesQuery, projectsQuery } from '~/api/queries'
+import {
+  forgesQuery,
+  githubRepositoriesQuery,
+  listGitHubRepositories,
+  projectsQuery,
+} from '~/api/queries'
 import { addCommand, eventsText, listed, secretText } from '~/lib/addRepository'
 import { cn } from '~/lib/cn'
 import { Button, IconButton } from './Button'
@@ -36,6 +41,8 @@ export function AddRepository({
   const refresh = async () => {
     setRefreshing(true)
     try {
+      // A fetch in flight would be joined instead, without `refresh`.
+      await qc.cancelQueries({ queryKey: githubRepositoriesQuery(org).queryKey })
       await qc.fetchQuery({ ...githubRepositoriesQuery(org, true), staleTime: 0 })
     } catch {
       // The list shows the error.
@@ -80,7 +87,14 @@ export function AddRepository({
       )}
       {f && (
         <div className="space-y-6">
-          {f.github && <GitHubList org={org} github={f.github} fresh={fromGitHub} />}
+          {f.github && (
+            <GitHubList
+              org={org}
+              github={f.github}
+              fresh={fromGitHub}
+              onRefresh={() => void refresh()}
+            />
+          )}
           {f.gitlab && (
             <WebhookForge
               name="GitLab"
@@ -119,14 +133,40 @@ function GitHubList({
   org,
   github,
   fresh,
+  onRefresh,
 }: {
   org: string
   github: Schemas['GitHubForge']
   fresh: boolean
+  /** Ask GitHub for the list again. */
+  onRefresh: () => void
 }) {
   const qc = useQueryClient()
-  const query = githubRepositoriesQuery(org, fresh)
-  const repos = useQuery(fresh ? { ...query, staleTime: 0 } : query)
+  const query = githubRepositoriesQuery(org)
+  // Back from GitHub, the first fetch asks GitHub again; later ones, such
+  // as after a project event, take the list the server keeps.
+  const freshOnce = useRef(fresh)
+  const repos = useQuery({
+    ...query,
+    queryFn: () => {
+      const refresh = freshOnce.current
+      freshOnce.current = false
+      return listGitHubRepositories(org, refresh)
+    },
+    ...(fresh && { staleTime: 0 }),
+  })
+  // "Choose repositories on GitHub" opens another tab: coming back to this
+  // one, the list is asked for again.
+  const away = useRef(false)
+  useEffect(() => {
+    const back = () => {
+      if (!away.current) return
+      away.current = false
+      onRefresh()
+    }
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+  }, [onRefresh])
   const [isPublic, setPublic] = useState(false)
   const add = useMutation({
     mutationFn: (r: Schemas['GitHubRepository']) =>
@@ -208,6 +248,9 @@ function GitHubList({
           href={github.install_url}
           target="_blank"
           rel="noreferrer"
+          onClick={() => {
+            away.current = true
+          }}
           className="inline-flex items-center gap-1 underline"
         >
           Choose repositories on GitHub <ExternalLink size={12} aria-hidden />

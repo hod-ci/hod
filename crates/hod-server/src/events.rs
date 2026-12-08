@@ -290,6 +290,15 @@ async fn follow(
     tx: &mpsc::Sender<Event>,
     ended: &CancellationToken,
 ) -> Result<(), axum::Error> {
+    // Worked out again now that `changes` is subscribed: a project created
+    // between the caller's first look and the subscription would be
+    // missed until the next one.
+    if let Topic::Projects(names) = &mut topic {
+        match public_projects(app, org).await {
+            Ok(now) => *names = now,
+            Err(e) => tracing::warn!(error = %Chain(&e), "listing an org's public projects"),
+        }
+    }
     let now = app.store.clock().now();
     let hello = Event::default()
         .event(HELLO_EVENT)

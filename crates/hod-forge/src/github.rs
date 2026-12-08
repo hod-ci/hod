@@ -259,7 +259,7 @@ impl GitHub {
         #[derive(Deserialize)]
         struct Page {
             #[serde(default)]
-            total_count: usize,
+            total_count: Option<usize>,
             repositories: Vec<Listed>,
         }
         #[derive(Deserialize)]
@@ -319,7 +319,8 @@ impl GitHub {
                 .await
                 .map_err(|e| bad_answer("a list of repositories", e))?;
                 seen += got.repositories.len();
-                let last = got.repositories.len() < 100 || seen >= got.total_count;
+                let last = got.repositories.len() < 100
+                    || got.total_count.is_some_and(|total| seen >= total);
                 let now = Instant::now();
                 let mut known = lock(&self.installations);
                 for l in got.repositories {
@@ -862,15 +863,17 @@ impl Forge for GitHub {
         Box::pin(async move {
             let asked = Instant::now();
             let mut listed = self.listed.lock().await;
+            // `at` is when the list was started: one started while this
+            // request waited for the lock counts as fresh, one started
+            // before it was asked doesn't.
             if let Some((repos, at)) = &*listed
-                // Listed while this request waited for the lock counts as
-                // fresh.
                 && (*at >= asked || (!fresh && at.elapsed() < LISTED_TTL))
             {
                 return Ok(repos.clone());
             }
+            let started = Instant::now();
             let repos = self.list_repositories().await?;
-            *listed = Some((repos.clone(), Instant::now()));
+            *listed = Some((repos.clone(), started));
             Ok(repos)
         })
     }

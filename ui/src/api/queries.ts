@@ -79,15 +79,18 @@ export const forgesQuery = (org: string) =>
 export const githubRepositoriesQuery = (org: string, refresh = false) =>
   queryOptions({
     queryKey: [...forgesKey(org), 'github', 'repositories'] as const,
-    queryFn: () =>
-      call(
-        api.GET('/api/v1/orgs/{org}/forges/github/repositories', {
-          params: { path: { org }, query: refresh ? { refresh: true } : {} },
-        }),
-      ),
+    queryFn: () => listGitHubRepositories(org, refresh),
     staleTime: 60_000,
     retry: false,
   })
+
+/** One fetch of the GitHub App's repositories; `refresh` asks GitHub again. */
+export const listGitHubRepositories = (org: string, refresh: boolean) =>
+  call(
+    api.GET('/api/v1/orgs/{org}/forges/github/repositories', {
+      params: { path: { org }, query: refresh ? { refresh: true } : {} },
+    }),
+  )
 
 /** The key every filtered run list starts with, for live updates. */
 export const runListKey = (org: string) => ['orgs', org, 'run-list'] as const
