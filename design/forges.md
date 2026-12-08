@@ -20,7 +20,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 - the secret above;
 - the push and pull request events.
 
-`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository, as for `hod run trigger`, and are the forge's repository by its ID: they follow it through renames ([ADR-0023](adr/0023-repository-identity.md)). Creating webhooks from Hod, per-repository secrets and several forges come with the org config repo.
+`dev/forgejo.sh` does this for the dev forge. Projects are created by `hod project add <repo-url>` (`POST /orgs/{org}/projects`, org owners), which prints this webhook, or else by the first run for a repository, as for `hod run trigger`. Either way they are the forge's repository by its ID: they follow it through renames ([ADR-0023](adr/0023-repository-identity.md)). Creating webhooks from Hod, per-repository secrets and several forges come with the org config repo.
 
 **Later: forge connections per org** (KIL-44, [ADR-0011](adr/0011-multi-org.md#self-hosted-and-saas)). A connection is a forge's URL, Hod's credential on it and its webhook secret. Today they come only from the server's config, one per forge kind, shared by every org. Connections will be declared per org in the org config repo, with their secrets in the secrets store (milestone 3). The server keeps the applied copy in Postgres and looks connections up by connection, not by kind, and a webhook URL names its connection. The server's config keeps working: it creates one connection in the default org at startup, as Grafana provisions data sources from files. A new forge kind then needs only its adapter.
 
@@ -38,6 +38,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 | `set_status(repo, sha, status, prev)` | Posts a job's result: a commit status, or a check run, created or updated (`prev` is the ID returned by the attempt's previous post). Returns the forge's ID for it, if any. Errors say whether retrying may help |
 | `git_auth(repo)` | The credential for git over HTTP to a repository: a fixed token, or an installation token minted on demand |
 | `probe()` | The forge's version and the token's user |
+| `install_url()` | Where people give Hod access to more repositories: the GitHub App's install page (`{github}/apps/{slug}/installations/new`, the slug kept from the probe's `GET /app`); `None` elsewhere |
 
 ## 3. Forgejo
 
@@ -220,7 +221,7 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 
 ## 10. Not yet
 
-- Projects before their first run, an "Add repository" dialog, and projects from GitHub's `installation` events: [connect-repository.md](connect-repository.md) (decided 2026-12-08, not built).
+- An "Add repository" dialog and projects from GitHub's `installation` events: [connect-repository.md](connect-repository.md) (decided 2026-12-08; projects before their first run, stage S1, are built).
 - A Bitbucket adapter.
 - Webhooks created by Hod, per-repository webhook secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
 - One GitHub webhook URL for every org (KIL-45, section 8).

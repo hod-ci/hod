@@ -91,6 +91,7 @@ AuditEvent (org, at, actor, action, target, details)
 | Org-wide run list and event stream | org membership (filtered to visible projects) | `GET /orgs/{org}/runs`, `/events` |
 | Trigger, cancel, rerun | project `run` | `POST` runs, cancel, rerun |
 | Create a project (the first trigger of a repository) | org `member` | `POST /orgs/{org}/runs` |
+| Add a repository as a project before its first run (`ProjectAdd`, connect-repository.md) | org `owner` | `POST /orgs/{org}/projects` |
 | Approve (later: fork pull requests, `environment:`) | project `run` | – |
 | Schedules: read | project `read` | `GET` schedules |
 | Schedules: write, run now | project `manage` | schedule `POST`/`PUT`/`DELETE` |

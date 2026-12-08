@@ -40,7 +40,7 @@ jobs:
 - A schedule belongs to a project and has a name unique in it. Its runs have `event.type == "schedule"`, `event.name` (and `HOD_SCHEDULE`) set to that name, and the branch's fields as a push of it would.
 - **No opt-in in the pipeline.** A pipeline runs on its project's schedules as it runs on a manual trigger; `on:` filters only push and pull request events. `on: schedule` is an error that points to `hod schedule`. Jobs that shouldn't run on a schedule say `if: event.type != "schedule"`.
 - **Creating or changing a schedule checks it:** the cron and time zone parse, the branch exists, and the pipeline at the branch's head compiles. A pipeline that doesn't compile, or a repository that can't be read now, is a warning, not a refusal: it may be fixed before the first slot.
-- The project must exist: it is created by its first run (`hod run trigger`, or a webhook).
+- The project must exist: it is created by `hod project add`, or by its first run (`hod run trigger`, or a webhook).
 - **Why not in git:** the server would have to learn schedules from pushes, and every tool that does fails somewhere (Jenkins registers a cron only once the job runs; GitHub's schedules go missing silently). The org config repo can later declare schedules that the server applies, so changes can still be reviewed. See ADR-0017.
 
 **Prior art:** GitLab's pipeline schedules (UI, run as their owner, `$CI_PIPELINE_SOURCE == "schedule"`), Buildkite's scheduled builds (cronline, branch, env), Woodpecker's crons (server-side, the pipeline filters `event: cron`), CircleCI's schedule triggers (moved out of `config.yml`), GitHub Actions (`on: schedule`, default branch only, UTC only).

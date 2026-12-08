@@ -45,7 +45,7 @@ hod run list -o json        # this project's runs, as the REST API's JSON (-o ya
 
 Outside a checkout, a command that needs a run offers a list of recent ones on a terminal, and when piped says which to pass; it never waits for input.
 
-`hod run trigger` asks the server for a manual run. The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository, and the ref defaults to the repository's default branch. A repository on GitHub, Forgejo or GitLab is one project whatever URL names it, and keeps it when it is renamed or moved. `hod login` saves the server and its token (mode 0600) and makes it the current server; `hod logout` forgets it. `--server` or `HOD_SERVER`, and `HOD_TOKEN`, win over what's saved, so CI sets those instead. Scripts can log in with `echo $TOKEN | hod login URL --with-token`.
+`hod run trigger` asks the server for a manual run. The server fetches `.hod/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository, unless `hod project add <repo-url>` made it before (to store its secrets first), and the ref defaults to the repository's default branch. A repository on GitHub, Forgejo or GitLab is one project whatever URL names it, and keeps it when it is renamed or moved. `hod login` saves the server and its token (mode 0600) and makes it the current server; `hod logout` forgets it. `--server` or `HOD_SERVER`, and `HOD_TOKEN`, win over what's saved, so CI sets those instead. Scripts can log in with `echo $TOKEN | hod login URL --with-token`.
 
 ## Reporting a vulnerability
 
