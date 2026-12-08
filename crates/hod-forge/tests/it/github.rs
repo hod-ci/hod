@@ -788,7 +788,9 @@ async fn asked(server: &MockServer, p: &str) -> usize {
 async fn the_apps_repositories_are_listed_page_by_page() {
     let server = app_with_repositories().await;
     let gh = test_github(&server.uri());
-    let repos = gh.app_repositories(false).await.unwrap();
+    let listed = gh.app_repositories(false).await.unwrap();
+    assert!(listed.failed.is_empty());
+    let repos = listed.repos;
     assert_eq!(repos.len(), 150);
     // Sorted by name, with what the recorded entries say.
     let first = &repos[0];
@@ -802,7 +804,7 @@ async fn the_apps_repositories_are_listed_page_by_page() {
     assert_eq!(asked(&server, "/installation/repositories").await, 2);
 
     // Kept for a minute: no more requests.
-    assert_eq!(gh.app_repositories(false).await.unwrap(), repos);
+    assert_eq!(gh.app_repositories(false).await.unwrap().repos, repos);
     assert_eq!(asked(&server, "/app/installations").await, 1);
     // Fresh asks again.
     gh.app_repositories(true).await.unwrap();
@@ -843,7 +845,61 @@ async fn an_installation_gone_since_it_was_listed_is_left_out() {
         .mount(&server)
         .await;
     let gh = test_github(&server.uri());
-    assert_eq!(gh.app_repositories(false).await.unwrap(), Vec::new());
+    assert_eq!(
+        gh.app_repositories(false).await.unwrap(),
+        hod_forge::AppRepos::default()
+    );
+}
+
+#[tokio::test]
+async fn an_installation_that_fails_is_named_and_the_others_listed() {
+    let server = app_with_repositories().await;
+    // Another installation, whose token GitHub refuses.
+    Mock::given(method("GET"))
+        .and(path("/app/installations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 42, "account": {"login": "acme"}},
+            {"id": 44, "account": {"login": "other"}},
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/44/access_tokens"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("no"))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    let listed = gh.app_repositories(false).await.unwrap();
+    assert_eq!(listed.repos.len(), 150);
+    assert_eq!(listed.failed.len(), 1);
+    assert_eq!(listed.failed[0].account, "other");
+    assert!(
+        listed.failed[0].reason.contains("403 Forbidden"),
+        "{}",
+        listed.failed[0].reason
+    );
+}
+
+#[tokio::test]
+async fn nothing_listed_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app/installations"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!([{"id": 44, "account": {"login": "other"}}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/44/access_tokens"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let gh = test_github(&server.uri());
+    let e = gh.app_repositories(false).await.unwrap_err();
+    assert!(e.message.contains("500"), "{}", e.message);
 }
 
 #[tokio::test]

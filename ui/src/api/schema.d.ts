@@ -144,7 +144,9 @@ export interface paths {
      * List the forges the server is connected to. Experimental.
      * @description For each, how a repository on it is connected to Hod: the GitHub App's
      *     install page, or the webhook to add on GitLab and Forgejo. A forge the
-     *     server has no settings for is left out. Needs the org's `owner` role.
+     *     server has no settings for is left out. When GitHub doesn't say what the
+     *     App is called, its entry has no slug or install page, and `note` says
+     *     why. Needs the org's `owner` role.
      */
     get: operations['list_forges']
     put?: never
@@ -166,8 +168,10 @@ export interface paths {
      * List the repositories the GitHub App can see. Experimental.
      * @description Every repository of every installation of the App, sorted by name, each
      *     with the project it is in this org, if it is one. Archived repositories
-     *     are listed too, marked `archived`. The list is kept for a minute;
-     *     `refresh=true` asks GitHub again. Needs the org's `owner` role.
+     *     are listed too, marked `archived`. An installation whose repositories
+     *     couldn't be listed is named in `failed`, and the others are listed. The
+     *     list is kept for a minute; `refresh=true` asks GitHub again. Needs the
+     *     org's `owner` role.
      */
     get: operations['list_github_repositories']
     put?: never
@@ -1815,6 +1819,13 @@ export interface components {
       /** @description The verifier whose SHA-256 was the challenge. */
       code_verifier: string
     }
+    /** @description An installation of the GitHub App whose repositories couldn't be listed. */
+    FailedInstallation: {
+      /** @description The GitHub account it is installed on. */
+      account: string
+      /** @description What GitHub answered. */
+      reason: string
+    }
     /** @description One slot of a schedule, and what became of it. */
     Fire: {
       /**
@@ -1867,13 +1878,18 @@ export interface components {
     }
     /** @description A GitHub App: repositories are connected by installing it on them. */
     GitHubForge: {
-      /** @description The App's slug, as in `https://github.com/apps/<slug>`. */
-      app_slug: string
+      /**
+       * @description The App's slug, as in `https://github.com/apps/<slug>`. Missing
+       *     when GitHub didn't say it (`note` says why).
+       */
+      app_slug?: string | null
       /**
        * @description Where the App is installed, or repositories are added to an
-       *     installation of it.
+       *     installation of it. Missing when GitHub didn't say the App's slug.
        */
-      install_url: string
+      install_url?: string | null
+      /** @description What went wrong asking GitHub about the App, if anything did. */
+      note?: string | null
       /** @description The App's webhook URL, at the server's public URL. */
       webhook_url: string
     }
@@ -1882,6 +1898,11 @@ export interface components {
      *     the GitHub App can see, sorted by name.
      */
     GitHubRepositories: {
+      /**
+       * @description The installations of the App whose repositories couldn't be listed:
+       *     the list is without them.
+       */
+      failed?: components['schemas']['FailedInstallation'][]
       /** @description The repositories, sorted by name. */
       repositories: components['schemas']['GitHubRepository'][]
     }
@@ -3942,15 +3963,6 @@ export interface operations {
           'application/problem+json': components['schemas']['Problem']
         }
       }
-      /** @description GitHub didn't say what the App is called */
-      502: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/problem+json': components['schemas']['Problem']
-        }
-      }
     }
   }
   list_github_repositories: {
@@ -3994,7 +4006,7 @@ export interface operations {
           'application/problem+json': components['schemas']['Problem']
         }
       }
-      /** @description GitHub refused or didn't answer */
+      /** @description GitHub refused or didn't answer, for every installation */
       502: {
         headers: {
           [name: string]: unknown

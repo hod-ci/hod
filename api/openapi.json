@@ -491,7 +491,7 @@
           "projects"
         ],
         "summary": "List the forges the server is connected to. Experimental.",
-        "description": "For each, how a repository on it is connected to Hod: the GitHub App's\ninstall page, or the webhook to add on GitLab and Forgejo. A forge the\nserver has no settings for is left out. Needs the org's `owner` role.",
+        "description": "For each, how a repository on it is connected to Hod: the GitHub App's\ninstall page, or the webhook to add on GitLab and Forgejo. A forge the\nserver has no settings for is left out. When GitHub doesn't say what the\nApp is called, its entry has no slug or install page, and `note` says\nwhy. Needs the org's `owner` role.",
         "operationId": "list_forges",
         "parameters": [
           {
@@ -533,16 +533,6 @@
                 }
               }
             }
-          },
-          "502": {
-            "description": "GitHub didn't say what the App is called",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         },
         "x-hod-stability": "experimental"
@@ -554,7 +544,7 @@
           "projects"
         ],
         "summary": "List the repositories the GitHub App can see. Experimental.",
-        "description": "Every repository of every installation of the App, sorted by name, each\nwith the project it is in this org, if it is one. Archived repositories\nare listed too, marked `archived`. The list is kept for a minute;\n`refresh=true` asks GitHub again. Needs the org's `owner` role.",
+        "description": "Every repository of every installation of the App, sorted by name, each\nwith the project it is in this org, if it is one. Archived repositories\nare listed too, marked `archived`. An installation whose repositories\ncouldn't be listed is named in `failed`, and the others are listed. The\nlist is kept for a minute; `refresh=true` asks GitHub again. Needs the\norg's `owner` role.",
         "operationId": "list_github_repositories",
         "parameters": [
           {
@@ -607,7 +597,7 @@
             }
           },
           "502": {
-            "description": "GitHub refused or didn't answer",
+            "description": "GitHub refused or didn't answer, for every installation",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7293,6 +7283,24 @@
         },
         "additionalProperties": false
       },
+      "FailedInstallation": {
+        "type": "object",
+        "description": "An installation of the GitHub App whose repositories couldn't be listed.",
+        "required": [
+          "account",
+          "reason"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The GitHub account it is installed on."
+          },
+          "reason": {
+            "type": "string",
+            "description": "What GitHub answered."
+          }
+        }
+      },
       "Fire": {
         "type": "object",
         "description": "One slot of a schedule, and what became of it.",
@@ -7404,18 +7412,29 @@
         "type": "object",
         "description": "A GitHub App: repositories are connected by installing it on them.",
         "required": [
-          "app_slug",
-          "install_url",
           "webhook_url"
         ],
         "properties": {
           "app_slug": {
-            "type": "string",
-            "description": "The App's slug, as in `https://github.com/apps/<slug>`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The App's slug, as in `https://github.com/apps/<slug>`. Missing\nwhen GitHub didn't say it (`note` says why)."
           },
           "install_url": {
-            "type": "string",
-            "description": "Where the App is installed, or repositories are added to an\ninstallation of it."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the App is installed, or repositories are added to an\ninstallation of it. Missing when GitHub didn't say the App's slug."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong asking GitHub about the App, if anything did."
           },
           "webhook_url": {
             "type": "string",
@@ -7430,6 +7449,13 @@
           "repositories"
         ],
         "properties": {
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedInstallation"
+            },
+            "description": "The installations of the App whose repositories couldn't be listed:\nthe list is without them."
+          },
           "repositories": {
             "type": "array",
             "items": {

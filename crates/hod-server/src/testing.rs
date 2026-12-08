@@ -674,6 +674,14 @@ pub struct TestForge {
     pub no_installation: std::sync::atomic::AtomicBool,
     /// Repositories, by `owner/name`, its GitHub App lists as archived.
     pub archived: Mutex<Vec<String>>,
+    /// Installations its GitHub App lists as failing, beside its
+    /// repositories.
+    pub failed_installations: Mutex<Vec<hod_forge::FailedInstallation>>,
+    /// While set, its GitHub App's setup fails, as when `GET /app` does.
+    pub setup_fails: std::sync::atomic::AtomicBool,
+    /// Errors to answer repository lookups with, first to last, before
+    /// answering them.
+    pub lookup_failures: Mutex<Vec<StatusError>>,
     /// Its repositories as a forge's API knows them: ID, owner and name.
     /// IDs count from 1 in the order repositories are made, and a new
     /// repository never gets an old one's.
@@ -725,6 +733,9 @@ impl TestForge {
             auth_url: Mutex::new(None),
             no_installation: std::sync::atomic::AtomicBool::new(false),
             archived: Mutex::new(Vec::new()),
+            failed_installations: Mutex::new(Vec::new()),
+            setup_fails: std::sync::atomic::AtomicBool::new(false),
+            lookup_failures: Mutex::new(Vec::new()),
             repos: Mutex::new(Vec::new()),
             last_id: Mutex::new(0),
             redirects: Mutex::new(Vec::new()),
@@ -880,7 +891,14 @@ impl Forge for TestForge {
         name: &'a RepoRef,
         id: Option<i64>,
     ) -> BoxFuture<'a, Result<Option<hod_forge::ForgeRepo>, StatusError>> {
-        Box::pin(async move { Ok(self.find_repo(name, id)) })
+        Box::pin(async move {
+            let mut failures = self.lookup_failures.lock().unwrap();
+            if !failures.is_empty() {
+                return Err(failures.remove(0));
+            }
+            drop(failures);
+            Ok(self.find_repo(name, id))
+        })
     }
 
     fn proxies_git(&self) -> bool {
@@ -964,7 +982,14 @@ impl Forge for TestForge {
     }
 
     fn setup(&self) -> BoxFuture<'_, Result<hod_forge::ForgeSetup, StatusError>> {
+        let fails = self.setup_fails.load(std::sync::atomic::Ordering::Relaxed);
         match &self.github {
+            Some(_) if fails => Box::pin(async {
+                Err(StatusError {
+                    retryable: true,
+                    message: "checking the GitHub App: 401 Unauthorized".into(),
+                })
+            }),
             Some(_) => Box::pin(async {
                 Ok(hod_forge::ForgeSetup::App {
                     slug: "hod-test".into(),
@@ -981,7 +1006,7 @@ impl Forge for TestForge {
     fn app_repositories(
         &self,
         _fresh: bool,
-    ) -> BoxFuture<'_, Result<Vec<hod_forge::AppRepo>, StatusError>> {
+    ) -> BoxFuture<'_, Result<hod_forge::AppRepos, StatusError>> {
         let installed = self.github.is_some()
             && !self
                 .no_installation
@@ -1004,7 +1029,8 @@ impl Forge for TestForge {
             Vec::new()
         };
         repos.sort_by(|a, b| a.full_name.cmp(&b.full_name));
-        Box::pin(async move { Ok(repos) })
+        let failed = self.failed_installations.lock().unwrap().clone();
+        Box::pin(async move { Ok(hod_forge::AppRepos { repos, failed }) })
     }
 }
 

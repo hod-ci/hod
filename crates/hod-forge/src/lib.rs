@@ -96,11 +96,13 @@ pub trait Forge: Send + Sync {
     fn setup(&self) -> BoxFuture<'_, Result<ForgeSetup, StatusError>>;
 
     /// The repositories the forge's App can see, in every installation of
-    /// it, sorted by name: what "Add repository" lists. Kept for a minute;
-    /// `fresh` asks the forge again. Empty for forges without an App.
-    fn app_repositories(&self, fresh: bool) -> BoxFuture<'_, Result<Vec<AppRepo>, StatusError>> {
+    /// it, sorted by name: what "Add repository" lists, with the
+    /// installations that couldn't be listed. Kept for a minute; `fresh`
+    /// asks the forge again. Empty for forges without an App. An error
+    /// only when nothing could be listed.
+    fn app_repositories(&self, fresh: bool) -> BoxFuture<'_, Result<AppRepos, StatusError>> {
         let _ = fresh;
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async { Ok(AppRepos::default()) })
     }
 
     /// Whether the server can authenticate git to this forge's
@@ -198,6 +200,24 @@ pub enum ForgeSetup {
         /// one way: a secret that signs them.
         auth: Vec<&'static str>,
     },
+}
+
+/// What an App can see ([`Forge::app_repositories`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppRepos {
+    /// The repositories of the installations that answered, sorted by name.
+    pub repos: Vec<AppRepo>,
+    /// The installations that didn't.
+    pub failed: Vec<FailedInstallation>,
+}
+
+/// An installation whose repositories couldn't be listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedInstallation {
+    /// The account it is installed on.
+    pub account: String,
+    /// Why, as the forge said.
+    pub reason: String,
 }
 
 /// A repository an App can see ([`Forge::app_repositories`]).

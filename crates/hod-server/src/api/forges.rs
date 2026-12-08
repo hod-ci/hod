@@ -41,7 +41,9 @@ fn forge_error(doing: &str, e: &StatusError) -> ApiError {
 ///
 /// For each, how a repository on it is connected to Hod: the GitHub App's
 /// install page, or the webhook to add on GitLab and Forgejo. A forge the
-/// server has no settings for is left out. Needs the org's `owner` role.
+/// server has no settings for is left out. When GitHub doesn't say what the
+/// App is called, its entry has no slug or install page, and `note` says
+/// why. Needs the org's `owner` role.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/forges",
@@ -52,7 +54,6 @@ fn forge_error(doing: &str, e: &StatusError) -> ApiError {
         (status = OK, body = OrgForges),
         (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Not an owner of the org"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
-        (status = BAD_GATEWAY, body = Problem, content_type = "application/problem+json", description = "GitHub didn't say what the App is called"),
     )
 )]
 pub(super) async fn list_forges(
@@ -64,18 +65,34 @@ pub(super) async fn list_forges(
     let mut out = OrgForges::default();
     for forge in app.forges.iter() {
         let kind = forge.kind();
-        let setup = forge
-            .setup()
-            .await
-            .map_err(|e| forge_error(&format!("asking {kind} how to connect to it"), &e))?;
         let webhook_url = webhook_url(&app, &org, kind);
+        let setup = match forge.setup().await {
+            Ok(setup) => setup,
+            // GitHub's `GET /app` failed: the App is still there, without
+            // its install page.
+            Err(e) if kind == "github" => {
+                tracing::warn!(error = %e, "asking GitHub about the App failed");
+                out.github = Some(GitHubForge {
+                    app_slug: None,
+                    install_url: None,
+                    webhook_url,
+                    note: Some(format!("GitHub didn't say what the App is called: {e}")),
+                });
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(kind, error = %e, "asking a forge how to connect to it failed");
+                continue;
+            }
+        };
         let strings = |v: Vec<&'static str>| v.into_iter().map(String::from).collect();
         match (kind, setup) {
             ("github", ForgeSetup::App { slug, install_url }) => {
                 out.github = Some(GitHubForge {
-                    app_slug: slug,
-                    install_url,
+                    app_slug: Some(slug),
+                    install_url: Some(install_url),
                     webhook_url,
+                    note: None,
                 });
             }
             ("gitlab", ForgeSetup::Webhook { url, events, auth }) => {
@@ -115,8 +132,10 @@ pub(super) struct RepositoriesQuery {
 ///
 /// Every repository of every installation of the App, sorted by name, each
 /// with the project it is in this org, if it is one. Archived repositories
-/// are listed too, marked `archived`. The list is kept for a minute;
-/// `refresh=true` asks GitHub again. Needs the org's `owner` role.
+/// are listed too, marked `archived`. An installation whose repositories
+/// couldn't be listed is named in `failed`, and the others are listed. The
+/// list is kept for a minute; `refresh=true` asks GitHub again. Needs the
+/// org's `owner` role.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/forges/github/repositories",
@@ -127,7 +146,7 @@ pub(super) struct RepositoriesQuery {
         (status = OK, body = GitHubRepositories),
         (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Not an owner of the org"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, or no GitHub App configured"),
-        (status = BAD_GATEWAY, body = Problem, content_type = "application/problem+json", description = "GitHub refused or didn't answer"),
+        (status = BAD_GATEWAY, body = Problem, content_type = "application/problem+json", description = "GitHub refused or didn't answer, for every installation"),
     )
 )]
 pub(super) async fn list_github_repositories(
@@ -140,10 +159,14 @@ pub(super) async fn list_github_repositories(
     let Some(github) = app.forges.by_kind("github") else {
         return Err(ApiError::not_found("no GitHub App is configured"));
     };
-    let repos = github
+    let listed = github
         .app_repositories(q.refresh)
         .await
         .map_err(|e| forge_error("listing the GitHub App's repositories", &e))?;
+    for f in &listed.failed {
+        tracing::warn!(account = %f.account, reason = %f.reason, "listing a GitHub App installation's repositories failed");
+    }
+    let repos = listed.repos;
     // A repository is a project by its GitHub ID, or, for a project from
     // before Hod knew the ID, by its URL, which a run would adopt.
     let mut by_id = HashMap::new();
@@ -182,5 +205,16 @@ pub(super) async fn list_github_repositories(
             }
         })
         .collect();
-    Ok(Json(GitHubRepositories { repositories }))
+    let failed = listed
+        .failed
+        .into_iter()
+        .map(|f| hod_api::FailedInstallation {
+            account: f.account,
+            reason: f.reason,
+        })
+        .collect();
+    Ok(Json(GitHubRepositories {
+        repositories,
+        failed,
+    }))
 }

@@ -9,6 +9,13 @@ type Repository = Schemas['GitHubRepository']
 export const listed = (repos: readonly Repository[]): Repository[] =>
   repos.filter((r) => !r.archived)
 
+/** The one-line note for installations whose repositories couldn't be listed. */
+export function failedText(failed: readonly Schemas['FailedInstallation'][]): string {
+  const accounts = failed.map((f) => f.account).join(', ')
+  const reasons = failed.length === 1 ? `: ${failed[0]?.reason}` : ''
+  return `Couldn't list the repositories of the App's installation on ${accounts}${reasons}. The list is without them.`
+}
+
 const eventNames: Record<string, string> = {
   push: 'push',
   pull_request: 'pull request',

@@ -22,9 +22,10 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::{
-    AppRepo, BoxFuture, CommitStatus, DiffBase, Forge, ForgeInfo, ForgeRepo, ForgeSetup, GitAuth,
-    HeaderMap, Hook, HookRun, RepoRef, Rerun, RerunTarget, StatusError, StatusState, WebhookError,
-    checked_delivery_id, header, hmac_sha256, is_zero_sha, retryable, truncate,
+    AppRepo, AppRepos, BoxFuture, CommitStatus, DiffBase, FailedInstallation, Forge, ForgeInfo,
+    ForgeRepo, ForgeSetup, GitAuth, HeaderMap, Hook, HookRun, RepoRef, Rerun, RerunTarget,
+    StatusError, StatusState, WebhookError, checked_delivery_id, header, hmac_sha256, is_zero_sha,
+    retryable, truncate,
 };
 
 /// The REST API version Hod is written against.
@@ -121,7 +122,7 @@ pub struct GitHub {
     /// The App's slug, once `GET /app` has said it (the probe at startup).
     slug: std::sync::OnceLock<String>,
     /// The repositories the App can see, and when they were listed.
-    listed: tokio::sync::Mutex<Option<(Vec<AppRepo>, Instant)>>,
+    listed: tokio::sync::Mutex<Option<(AppRepos, Instant)>>,
 }
 
 /// The API URL for a GitHub web URL.
@@ -246,31 +247,24 @@ impl GitHub {
     /// /app/installations` with the App's JWT, then `GET
     /// /installation/repositories` with each installation's token, 100 a
     /// page. Suspended installations, whose tokens GitHub refuses, and
-    /// installations gone since they were listed are left out. Each
+    /// installations gone since they were listed are left out. An
+    /// installation that fails is named in [`AppRepos::failed`], and the
+    /// others are listed; an error only when none could be. Each
     /// repository's installation is remembered, as [`GitHub::token`] would
     /// look it up.
-    async fn list_repositories(&self) -> Result<Vec<AppRepo>, StatusError> {
+    async fn list_repositories(&self) -> Result<AppRepos, StatusError> {
         #[derive(Deserialize)]
         struct Installation {
             id: u64,
             #[serde(default)]
+            account: Option<Account>,
+            #[serde(default)]
             suspended_at: Option<String>,
         }
         #[derive(Deserialize)]
-        struct Page {
+        struct Account {
             #[serde(default)]
-            total_count: Option<usize>,
-            repositories: Vec<Listed>,
-        }
-        #[derive(Deserialize)]
-        struct Listed {
-            id: i64,
-            full_name: String,
-            clone_url: String,
-            #[serde(default)]
-            private: bool,
-            #[serde(default)]
-            archived: bool,
+            login: String,
         }
         let mut installations = Vec::new();
         for page in 1..=MAX_PAGES {
@@ -294,59 +288,110 @@ impl GitHub {
                 break;
             }
         }
-        let mut repos = Vec::new();
+        let mut out = AppRepos::default();
+        let mut first_error = None;
+        let mut listed_any = false;
         for i in installations.iter().filter(|i| i.suspended_at.is_none()) {
-            let Some(token) = self.mint(i.id).await? else {
-                continue;
-            };
-            let mut seen = 0;
-            for page in 1..=MAX_PAGES {
-                let r = self
-                    .request(
-                        reqwest::Method::GET,
-                        &format!("/installation/repositories?per_page=100&page={page}"),
-                        &token,
-                    )
-                    .send()
-                    .await
-                    .map_err(|e| network(&self.api, e))?;
-                let got: Page = ok(
-                    r,
-                    &format!("listing the repositories of installation {}", i.id),
-                )
-                .await?
-                .json()
-                .await
-                .map_err(|e| bad_answer("a list of repositories", e))?;
-                seen += got.repositories.len();
-                let last = got.repositories.len() < 100
-                    || got.total_count.is_some_and(|total| seen >= total);
-                let now = Instant::now();
-                let mut known = lock(&self.installations);
-                for l in got.repositories {
-                    if let Some(name) = RepoRef::parse(&l.full_name) {
-                        known.insert(name, (i.id, now));
-                    }
-                    repos.push(AppRepo {
-                        id: l.id,
-                        full_name: l.full_name,
-                        clone_url: l.clone_url,
-                        private: l.private,
-                        archived: l.archived,
-                    });
+            match self.installation_repositories(i.id).await {
+                Ok(Some(repos)) => {
+                    listed_any = true;
+                    out.repos.extend(repos);
                 }
-                if last {
-                    break;
+                Ok(None) => listed_any = true,
+                Err(e) => {
+                    let account = i
+                        .account
+                        .as_ref()
+                        .map(|a| a.login.clone())
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or_else(|| format!("installation {}", i.id));
+                    out.failed.push(FailedInstallation {
+                        account,
+                        reason: e.message.clone(),
+                    });
+                    first_error.get_or_insert(e);
                 }
             }
         }
-        repos.sort_by(|a, b| {
+        if !listed_any && let Some(e) = first_error {
+            return Err(e);
+        }
+        out.repos.sort_by(|a, b| {
             a.full_name
                 .to_ascii_lowercase()
                 .cmp(&b.full_name.to_ascii_lowercase())
         });
-        repos.dedup_by_key(|r| r.id);
-        Ok(repos)
+        out.repos.dedup_by_key(|r| r.id);
+        Ok(out)
+    }
+
+    /// The repositories of installation `id`, 100 a page, each remembered
+    /// as the installation's. `None` if the installation is gone.
+    async fn installation_repositories(
+        &self,
+        id: u64,
+    ) -> Result<Option<Vec<AppRepo>>, StatusError> {
+        #[derive(Deserialize)]
+        struct Page {
+            #[serde(default)]
+            total_count: Option<usize>,
+            repositories: Vec<Listed>,
+        }
+        #[derive(Deserialize)]
+        struct Listed {
+            id: i64,
+            full_name: String,
+            clone_url: String,
+            #[serde(default)]
+            private: bool,
+            #[serde(default)]
+            archived: bool,
+        }
+        let Some(token) = self.mint(id).await? else {
+            return Ok(None);
+        };
+        let mut repos = Vec::new();
+        let mut seen = 0;
+        for page in 1..=MAX_PAGES {
+            let r = self
+                .request(
+                    reqwest::Method::GET,
+                    &format!("/installation/repositories?per_page=100&page={page}"),
+                    &token,
+                )
+                .send()
+                .await
+                .map_err(|e| network(&self.api, e))?;
+            let got: Page = ok(r, &format!("listing the repositories of installation {id}"))
+                .await?
+                .json()
+                .await
+                .map_err(|e| bad_answer("a list of repositories", e))?;
+            seen += got.repositories.len();
+            let last =
+                got.repositories.len() < 100 || got.total_count.is_some_and(|total| seen >= total);
+            for l in got.repositories {
+                repos.push(AppRepo {
+                    id: l.id,
+                    full_name: l.full_name,
+                    clone_url: l.clone_url,
+                    private: l.private,
+                    archived: l.archived,
+                });
+            }
+            if last {
+                break;
+            }
+        }
+        // Remembered only once the whole installation is listed.
+        let now = Instant::now();
+        let mut known = lock(&self.installations);
+        for r in &repos {
+            if let Some(name) = RepoRef::parse(&r.full_name) {
+                known.insert(name, (id, now));
+            }
+        }
+        Ok(Some(repos))
     }
 
     /// Who owns the App (`GET /app`): the GitHub org or user it was
@@ -859,7 +904,7 @@ impl Forge for GitHub {
     /// Kept for [`LISTED_TTL`]: a list costs a request per installation
     /// and per 100 repositories. One list is made at a time, so a burst
     /// of requests waits for it instead of asking GitHub again.
-    fn app_repositories(&self, fresh: bool) -> BoxFuture<'_, Result<Vec<AppRepo>, StatusError>> {
+    fn app_repositories(&self, fresh: bool) -> BoxFuture<'_, Result<AppRepos, StatusError>> {
         Box::pin(async move {
             let asked = Instant::now();
             let mut listed = self.listed.lock().await;

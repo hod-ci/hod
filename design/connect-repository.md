@@ -105,7 +105,7 @@ It opens a dialog on the org page, at `/{org}?add`. It is a query parameter, not
 - `mint` in `hod-forge/src/github.rs` takes an installation ID instead of a repository;
 - the list is kept for a minute, and the dialog has a refresh button;
 - each entry is `{ id, full_name, private, archived, project }`, where `project` is the name of the project it already is, if any.
-  - *Built differently (S2):* entries carry `url` too, the repository's clone URL, which the dialog's Add sends as `repo_url`: the UI doesn't know GitHub's URL. `project` is found by GitHub's ID, or by URL for a project from before Hod kept the ID. Archived repositories are in the answer, marked; the dialog leaves them out. Suspended installations are left out, since GitHub refuses their tokens. The App's slug comes from `Forge::setup`, which also gives GitLab's and Forgejo's webhook events and checks.
+  - *Built differently (S2):* entries carry `url` too, the repository's clone URL, which the dialog's Add sends as `repo_url`: the UI doesn't know GitHub's URL. `project` is found by GitHub's ID, or by URL for a project from before Hod kept the ID. Archived repositories are in the answer, marked; the dialog leaves them out. Suspended installations are left out, since GitHub refuses their tokens. The App's slug comes from `Forge::setup`, which also gives GitLab's and Forgejo's webhook events and checks. An installation whose repositories can't be listed is named in the answer's `failed` and the dialog says so in one line, while the others are listed; and when GitHub's `GET /app` fails, `GET /forges` still answers, with GitHub's entry lacking `install_url` and carrying a `note` (both added before S3).
 
 The dialog:
 

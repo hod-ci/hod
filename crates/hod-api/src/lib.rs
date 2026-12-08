@@ -766,13 +766,19 @@ pub struct OrgForges {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct GitHubForge {
-    /// The App's slug, as in `https://github.com/apps/<slug>`.
-    pub app_slug: String,
+    /// The App's slug, as in `https://github.com/apps/<slug>`. Missing
+    /// when GitHub didn't say it (`note` says why).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_slug: Option<String>,
     /// Where the App is installed, or repositories are added to an
-    /// installation of it.
-    pub install_url: String,
+    /// installation of it. Missing when GitHub didn't say the App's slug.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
     /// The App's webhook URL, at the server's public URL.
     pub webhook_url: String,
+    /// What went wrong asking GitHub about the App, if anything did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A GitLab: each repository, or a group of them, gets a webhook.
@@ -811,6 +817,20 @@ pub struct ForgejoForge {
 pub struct GitHubRepositories {
     /// The repositories, sorted by name.
     pub repositories: Vec<GitHubRepository>,
+    /// The installations of the App whose repositories couldn't be listed:
+    /// the list is without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<FailedInstallation>,
+}
+
+/// An installation of the GitHub App whose repositories couldn't be listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FailedInstallation {
+    /// The GitHub account it is installed on.
+    pub account: String,
+    /// What GitHub answered.
+    pub reason: String,
 }
 
 /// A repository the GitHub App can see.

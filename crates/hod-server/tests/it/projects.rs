@@ -213,7 +213,7 @@ async fn the_forges_say_how_to_connect_a_repository() {
     let github = TestForge::github();
     let forgejo = TestForge::new();
     let Some(s) = TestServer::start_opts(TestOptions {
-        forge: Some(github),
+        forge: Some(github.clone()),
         more_forges: vec![forgejo.clone()],
         ..Default::default()
     })
@@ -225,9 +225,10 @@ async fn the_forges_say_how_to_connect_a_repository() {
     assert_eq!(
         forges.github,
         Some(hod_api::GitHubForge {
-            app_slug: "hod-test".into(),
-            install_url: TEST_INSTALL_URL.into(),
+            app_slug: Some("hod-test".into()),
+            install_url: Some(TEST_INSTALL_URL.into()),
             webhook_url: format!("{}/api/v1/orgs/acme/webhooks/github", s.url),
+            note: None,
         })
     );
     let f = forges.forgejo.unwrap();
@@ -239,6 +240,21 @@ async fn the_forges_say_how_to_connect_a_repository() {
         )
     );
     assert!(forges.gitlab.is_none());
+
+    // GitHub doesn't say what the App is called: the others still answer,
+    // and GitHub's entry says why it has no install page.
+    github
+        .setup_fails
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let forges: hod_api::OrgForges = get(&s, "/orgs/acme/forges").await;
+    let gh = forges.github.unwrap();
+    assert_eq!((gh.app_slug, gh.install_url), (None, None));
+    assert_eq!(
+        gh.webhook_url,
+        format!("{}/api/v1/orgs/acme/webhooks/github", s.url)
+    );
+    assert!(gh.note.unwrap().contains("401 Unauthorized"));
+    assert!(forges.forgejo.is_some());
 
     // No forges: an empty answer, and no GitHub repositories to list.
     let Some(bare) = TestServer::start().await else {
@@ -291,4 +307,31 @@ async fn the_apps_repositories_name_their_projects() {
     // Its URL adds it.
     let r = add(&s, json!({"repo_url": api.url})).await;
     assert_eq!(added(r, StatusCode::CREATED).await.project.name, "api");
+}
+
+#[tokio::test]
+async fn an_installation_that_fails_is_named_beside_the_others() {
+    let forge = TestForge::github();
+    let Some(s) = on(forge.clone()).await else {
+        return;
+    };
+    let _site = forge.repo("acme", "site", &[("README", "hi")]);
+    forge
+        .failed_installations
+        .lock()
+        .unwrap()
+        .push(hod_forge::FailedInstallation {
+            account: "other".into(),
+            reason: "minting an installation token: 403 Forbidden".into(),
+        });
+    let list: hod_api::GitHubRepositories =
+        get(&s, "/orgs/acme/forges/github/repositories?refresh=true").await;
+    assert_eq!(list.repositories.len(), 1);
+    assert_eq!(
+        list.failed,
+        [hod_api::FailedInstallation {
+            account: "other".into(),
+            reason: "minting an installation token: 403 Forbidden".into(),
+        }]
+    );
 }

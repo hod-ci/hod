@@ -15,7 +15,7 @@ import {
   listGitHubRepositories,
   projectsQuery,
 } from '~/api/queries'
-import { addCommand, eventsText, listed, secretText } from '~/lib/addRepository'
+import { addCommand, eventsText, failedText, listed, secretText } from '~/lib/addRepository'
 import { cn } from '~/lib/cn'
 import { Button, IconButton } from './Button'
 import { Dialog } from './Dialog'
@@ -232,6 +232,9 @@ function GitHubList({
             ))}
           </ul>
         ))}
+      {repos.data?.failed?.length ? (
+        <p className="text-[13px] text-secondary">{failedText(repos.data.failed)}</p>
+      ) : null}
       {add.error && <ErrorPanel error={add.error} title="Not added" />}
       <label className="flex items-center gap-2 text-[13px]">
         <input
@@ -242,20 +245,27 @@ function GitHubList({
         />
         Public: anyone can read its runs and logs
       </label>
-      <p className="text-[13px] text-secondary">
-        Not listed?{' '}
-        <a
-          href={github.install_url}
-          target="_blank"
-          rel="noreferrer"
-          onClick={() => {
-            away.current = true
-          }}
-          className="inline-flex items-center gap-1 underline"
-        >
-          Choose repositories on GitHub <ExternalLink size={12} aria-hidden />
-        </a>
-      </p>
+      {github.install_url ? (
+        <p className="text-[13px] text-secondary">
+          Not listed?{' '}
+          <a
+            href={github.install_url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => {
+              away.current = true
+            }}
+            className="inline-flex items-center gap-1 underline"
+          >
+            Choose repositories on GitHub <ExternalLink size={12} aria-hidden />
+          </a>
+        </p>
+      ) : (
+        <p className="text-[13px] text-secondary">
+          Not listed? Add it to the GitHub App's repositories in the App's installation settings on
+          GitHub.{github.note && ` ${github.note}.`}
+        </p>
+      )}
     </section>
   )
 }

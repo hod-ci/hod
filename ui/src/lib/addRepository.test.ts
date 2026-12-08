@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Schemas } from '~/api/client'
-import { addCommand, eventsText, listed, secretText } from './addRepository'
+import { addCommand, eventsText, failedText, listed, secretText } from './addRepository'
 
 const repo = (full_name: string, archived = false): Schemas['GitHubRepository'] => ({
   id: full_name,
@@ -35,5 +35,19 @@ it("says which of the server's settings is the webhook's secret", () => {
 it('shows the command with the forge in it', () => {
   expect(addCommand('https://gitlab.com')).toBe(
     'hod project add https://gitlab.com/<owner>/<repository>',
+  )
+})
+
+it('names the installations that could not be listed', () => {
+  expect(failedText([{ account: 'other', reason: '403 Forbidden' }])).toBe(
+    "Couldn't list the repositories of the App's installation on other: 403 Forbidden. The list is without them.",
+  )
+  expect(
+    failedText([
+      { account: 'a', reason: 'x' },
+      { account: 'b', reason: 'y' },
+    ]),
+  ).toBe(
+    "Couldn't list the repositories of the App's installation on a, b. The list is without them.",
   )
 })
