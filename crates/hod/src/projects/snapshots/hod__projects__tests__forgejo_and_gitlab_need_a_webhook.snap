@@ -1,0 +1,10 @@
+---
+source: crates/hod/src/projects/tests.rs
+expression: forgejo
+---
+Created project app: https://hod.example.com/acme/app
+Next: add a webhook to acme/app on Forgejo:
+  URL     https://hod.example.com/api/v1/orgs/acme/webhooks/forgejo
+  Events  push, pull request
+  Secret  HOD_FORGEJO_WEBHOOK_SECRET from the server's config
+Then store its secrets (hod secret set NAME --project app) and push .hod/pipeline.yaml.

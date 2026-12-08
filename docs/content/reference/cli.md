@@ -30,6 +30,7 @@ Runs on a server:
   view        Show a run's jobs and, for failed ones, the failing step (hod run view)
   watch       Follow a run until it ends, then exit with its result (hod run watch)
   logs        Print a run's job logs; -f follows them until the run ends (hod run logs)
+  project     Add a repository as a project before its first run, and list projects
   schedule    Run a project's pipeline on a cron: create, list, pause and run schedules
   secret      Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
@@ -1250,6 +1251,145 @@ Server options:
 Examples:
   hod logs --job test      the newest run on this branch, one job
   hod logs hod#12 -f       follow a run until it ends
+```
+
+### hod project
+
+```text
+Add a repository as a project before its first run, and list projects
+
+Usage: hod project [OPTIONS] <COMMAND>
+
+Commands:
+  add   Add a repository as a project, before its first run
+  list  List the org's projects
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Hod server URL
+
+          [env: HOD_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: HOD_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: HOD_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: HOD_INSECURE_HTTP]
+```
+
+### hod project add
+
+```text
+Add a repository as a project, before its first run
+
+Usage: hod project add [OPTIONS] <REPO_URL>
+
+Arguments:
+  <REPO_URL>
+          The repository's URL, such as https://github.com/acme/app
+
+Options:
+      --public
+          Anyone, signed in or not, may read its runs, logs and files (only for a new project)
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Hod server URL
+
+          [env: HOD_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: HOD_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: HOD_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: HOD_INSECURE_HTTP]
+
+Examples:
+  hod project add https://github.com/acme/app
+  hod project add https://forge.example.com/acme/site --public
+
+A repository that is a project already gets that project back. On GitHub,
+the server's GitHub App must be able to see the repository: if it can't,
+the command prints the page where it is added to the App.
+```
+
+### hod project list
+
+```text
+List the org's projects
+
+Usage: hod project list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Hod server URL
+
+          [env: HOD_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: HOD_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: HOD_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: HOD_INSECURE_HTTP]
 ```
 
 ### hod schedule

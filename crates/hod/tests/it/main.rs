@@ -14,6 +14,7 @@ mod components;
 mod forgejo;
 mod gitlab;
 mod login;
+mod projects;
 mod runner;
 mod runner_install;
 mod schedules;

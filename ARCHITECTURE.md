@@ -64,7 +64,7 @@ A binary of its own, which people start with `hod runner start` ([ADR-0007](desi
 
 ### hod CLI
 - `hod local run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [design/execution.md](design/execution.md).
-- Server commands: `hod login` (a personal token through the browser), `hod token`, `hod run` (list, view, trigger, rerun, cancel), `hod logs -f`, `hod watch`, `hod view`, `hod runner start`, `hod schedule`, `hod secret`, `hod github`, `hod webhook`, with `-o table|json|yaml` ([design/cli.md](design/cli.md), [reference](docs/content/reference/cli.md)).
+- Server commands: `hod login` (a personal token through the browser), `hod token`, `hod run` (list, view, trigger, rerun, cancel), `hod logs -f`, `hod watch`, `hod view`, `hod runner start`, `hod project`, `hod schedule`, `hod secret`, `hod github`, `hod webhook`, with `-o table|json|yaml` ([design/cli.md](design/cli.md), [reference](docs/content/reference/cli.md)).
 - Planned: `hod debug <step>` and `hod migrate <file>`.
 - Talks to the server over the same public API as the UI.
 

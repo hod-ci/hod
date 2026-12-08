@@ -1,0 +1,7 @@
+---
+source: crates/hod/src/projects/tests.rs
+expression: "not_installed(\"https://github.com/hod-ci/other.git\",\n\"https://github.com/apps/hod-ci/installations/new\")"
+---
+The Hod GitHub App can't see hod-ci/other. Add it to the App's repositories:
+  https://github.com/apps/hod-ci/installations/new
+Then run this command again.

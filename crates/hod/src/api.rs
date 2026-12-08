@@ -350,12 +350,12 @@ impl Api {
             return Ok(resp);
         }
         let status = resp.status();
-        let mut msg = error(resp);
+        let (mut msg, problem) = read_problem(resp);
         if matches!(status.as_u16(), 401 | 403) {
             let server = self.server();
             msg.push_str(&format!("\n  run `hod login {server}`, or set HOD_TOKEN"));
         }
-        Err(anyhow::Error::msg(msg))
+        Err(Refused { msg, problem }.into())
     }
 
     /// Sends `req`; a failed connection becomes an error that says where
@@ -395,14 +395,37 @@ pub(crate) fn short_retry_after(resp: &Response) -> Option<Duration> {
     Some(Duration::from_secs(seconds)).filter(|d| *d <= RETRY_WAIT)
 }
 
+/// A request the server refused, with its problem details if it sent
+/// them: commands that can act on a refusal find it with
+/// `anyhow::Error::downcast_ref`.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    msg: String,
+    /// The server's problem details.
+    pub(crate) problem: Option<Problem>,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// A failed response as a message: the problem's detail when the server sent
 /// one.
 pub(crate) fn error(resp: Response) -> String {
+    read_problem(resp).0
+}
+
+/// A failed response as a message, and its problem details if it has them.
+fn read_problem(resp: Response) -> (String, Option<Problem>) {
     let status = resp.status();
     let text = resp.text().unwrap_or_default();
     match serde_json::from_str::<Problem>(&text) {
-        Ok(p) => format!("{} ({}): {}", p.title, p.status, p.detail),
-        Err(_) => format!("{status}: {}", text.trim()),
+        Ok(p) => (format!("{} ({}): {}", p.title, p.status, p.detail), Some(p)),
+        Err(_) => (format!("{status}: {}", text.trim()), None),
     }
 }
 

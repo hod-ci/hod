@@ -374,7 +374,7 @@ fn write_secret(path: &Path, contents: &str) -> Result<()> {
 }
 
 /// Opens `url` in the desktop's browser, if there is one.
-fn open_browser(url: &str) {
+pub(crate) fn open_browser(url: &str) {
     let cmd = if cfg!(target_os = "macos") {
         "open"
     } else {

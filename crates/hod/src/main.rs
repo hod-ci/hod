@@ -25,6 +25,7 @@ mod local;
 mod login;
 mod logs;
 mod output;
+mod projects;
 mod publish;
 mod runner;
 mod runner_tokens;
@@ -110,6 +111,9 @@ enum Cmd {
     Github(ServerGroup<github::GithubCmd>),
     /// See the webhook deliveries a server received
     Webhook(ServerGroup<deliveries::WebhooksCmd>),
+    /// Add a repository as a project before its first run, and list
+    /// projects
+    Project(ServerGroup<projects::ProjectsCmd>),
     /// Run a project's pipeline on a cron: create, list, pause and run
     /// schedules
     Schedule(ServerGroup<schedules::SchedulesCmd>),
@@ -331,6 +335,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Runner(g) => runner::run(g.cmd, &g.server),
         Cmd::Github(g) => github::run(g.cmd, &g.server),
         Cmd::Webhook(g) => deliveries::webhooks(g.cmd, &g.server),
+        Cmd::Project(g) => projects::run(g.cmd, &g.server),
         Cmd::Schedule(g) => schedules::run(g.cmd, &g.server),
         Cmd::Secret(g) => secrets::run(g.cmd, &g.server),
     }
