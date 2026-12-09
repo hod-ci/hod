@@ -211,9 +211,13 @@ fn a_missing_commit_is_an_error() {
         .unwrap()
         .fetch(&repo, &[id], Fetch::default(), &i)
         .unwrap_err();
+    // Over file://, `git upload-pack` can refuse the unknown want and exit
+    // before the client has sent the rest of its request, which then meets a
+    // closed pipe before "not our ref" is read (CI run hod#9). Either way the
+    // fetch fails.
+    let err = err.to_string();
     assert!(
-        err.to_string()
-            .starts_with("the remote says: upload-pack: not our ref"),
+        err.starts_with("the remote says: upload-pack: not our ref") || err.contains("Broken pipe"),
         "{err}"
     );
 }
